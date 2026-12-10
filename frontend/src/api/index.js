@@ -222,6 +222,39 @@ export const aiApi = {
   forecast: (params) => http.get('/ai/forecast', { params }),
   chat: (data) => http.post('/ai/chat', data),
   createPurchase: (productIds) => http.post('/ai/replenishment/create-purchase', { product_ids: productIds || null }),
+  actionLevels: () => http.get('/ai/actions/levels'),
+  runAction: (data) => http.post('/ai/actions', data),
+  actionLogs: (params) => http.get('/ai/actions', { params }),
+  decideAction: (id, data) => http.post(`/ai/actions/${id}/decide`, data),
+}
+
+/** AI 经营决策中心：驾驶舱、健康评分、异常、现金流、客户/供应商/需求智能 */
+export const decisionApi = {
+  ranges: () => http.get('/decision/ranges'),
+  overview: (params) => http.get('/decision/overview', { params }),
+  health: () => http.get('/decision/health'),
+  dailyReport: (params) => http.get('/decision/report/daily', { params }),
+  anomalies: (params) => http.get('/decision/anomalies', { params }),
+  cashflow: (days = 30) => http.get('/decision/cashflow', { params: { days } }),
+  cashflowRisks: () => http.get('/decision/cashflow/risks'),
+  cashflowSuggestions: () => http.get('/decision/cashflow/suggestions'),
+  supplierScores: () => http.get('/decision/suppliers/scores'),
+  priceTrends: (productId) => http.get('/decision/suppliers/price-trends', { params: { product_id: productId } }),
+  purchaseSuggestions: (leadTime = 15) =>
+    http.get('/decision/purchase/suggestions', { params: { lead_time: leadTime } }),
+  customerSegments: () => http.get('/decision/customers/segments'),
+  customerChurn: () => http.get('/decision/customers/churn'),
+  customerOpportunities: () => http.get('/decision/customers/opportunities'),
+  customerProfile: (id) => http.get(`/decision/customers/${id}/profile`),
+  demand: (params) => http.get('/decision/demand', { params }),
+  demandSnapshot: (params) => http.post('/decision/demand/snapshot', null, { params }),
+  demandEvaluation: () => http.get('/decision/demand/evaluation'),
+  decisions: (params) => http.get('/decision/decisions', { params }),
+  createDecision: (data) => http.post('/decision/decisions', data),
+  decisionFromAnomaly: (anomalyId) =>
+    http.post('/decision/decisions/from-anomaly', { anomaly_id: anomalyId }),
+  updateDecision: (id, data) => http.patch(`/decision/decisions/${id}`, data),
+  effectiveness: () => http.get('/decision/decisions/effectiveness'),
 }
 
 export const auditApi = {

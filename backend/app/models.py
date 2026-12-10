@@ -1542,3 +1542,91 @@ class BankStatementMatch(Base):
     status: Mapped[str] = mapped_column(String(20), default="suggested", index=True)  # suggested/applied/dismissed
     applied_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+# ---------------- AI 经营决策 2.0 ----------------
+class DecisionRecord(Base):
+    """AI 经营建议与执行效果：从「提出」到「采纳/执行/复盘」的完整闭环。
+
+    AI 只能写建议，不能直接改业务数据；采纳与执行由人确认，系统只负责记录
+    预期效果与实际效果，用于持续评估建议有效性。
+    """
+
+    __tablename__ = "decision_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    category: Mapped[str] = mapped_column(String(20), default="operation", index=True)
+    # cashflow / purchase / inventory / customer / supplier / risk / report
+    level: Mapped[str] = mapped_column(String(10), default="info", index=True)  # info/warning/danger
+    summary: Mapped[str] = mapped_column(Text, default="")
+    suggestion: Mapped[str] = mapped_column(Text, default="")
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)  # 数据依据与计算口径
+    expected_effect: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="suggested", index=True)
+    # suggested / accepted / rejected / executed / verified
+    result: Mapped[str] = mapped_column(Text, default="")
+    actual_effect: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    accuracy: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    accepted_by: Mapped[str] = mapped_column(String(50), default="")
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class AiActionLog(Base):
+    """AI 操作审计：记录谁、用什么模型、调用了什么、访问了哪些数据。
+
+    action_level 对应安全分级：L1 只读分析自动执行，L2 只生成草稿，
+    L3 高风险操作必须人工审批。idempotency_key 用于阻断重复执行。
+    """
+
+    __tablename__ = "ai_action_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), default="", index=True)
+    role: Mapped[str] = mapped_column(String(20), default="", index=True)
+    model: Mapped[str] = mapped_column(String(100), default="")
+    action_level: Mapped[str] = mapped_column(String(4), default="L1", index=True)
+    action_type: Mapped[str] = mapped_column(String(50), default="", index=True)
+    tool_name: Mapped[str] = mapped_column(String(50), default="")
+    idempotency_key: Mapped[str] = mapped_column(String(120), default="", index=True)
+    data_scope: Mapped[str] = mapped_column(String(30), default="")
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    before_data: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    after_data: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    approval_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    approval_status: Mapped[str] = mapped_column(String(20), default="not_required", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="success", index=True)  # success/failed/duplicated
+    result: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class PredictionSnapshot(Base):
+    """预测留痕：保存模型版本、预测区间与预测值，之后与真实值对比算准确率。
+
+    没有留痕就无法证明预测有效，也无法在下一次预测时校正偏差。
+    """
+
+    __tablename__ = "prediction_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), default="demand", index=True)
+    # demand / sales / cashflow
+    target_type: Mapped[str] = mapped_column(String(20), default="product", index=True)
+    target_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    model: Mapped[str] = mapped_column(String(40), default="")
+    horizon_days: Mapped[int] = mapped_column(Integer, default=30)
+    period_start: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    period_end: Mapped[datetime] = mapped_column(DateTime, default=now)
+    predicted: Mapped[float] = mapped_column(Float, default=0.0)
+    actual: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    error: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    data_days: Mapped[int] = mapped_column(Integer, default=0)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

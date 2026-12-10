@@ -13,7 +13,7 @@ from ..models import Product, PurchaseOrder, PurchaseOrderItem, User
 from ..permissions import insight_types_for
 from ..schemas import ChatRequest, ChatResponse
 from ..scoping import scope_owner
-from ..services import ai_service
+from ..services import ai_audit, ai_service
 from ..utils import gen_order_no
 
 router = APIRouter(prefix="/api/ai", tags=["AI 智能"])
@@ -150,3 +150,68 @@ def run_tool(
         "error": result.error,
         "detail": result.error_detail,
     }
+
+
+# ---------------- AI 操作分级与审计 ----------------
+class AiActionRequest(BaseModel):
+    action_type: str = Field(min_length=1, max_length=50)
+    tool_name: str = Field(default="", max_length=50)
+    params: dict = Field(default_factory=dict)
+    model: str = Field(default="", max_length=100)
+    idempotency_key: str = Field(default="", max_length=120)
+    result: str = Field(default="", max_length=500)
+
+
+class AiActionDecision(BaseModel):
+    approve: bool
+    comment: str = Field(default="", max_length=300)
+
+
+@router.get("/actions/levels", summary="AI 操作分级说明")
+def action_levels(user: User = Depends(get_current_user)):
+    return {
+        "levels": [
+            {"level": "L1", "label": ai_audit.ACTION_LABELS["L1"], "actions": sorted(ai_audit.L1_ACTIONS)},
+            {"level": "L2", "label": ai_audit.ACTION_LABELS["L2"], "actions": sorted(ai_audit.L2_ACTIONS)},
+            {"level": "L3", "label": ai_audit.ACTION_LABELS["L3"], "actions": sorted(ai_audit.L3_ACTIONS)},
+        ],
+        "note": "未知操作按 L3 处理；L3 必须人工审批后才允许业务侧继续执行",
+    }
+
+
+@router.post("/actions", summary="登记并校验一次 AI 操作")
+def run_action(
+    payload: AiActionRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("ai:assist")),
+):
+    return ai_audit.log_action(
+        db,
+        user,
+        payload.action_type,
+        tool_name=payload.tool_name,
+        model=payload.model,
+        params=payload.params,
+        idempotency_key=payload.idempotency_key,
+        result=payload.result,
+    )
+
+
+@router.get("/actions", summary="AI 操作审计日志")
+def action_logs(
+    limit: int = Query(50, ge=1, le=200),
+    level: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("audit:view")),
+):
+    return {"items": ai_audit.list_logs(db, limit, level)}
+
+
+@router.post("/actions/{log_id}/decide", summary="审批 AI 高风险操作")
+def decide_action(
+    log_id: int,
+    payload: AiActionDecision,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return ai_audit.decide(db, log_id, user, payload.approve, payload.comment)
