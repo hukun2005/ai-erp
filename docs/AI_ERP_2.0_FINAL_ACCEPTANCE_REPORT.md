@@ -1,7 +1,7 @@
 # AI-ERP 2.0 数据权限 + 现金流 + 全系统验收：最终验收报告
 
 - 目标仓库：https://github.com/hukun2005/ai-erp
-- 最终 main：`c148077796b41ab088e8a906b0dc93db46ab99e0`（PR #5 合并后）
+- 最终 main：`01759f6`（PR #6 合并后）
 - 专项范围：全系统数据权限审计、现金流预测升级、真实业务验收（E2E/并发/性能/OCR/Windows）
 - 总结论：**四项 PR 全部合并，权限与现金流目标达成；E2E、并发、性能、备份恢复有真实执行证据；Windows 安装包构建成功但安装/升级未真机验证；现金预测准确率因无历史到期快照而无法给出（不伪造）。**
 
@@ -15,6 +15,7 @@
 | [#3](https://github.com/hukun2005/ai-erp/pull/3) | feat(cashflow): 现金流预测 v2 | 已合并 | [run 48721445503](https://github.com/hukun2005/ai-erp/actions/runs/48721445503) 通过 |
 | [#4](https://github.com/hukun2005/ai-erp/pull/4) | test(e2e): Playwright E2E + 并发与性能 | 已合并 | [run 48722625029](https://github.com/hukun2005/ai-erp/actions/runs/48722625029) 通过 |
 | [#5](https://github.com/hukun2005/ai-erp/pull/5) | test(acceptance): OCR 与 Windows 备份恢复 | 已合并 | [run 48723133658](https://github.com/hukun2005/ai-erp/actions/runs/48723133658) 通过 |
+| [#6](https://github.com/hukun2005/ai-erp/pull/6) | docs: 最终验收报告 | 已合并 | [run 48723487872](https://github.com/hukun2005/ai-erp/actions/runs/48723487872) 通过 |
 | — | Windows 安装包构建 | 成功 | [run 48722648503](https://github.com/hukun2005/ai-erp/actions/runs/48722648503) `conclusion=success` |
 
 未修改仓库保护规则、未 force push、未关闭他人 PR（执行期间无其他开放 PR）。
@@ -28,7 +29,7 @@
 `backend/app/services/cashflow.py`（重写为 v2）、`routers/decision.py`（快照/评估接口）、`frontend/src/api/index.js`、`frontend/src/views/DecisionCenter.vue`
 
 **测试与工具（PR A/B/C/D）**
-`backend/tests/test_data_permission.py`（18）、`test_cashflow_model.py`（10）、`test_e2e_business_flow.py`（1）、`test_concurrency.py`（2）、`test_ocr_scenarios.py`（6）、`test_backup_restore.py`（3）、`backend/scripts/bench_perf.py`、`frontend/playwright.config.js`、`frontend/e2e/decision-center.spec.js`
+`backend/tests/test_data_permission.py`（18）、`test_cashflow_model.py`（9）、`test_e2e_business_flow.py`（1）、`test_concurrency.py`（2）、`test_ocr_scenarios.py`（6）、`test_backup_restore.py`（3）、`backend/scripts/bench_perf.py`、`frontend/playwright.config.js`、`frontend/e2e/decision-center.spec.js`
 
 **文档**
 8 份交付文档（见第十节）。
@@ -94,9 +95,9 @@
 
 | 项目 | 结果 | 证据 |
 |---|---|---|
-| 后端全量回归（本机） | `187 passed`（147 既有 + 40 新增） | 见第十一节命令 |
+| 后端全量回归（本机） | `186 passed`（147 既有 + 39 新增） | 见第十一节命令 |
 | 权限矩阵 | 18/18 通过 | `test_data_permission.py` |
-| 现金流口径 | 10/10 通过 | `test_cashflow_model.py` |
+| 现金流口径 | 9/9 通过 | `test_cashflow_model.py` |
 | API 端到端 | 1/1 通过（订单 1000 → 收款 400 → 应收 600 → 现金流 600 → 客户分层 1000/400） | `test_e2e_business_flow.py` |
 | Playwright UI E2E | 2/2 通过（真实 uvicorn + Vite + Chromium） | `frontend/e2e/decision-center.spec.js` |
 | 并发（读路径） | 2/2 通过（6 线程 ×12、8 线程 ×24） | `test_concurrency.py` |
