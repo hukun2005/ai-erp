@@ -53,7 +53,9 @@ def _get(db: Session, period: str) -> AccountPeriod | None:
 def check_period(db: Session, period: str) -> dict:
     """结账前体检：未审核凭证、负库存、未核销应收应付、未认证进项。
 
-    返回结构化清单；任意一项未通过即整体不通过，close_period 会据此阻断。
+    只有会导致账实不符的问题（草稿凭证、负库存）才阻断结账；应收应付未核销、
+    进项未认证属于经营提醒——月末结账不该被「客户还没付款」卡住，否则正常
+    企业永远结不了账。提醒项照常返回，供页面上展示。
     """
     period = period or _now_period()
     items: list[dict] = []
@@ -70,6 +72,7 @@ def check_period(db: Session, period: str) -> dict:
             "label": "未审核凭证",
             "count": draft_count,
             "passed": draft_count == 0,
+            "level": "error",
             "hint": f"{draft_count} 张草稿凭证未审核/未记账",
         }
     )
@@ -82,11 +85,12 @@ def check_period(db: Session, period: str) -> dict:
             "label": "负库存",
             "count": negative_products,
             "passed": negative_products == 0,
+            "level": "error",
             "hint": f"{negative_products} 个商品当前库存为负",
         }
     )
 
-    # 3) 未核销应收
+    # 3) 未核销应收（提醒，不阻断）
     ar_items = ar_service.customer_receivables(db)
     ar_amount = round(sum(item["balance"] for item in ar_items), 2)
     items.append(
@@ -95,12 +99,13 @@ def check_period(db: Session, period: str) -> dict:
             "label": "未核销应收",
             "count": len(ar_items),
             "amount": ar_amount,
-            "passed": ar_amount <= 0.005,
+            "passed": True,
+            "level": "warning",
             "hint": f"{len(ar_items)} 个客户应收未核销，余额 {ar_amount:,.2f}",
         }
     )
 
-    # 4) 未核销应付
+    # 4) 未核销应付（提醒，不阻断）
     ap_items = ap_service.supplier_payables(db)
     ap_amount = round(sum(item["balance"] for item in ap_items), 2)
     items.append(
@@ -109,12 +114,13 @@ def check_period(db: Session, period: str) -> dict:
             "label": "未核销应付",
             "count": len(ap_items),
             "amount": ap_amount,
-            "passed": ap_amount <= 0.005,
+            "passed": True,
+            "level": "warning",
             "hint": f"{len(ap_items)} 个供应商应付未核销，余额 {ap_amount:,.2f}",
         }
     )
 
-    # 5) 未认证进项
+    # 5) 未认证进项（提醒，不阻断）
     uncertified = (
         db.query(Invoice)
         .filter(Invoice.direction == "purchase", Invoice.certified == False, Invoice.status != "voided")  # noqa: E712
@@ -125,17 +131,20 @@ def check_period(db: Session, period: str) -> dict:
             "key": "uncertified_input",
             "label": "未认证进项",
             "count": uncertified,
-            "passed": uncertified == 0,
+            "passed": True,
+            "level": "warning",
             "hint": f"{uncertified} 张进项发票未认证",
         }
     )
 
-    blocking = [item for item in items if not item["passed"]]
+    blocking = [item for item in items if item["level"] == "error" and not item["passed"]]
+    warnings = [item for item in items if item["level"] == "warning" and item["count"]]
     return {
         "period": period,
         "passed": not blocking,
         "items": items,
         "blocking": blocking,
+        "warnings": warnings,
     }
 
 

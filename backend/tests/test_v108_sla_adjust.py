@@ -73,7 +73,7 @@ def test_sla_config_and_scan_remind(api):
     assert row["overdue"] is True
     assert row["waiting_hours"] >= 5
 
-    logs = client.get(f"/api/approvals/sales/{order['id']}/logs").json()
+    logs = client.get(f"/api/approvals/sales/{order['id']}/logs").json()["items"]
     assert any(item["action"] == "remind" for item in logs)
 
 
@@ -95,7 +95,7 @@ def test_sla_scan_escalate(api):
     second = client.post("/api/approval-rules/sla/scan").json()
     assert second["escalated"] >= 1
 
-    logs = client.get(f"/api/approvals/sales/{order['id']}/logs").json()
+    logs = client.get(f"/api/approvals/sales/{order['id']}/logs").json()["items"]
     assert any(item["action"] == "remind" for item in logs)
     assert any(item["action"] == "escalate" for item in logs)
     detail = client.get(f"/api/sales-orders/{order['id']}").json()

@@ -1,0 +1,576 @@
+<script setup>
+/**
+ * 经营驾驶舱：先看结论（健康分 + 核心指标），再看风险（异常 / 资金），
+ * 最后看建议与执行闭环（每日报告 / 决策记录）。
+ * 所有数字来自后端规则计算，页面不做二次口径换算。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { decisionApi } from '../api'
+
+const loading = ref(false)
+const range = ref('30d')
+const overview = ref({ metrics: {}, health: { dimensions: [] }, anomalies: [], anomaly_summary: {} })
+const report = ref({ sections: [], priorities: [] })
+const cashDays = ref(30)
+const cashflow = ref({ buckets: [], summary: {}, inflows: [], outflows: [] })
+const cashRisks = ref([])
+const cashSuggestions = ref([])
+const decisions = ref([])
+const effectiveness = ref(null)
+
+const rangeOptions = [
+  { value: 'today', label: '今日' },
+  { value: '7d', label: '最近 7 天' },
+  { value: '30d', label: '最近 30 天' },
+  { value: '90d', label: '最近 90 天' },
+  { value: 'month', label: '本月' },
+  { value: 'quarter', label: '本季度' },
+  { value: 'year', label: '本年度' },
+]
+
+function money(value) {
+  return '¥' + Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function compact(value) {
+  const amount = Number(value || 0)
+  if (Math.abs(amount) >= 10000) return `¥${(amount / 10000).toFixed(1)} 万`
+  return money(amount)
+}
+
+const metrics = computed(() => overview.value.metrics || {})
+const finance = computed(() => metrics.value.finance || {})
+const health = computed(() => overview.value.health || { dimensions: [] })
+const healthColor = computed(() => {
+  const score = health.value.overall
+  if (score == null) return '#9ca3af'
+  if (score >= 85) return '#10b981'
+  if (score >= 70) return '#0ea5e9'
+  if (score >= 55) return '#f59e0b'
+  return '#ef4444'
+})
+
+const kpis = computed(() => [
+  { key: 'revenue', label: '销售额', value: compact(metrics.value.sales?.revenue), hint: `${metrics.value.sales?.orders || 0} 单`, color: '#6366f1' },
+  { key: 'profit', label: '毛利', value: compact(finance.value.gross_profit), hint: `毛利率 ${finance.value.gross_margin || 0}%`, color: '#8b5cf6' },
+  { key: 'purchase', label: '采购额', value: compact(metrics.value.purchase?.amount), hint: `${metrics.value.purchase?.orders || 0} 单`, color: '#0ea5e9' },
+  { key: 'inventory', label: '库存资金', value: compact(metrics.value.inventory?.value), hint: `${metrics.value.inventory?.sku_count || 0} 个商品`, color: '#f59e0b' },
+  { key: 'receivable', label: '应收余额', value: compact(finance.value.receivable), hint: '未核销', color: '#14b8a6' },
+  { key: 'payable', label: '应付余额', value: compact(finance.value.payable), hint: '未核销', color: '#f97316' },
+])
+
+const anomalySummary = computed(() => overview.value.anomaly_summary || {})
+const levelTag = { high: 'danger', medium: 'warning', low: 'info' }
+const levelText = { high: '高风险', medium: '中风险', low: '提示' }
+
+function fmt(value) {
+  return Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+async function loadOverview() {
+  loading.value = true
+  try {
+    const [summary, daily, cash, risks, advice, list, effect] = await Promise.all([
+      decisionApi.overview({ range: range.value }),
+      decisionApi.dailyReport(),
+      decisionApi.cashflow(cashDays.value),
+      decisionApi.cashflowRisks(),
+      decisionApi.cashflowSuggestions(),
+      decisionApi.decisions({ limit: 8 }),
+      decisionApi.effectiveness(),
+    ])
+    overview.value = summary
+    report.value = daily
+    cashflow.value = cash
+    cashRisks.value = risks.items || []
+    cashSuggestions.value = advice.items || []
+    decisions.value = list.items || []
+    effectiveness.value = effect
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '经营数据加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function changeRange(value) {
+  range.value = value
+  await loadOverview()
+}
+
+async function changeCashDays(days) {
+  cashDays.value = days
+  cashflow.value = await decisionApi.cashflow(days)
+}
+
+async function createDecision(anomaly) {
+  try {
+    await decisionApi.decisionFromAnomaly(anomaly.id)
+    ElMessage.success('已加入决策清单，可跟踪执行与效果')
+    decisions.value = (await decisionApi.decisions({ limit: 8 })).items
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '登记失败')
+  }
+}
+
+async function acceptDecision(record) {
+  try {
+    await decisionApi.updateDecision(record.id, { status: 'accepted' })
+    ElMessage.success('已采纳，执行后记得回来复盘')
+    decisions.value = (await decisionApi.decisions({ limit: 8 })).items
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '更新失败')
+  }
+}
+
+async function rejectDecision(record) {
+  try {
+    await decisionApi.updateDecision(record.id, { status: 'rejected' })
+    decisions.value = (await decisionApi.decisions({ limit: 8 })).items
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '更新失败')
+  }
+}
+
+const statusText = {
+  suggested: '待决策',
+  accepted: '已采纳',
+  rejected: '已驳回',
+  executed: '已执行',
+  verified: '已复盘',
+}
+
+onMounted(loadOverview)
+</script>
+
+<template>
+  <div v-loading="loading" class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">经营驾驶舱</h1>
+        <p class="page-subtitle">
+          指标来自真实单据，健康分与异常均由可解释规则计算
+          <span v-if="overview.generated_at" class="muted">· {{ overview.generated_at }}</span>
+        </p>
+      </div>
+      <div class="header-actions">
+        <el-select :model-value="range" size="default" style="width: 130px" @change="changeRange">
+          <el-option v-for="item in rangeOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+        <el-button :loading="loading" @click="loadOverview">
+          <el-icon><Refresh /></el-icon>&nbsp;刷新
+        </el-button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div v-for="item in kpis" :key="item.key" class="kpi">
+        <span class="kpi-label">{{ item.label }}</span>
+        <span class="kpi-value" :style="{ color: item.color }">{{ item.value }}</span>
+        <span class="kpi-hint">{{ item.hint }}</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">企业经营健康评分</div>
+        <div class="health-head">
+          <div class="health-score" :style="{ color: healthColor }">
+            {{ health.overall ?? '—' }}
+            <span class="health-unit">分</span>
+          </div>
+          <div class="health-meta">
+            <el-tag :type="health.overall >= 70 ? 'success' : health.overall >= 55 ? 'warning' : 'danger'" effect="light">
+              {{ health.grade || '数据不足' }}
+            </el-tag>
+            <span class="muted">数据覆盖率 {{ health.coverage || 0 }}%</span>
+            <span class="muted">{{ health.method }}</span>
+          </div>
+        </div>
+        <div class="dims">
+          <div v-for="dim in health.dimensions" :key="dim.key" class="dim">
+            <div class="dim-top">
+              <span>{{ dim.label }}</span>
+              <span class="dim-score">{{ dim.status === 'ok' ? dim.score : '数据不足' }}</span>
+            </div>
+            <el-progress
+              :percentage="dim.score || 0"
+              :stroke-width="6"
+              :show-text="false"
+              :color="dim.score >= 70 ? '#10b981' : dim.score >= 55 ? '#f59e0b' : '#ef4444'"
+            />
+            <div v-if="dim.deductions && dim.deductions.length" class="dim-note">{{ dim.deductions[0] }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          今日经营简讯
+          <span class="muted">置信度 {{ Math.round((report.confidence || 0) * 100) }}%</span>
+        </div>
+        <div class="report-sections">
+          <div v-for="section in report.sections" :key="section.key" class="report-item">
+            <div class="report-top">
+              <span>{{ section.title }}</span>
+              <span class="report-value">{{ section.value != null ? fmt(section.value) : '—' }}</span>
+            </div>
+            <p class="report-detail">{{ section.detail }}</p>
+          </div>
+        </div>
+        <el-alert
+          v-for="warning in report.warnings"
+          :key="warning"
+          :title="warning"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mt8"
+        />
+        <div v-if="report.priorities && report.priorities.length" class="priorities">
+          <div class="sub-title">优先处理</div>
+          <div v-for="item in report.priorities" :key="item.title + item.object" class="priority">
+            <el-tag :type="levelTag[item.level]" size="small" effect="light">{{ levelText[item.level] }}</el-tag>
+            <span class="priority-title">{{ item.object }} · {{ item.title }}</span>
+            <span class="priority-advice">{{ item.suggestion }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        经营异常
+        <span class="muted">
+          高 {{ anomalySummary.high || 0 }} · 中 {{ anomalySummary.medium || 0 }} · 共 {{ anomalySummary.total || 0 }} 项
+        </span>
+      </div>
+      <el-empty v-if="!overview.anomalies?.length" description="当前没有检测到异常" :image-size="80" />
+      <div v-else class="anomalies">
+        <div v-for="item in overview.anomalies" :key="item.id" class="anomaly">
+          <el-tag :type="levelTag[item.level]" effect="dark" size="small">{{ levelText[item.level] }}</el-tag>
+          <div class="anomaly-main">
+            <div class="anomaly-title">{{ item.type_label }} · {{ item.object }}</div>
+            <div class="anomaly-reason">{{ item.reason }}</div>
+            <div class="anomaly-evidence">{{ (item.evidence || []).join(' / ') }}</div>
+          </div>
+          <div class="anomaly-amount">{{ item.amount ? compact(item.amount) : '' }}</div>
+          <el-button link type="primary" @click="createDecision(item)">加入决策</el-button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        现金流预测
+        <span class="muted">{{ cashflow.certainty_note }}</span>
+        <div class="cash-tabs">
+          <el-button
+            v-for="days in [7, 30, 90]"
+            :key="days"
+            size="small"
+            :type="cashDays === days ? 'primary' : 'default'"
+            @click="changeCashDays(days)"
+          >
+            {{ days }} 天
+          </el-button>
+        </div>
+      </div>
+      <div class="cash-summary">
+        <div><span class="muted">当前资金</span><b>{{ money(cashflow.opening_balance) }}</b></div>
+        <div><span class="muted">预计回款</span><b class="up">{{ money(cashflow.summary?.expected_inflow) }}</b></div>
+        <div><span class="muted">预计付款</span><b class="down">{{ money(cashflow.summary?.expected_outflow) }}</b></div>
+        <div><span class="muted">期末资金</span><b>{{ money(cashflow.summary?.closing_balance) }}</b></div>
+        <div>
+          <span class="muted">最低余额</span>
+          <b :class="cashflow.summary?.min_balance < 0 ? 'down' : ''">{{ money(cashflow.summary?.min_balance) }}</b>
+        </div>
+      </div>
+      <el-table :data="cashflow.buckets" size="small" max-height="260">
+        <el-table-column prop="label" label="区间" width="130" />
+        <el-table-column label="已确认回款">
+          <template #default="{ row }">{{ fmt(row.confirmed_inflow) }}</template>
+        </el-table-column>
+        <el-table-column label="预计回款">
+          <template #default="{ row }">{{ fmt(row.estimated_inflow) }}</template>
+        </el-table-column>
+        <el-table-column label="已确认付款">
+          <template #default="{ row }">{{ fmt(row.confirmed_outflow) }}</template>
+        </el-table-column>
+        <el-table-column label="预计付款">
+          <template #default="{ row }">{{ fmt(row.estimated_outflow) }}</template>
+        </el-table-column>
+        <el-table-column label="期末余额" width="130">
+          <template #default="{ row }">
+            <span :class="row.closing_balance < 0 ? 'down' : ''">{{ fmt(row.closing_balance) }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-if="cashRisks.length" class="advice">
+        <div class="sub-title">资金风险</div>
+        <div v-for="risk in cashRisks" :key="risk.type" class="advice-item">
+          <el-tag :type="levelTag[risk.level]" size="small" effect="light">{{ levelText[risk.level] }}</el-tag>
+          <b>{{ risk.title }}</b>
+          <span class="muted">{{ risk.suggestion }}</span>
+        </div>
+      </div>
+      <div v-if="cashSuggestions.length" class="advice">
+        <div class="sub-title">资金建议（AI 只提建议，不执行付款）</div>
+        <div v-for="item in cashSuggestions" :key="item.title" class="advice-item">
+          <b>{{ item.title }}</b>
+          <span class="muted">{{ item.detail }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        决策执行闭环
+        <span class="muted" v-if="effectiveness">
+          采纳率 {{ effectiveness.acceptance_rate || 0 }}% · 已复盘 {{ effectiveness.verified || 0 }} 条
+        </span>
+      </div>
+      <el-empty v-if="!decisions.length" description="还没有决策记录，可从异常一键加入" :image-size="80" />
+      <div v-else class="decisions">
+        <div v-for="record in decisions" :key="record.id" class="decision">
+          <el-tag size="small" effect="plain">{{ statusText[record.status] || record.status }}</el-tag>
+          <div class="decision-main">
+            <div class="decision-title">{{ record.title }}</div>
+            <div class="muted">{{ record.summary }}</div>
+            <div class="decision-suggestion">{{ record.suggestion }}</div>
+          </div>
+          <div class="decision-actions">
+            <el-button v-if="record.status === 'suggested'" size="small" type="primary" @click="acceptDecision(record)">
+              采纳
+            </el-button>
+            <el-button v-if="record.status === 'suggested'" size="small" @click="rejectDecision(record)">驳回</el-button>
+            <span v-if="record.accuracy != null" class="muted">准确率 {{ record.accuracy }}%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.muted {
+  color: var(--text-3, #909399);
+  font-size: 12px;
+  font-weight: 400;
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.kpi {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #ebeef5);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kpi-label {
+  color: var(--text-3, #909399);
+  font-size: 13px;
+}
+.kpi-value {
+  font-size: 22px;
+  font-weight: 600;
+}
+.kpi-hint {
+  color: var(--text-3, #909399);
+  font-size: 12px;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.health-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.health-score {
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1;
+}
+.health-unit {
+  font-size: 14px;
+  color: var(--text-3, #909399);
+}
+.health-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.dims {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.dim-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.dim-score {
+  font-weight: 600;
+}
+.dim-note {
+  color: #ef4444;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.report-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.report-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.report-value {
+  font-weight: 600;
+}
+.report-detail {
+  margin: 2px 0 0;
+  color: var(--text-2, #606266);
+  font-size: 12px;
+}
+.mt8 {
+  margin-top: 8px;
+}
+.sub-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 12px 0 8px;
+}
+.priorities,
+.advice {
+  margin-top: 8px;
+}
+.priority,
+.advice-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border, #ebeef5);
+  font-size: 13px;
+}
+.priority-title {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.priority-advice {
+  color: var(--text-3, #909399);
+}
+.anomalies {
+  display: flex;
+  flex-direction: column;
+}
+.anomaly {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border, #ebeef5);
+}
+.anomaly-main {
+  flex: 1;
+}
+.anomaly-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+.anomaly-reason {
+  font-size: 13px;
+  color: var(--text-2, #606266);
+  margin: 2px 0;
+}
+.anomaly-evidence {
+  font-size: 12px;
+  color: var(--text-3, #909399);
+}
+.anomaly-amount {
+  font-weight: 600;
+  color: #ef4444;
+}
+.cash-tabs {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.cash-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-bottom: 12px;
+}
+.cash-summary div {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+}
+.cash-summary b {
+  font-size: 16px;
+}
+.up {
+  color: #10b981;
+}
+.down {
+  color: #ef4444;
+}
+.decisions {
+  display: flex;
+  flex-direction: column;
+}
+.decision {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border, #ebeef5);
+}
+.decision-main {
+  flex: 1;
+}
+.decision-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+.decision-suggestion {
+  font-size: 13px;
+  color: var(--text-2, #606266);
+}
+.decision-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+</style>

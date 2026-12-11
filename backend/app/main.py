@@ -26,6 +26,7 @@ from .routers import (
     credit_admin,
     dashboard,
     data_exchange,
+    decision,
     finance,
     inbox,
     inbounds,
@@ -134,6 +135,7 @@ app.include_router(reconciliation.router)
 app.include_router(invoices.router)
 app.include_router(public_statements.router)
 app.include_router(dashboard.router)
+app.include_router(decision.router)
 app.include_router(data_exchange.router)
 app.include_router(finance.router)
 app.include_router(ledger.router)

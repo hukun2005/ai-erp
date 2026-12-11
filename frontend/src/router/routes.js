@@ -18,6 +18,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'decision-center',
+    name: 'decision-center',
+    component: () => import('../views/DecisionCenter.vue'),
+    meta: {
+      title: '经营驾驶舱',
+      icon: 'Odometer',
+      perm: 'finance:view',
+      group: '工作台',
+      desc: '健康评分、经营异常、现金流预测与决策闭环',
+    },
+  },
+  {
     path: 'inbox',
     name: 'inbox',
     component: () => import('../views/Inbox.vue'),
@@ -388,6 +400,18 @@ export const workspaceRoutes = [
   },
 
   // ── 智能 ──────────────────────────────────────────────
+  {
+    path: 'ai-center',
+    name: 'ai-center',
+    component: () => import('../views/AiCenter.vue'),
+    meta: {
+      title: 'AI 智能中心',
+      icon: 'Cpu',
+      perm: 'ai:insight',
+      group: '智能',
+      desc: '客户智能、需求预测、供应商评分与 AI 操作审计',
+    },
+  },
   {
     path: 'ai',
     name: 'ai',

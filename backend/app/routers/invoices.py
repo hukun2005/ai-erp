@@ -18,7 +18,7 @@ from ..deps import get_current_user, get_db, require_perm
 from ..models import Invoice, User
 from ..schemas import InvoiceAction, InvoiceCreate, InvoiceOut, InvoiceUpdate
 from ..services import importer
-from ..services import matching
+from ..services import invoice_matching
 from ..services.docx_render import doc_to_bytes, docx_response, money
 
 router = APIRouter(prefix="/api/invoices", tags=["发票管理"])
@@ -62,7 +62,7 @@ def list_invoices(
 
 @router.get("/three-way", dependencies=[Depends(require_perm("invoice:view"))])
 def three_way_match(db: Session = Depends(get_db)):
-    return matching.three_way_match(db)
+    return invoice_matching.three_way_match(db)
 
 
 @router.get("/summary", dependencies=[Depends(require_perm("invoice:view"))])
