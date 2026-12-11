@@ -17,8 +17,8 @@ Electron 渲染进程 → 本地 FastAPI（127.0.0.1:8790） → httpx → 大�
 
 | 关注点 | 实现 | Win7 风险 |
 |---|---|---|
-| HTTPS 客户端 | Python `httpx` + `certifi` 证书包 | 低：证书包随包分发，不依赖系统证书库 |
-| TLS 协议 | Python 3.8 `ssl` 默认 TLS 1.2+ | **高**：Win7 需 SP1 + 根证书更新 + 启用 TLS 1.2（KB3140245 等） |
+| HTTPS 客户端 | Python `httpx` + Python 3.8 自带 OpenSSL + `certifi` 证书包 | 低：AI HTTP 客户端不走 Windows SChannel，CA 包随包分发 |
+| TLS 协议 | Python 3.8 的 OpenSSL 1.1.1k 支持 TLS 1.2/1.3 | 中：目标服务端可能拒绝旧客户端；Electron 自身 HTTPS、企业代理/杀毒软件中间人仍受 Win7 系统环境影响 |
 | 证书校验 | **始终开启**（未使用 `verify=False`） | 不降级、不豁免 |
 | 超时/重试 | `LLM_TIMEOUT_SECONDS=45`，工具轮次 `LLM_MAX_TOOL_ROUNDS=6`，调用上限 12 | 一致 |
 | 视觉模型（OCR） | `VISION_TIMEOUT_SECONDS=60`，图片本地压缩至 2000px | 一致 |
@@ -35,6 +35,8 @@ Electron 渲染进程 → 本地 FastAPI（127.0.0.1:8790） → httpx → 大�
 | 超时/异常回退 | 服务层测试 | ✅ 通过 |
 | 图片识别链路 | `tests/test_inbound_recognize.py`（33 项，含假模型） | ✅ 通过 |
 | 证书校验是否被关闭 | 代码扫描：无 `verify=False`、无 `SSL_CERT_NONE` | ✅ 通过 |
+| 未配置 Key 的降级 | 打包后端启动后 `/api/health` 返回 `llm_enabled=false` | ✅ 通过 |
+| 真实模型 HTTPS 请求 | 本机无 `LLM_API_KEY` | ❌ 未执行 |
 | Win7 真实 HTTPS 请求 | — | ❌ 未执行 |
 
 ## 4. Windows 7 TLS 前置条件（部署检查表）
@@ -57,8 +59,12 @@ systeminfo | Select-String "OS Name","OS Version","System Type"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri "https://api.openai.com/v1/models" -UseBasicParsing -TimeoutSec 10
 
-# 或使用打包内的证书包做 Python 侧验证
-& "$env:LOCALAPPDATA\Programs\AI-ERP\resources\backend\erp-server.exe" --version
+# 用打包后端做一次真实的模型请求（不要把 Key 写进脚本或日志）
+$env:LLM_API_KEY = "<在 Win7 上临时设置>"
+$env:LLM_BASE_URL = "https://api.openai.com/v1"
+$env:LLM_MODEL = "gpt-4o-mini"
+# 启动 AI-ERP 后，在「AI 智能中心」发一句“库存概况”；
+# 同时在 %APPDATA%\AI-ERP\data\logs\backend.log 查找“大模型调用完成/失败，降级”。
 ```
 
 ## 5. 失败时的正确处理（禁止事项）
@@ -74,7 +80,7 @@ Invoke-WebRequest -Uri "https://api.openai.com/v1/models" -UseBasicParsing -Time
 
 ## 6. 未解决
 
-1. Windows 7 真实 TLS 连通性、根证书状态未验证；
-2. 企业代理/防火墙场景未验证；
+1. 本机没有 `LLM_API_KEY`，真实模型请求、超时/重试/降级只在自动化假模型与代码层验证；
+2. Windows 7 真实 TLS 连通性、企业代理/防火墙场景未验证；
 3. 大模型服务端对旧 TLS 客户端的兼容性取决于服务商，需在真机用实际 Key 测试；
 4. 未在 Win7 上测试流式输出（SSE）与长连接断开后的重连表现。

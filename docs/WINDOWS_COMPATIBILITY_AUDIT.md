@@ -1,25 +1,28 @@
 # Windows 三系统兼容性审计报告
 
-> 审计时间：2026-12-11
-> 审计对象：`hukun2005/ai-erp`，起点 `main@b3323eb`（v1.1.0，PR #8 合并后）
+> 审计时间：2026-12-11（复审）
+> 审计对象：`hukun2005/ai-erp`，起点 `main@b3323eb`（v1.1.0，PR #8 合并后），
+> 复审时 `main@af97ff7`（PR #12 合并后）
 > 审计原则：先读代码与真实版本，再给结论；不依据历史版本或记忆推广。
 
-## 1. 仓库与流水线现状（审计时）
+## 1. 仓库与流水线现状（复审时）
 
 | 项目 | 实际值 |
 |---|---|
-| 最新 `main` | `b3323eb`（Merge PR #8，version 1.1.0） |
-| 未合并 PR | 无 |
-| 最近 CI | 全绿（`CI`、`Build Desktop`） |
-| 桌面端 Electron（起点） | **22.3.27**（devDependency） |
-| 桌面端 electron-builder（起点） | ^25.1.8 |
-| 桌面端 electron-updater（起点） | ^6.3.9 |
-| 后端 Python（CI） | 3.11 |
-| 后端打包 | PyInstaller 6.11.1，onedir（`backend/erp-server.spec`） |
+| 最新 `main` | `af97ff7`（Merge PR #12，2026-12-11 15:30 +08:00） |
+| 未合并 PR | #10（Python 3.8 修复，CI 全绿）、#13（一致性测试与验收文档） |
+| 最近 CI | `main` 全绿；#10 全绿；#13 的 py3.8 job 因 `openpyxl` 遗漏失败（已在本分支修复） |
+| 桌面端 Electron（现代） | **45.7.0**（Chromium 156.0.8078.129） |
+| 桌面端 Electron（Win7） | **22.3.27**（Chromium 108.0.5359.215） |
+| 桌面端 electron-builder | 26.18.0 |
+| 桌面端 electron-updater | 6.8.11 |
+| 后端 Python（现代 CI） | 3.11；本机复审用 3.13.15 |
+| 后端 Python（Win7） | 3.8.10（本机实测） |
+| 后端打包 | PyInstaller 6.11.1（CI），本机复审用 6.22.3 |
 | 前端 | Vue 3.5 / Vite 5.4 / Element Plus 2.8 / ECharts 5.5 / Pinia 2.2 |
 | 数据库 | SQLite（WAL），`ensure_schema()` 建表 + 增量 ALTER TABLE |
 | 用户数据 | `%APPDATA%\AI-ERP\data`（Electron userData） |
-| 更新机制 | electron-updater generic provider，`latest.yml` |
+| 更新机制 | electron-updater generic provider；`latest` / `win7` 两条 metadata 通道；更新 URL 仍为占位地址 |
 
 ## 2. 关键结论：起点其实是"单一 Win7 兼容版本"
 
@@ -74,6 +77,19 @@ reportlab 5.1 都要求 Python ≥ 3.9，**当前代码根本无法在 Python 3.
 4. `app/services/invoice_matching.py`：无 `from __future__ import annotations` 时 def 阶段求值 `tuple[float, float]`；
 5. `tests/test_inbound_recognize.py`：使用 `str.removeprefix`（3.9+）。
 
+### 3.2.1 复审新增发现（本轮修复）
+
+| 编号 | 问题 | 证据 | 修复 |
+|---|---|---|---|
+| R7 | `backend/desktop_entry.py` 使用 `list[logging.Handler]`，无 future import，Python 3.8 在 def 阶段抛 `TypeError`；旧检查器只扫 `app/` 与 `tests/`，漏掉了打包入口 | CPython 3.8.10 实测；静态扫描定位 | 补 future import；检查器改为扫描整个 backend（165 个文件）并区分“有/无 future import”的求值时机 |
+| R8 | `backend/scripts/check_sms.py` 使用 `dict[str, str]`，同类 3.8 启动问题 | 静态扫描 | 补 future import |
+| R9 | `requirements-win7.txt` 含中文注释，Python 3.8 自带 pip 21.1.1 在中文 Windows 按 GBK 读取，安装阶段 `UnicodeDecodeError` | 本机 CPython 3.8 venv 实测 | 锁定文件改为纯 ASCII；补齐全部传递依赖精确版本 |
+| R10 | `requirements-win7.txt` 遗漏 `openpyxl`，PR #13 的 py3.8 CI 在导入 `app.main` 时失败 | GitHub Actions run 48736790972 | 补回 `openpyxl==3.1.5` |
+| R11 | `modern.nsh` / `win7.nsh` 用 `CurrentVersion` 判断系统；Windows 10/11 该值仍为 `6.3`，主版本安装包会误判为 Windows 8.1 并 `Abort` | 本机 Windows 11 注册表实测 `CurrentVersion=6.3`、`CurrentMajorVersionNumber=10` | 改用 `CurrentMajorVersionNumber`；增加配置检查防回退；NSIS include 补 UTF-8 BOM |
+| R12 | `desktop/configs/base.json` 引用不存在的 `ai-erp-user-manual-v1.6-20261114.pdf`，安装包构建会因 `extraResources` 源文件缺失失败 | `Test-Path` = False；构建日志 | 改用仓库内真实存在的 `ai-erp-user-manual.pdf`，并在配置检查中断言文件存在 |
+| R13 | `build-flavor.mjs modern --dir` 同时传 `--win nsis`，electron-builder 仍走 NSIS 目标，`npm run pack:*` 与 `--dir` 语义失效 | 本机实测；代码 | `--dir` 与 `--win nsis` 显式二选一 |
+| R14 | `_migrate_stock_balance_batches()` 的索引重建顺序没有回归测试，后续改动容易把 `CREATE INDEX` 放回 `DROP TABLE` 之前 | 代码审查 | 现有代码已是先删表后建索引；补充注释与老库迁移测试，锁定“重建后索引仍存在” |
+
 ### 3.3 前端
 
 | 检查项 | 结果 |
@@ -123,11 +139,37 @@ reportlab 5.1 都要求 Python ≥ 3.9，**当前代码根本无法在 Python 3.
 | R4 | 产物分名（`Win7` / `Win10-11`）、更新通道分离（`win7.yml` / `latest.yml`）、安装包系统检测 | PR #9 / #12 |
 | R5 | 升级前自动备份 `backup_before_upgrade()` | PR #13 |
 | R6 | CI 增加 py3.8 全量测试、win7 前端构建、配置漂移检查、功能一致性守护测试 | PR #10 / #11 / #12 / #13 |
+| R7-R8 | 打包入口与检查脚本的 3.8 运行期注解修复，检查范围扩到整个 backend | PR #13 |
+| R9 | Win7 依赖锁定改为 ASCII，补齐传递依赖精确版本 | PR #13 |
+| R10 | 补回 `openpyxl`，修复 py3.8 CI 导入失败 | PR #10 / #13 |
+| R11 | 安装包改用 `CurrentMajorVersionNumber`，修复 Win10/11 误判 | PR #13 |
+| R12 | 安装包使用真实存在的使用手册 | PR #13 |
+| R13 | `--dir` 打包语义修复 | PR #13 |
+| R14 | 批次库存迁移索引重建顺序修复 + 老库迁移测试 | PR #13 |
 
-## 6. 未解决 / 未验证
+## 6. 本轮实际验证
+
+| 验证 | 环境 | 结果 |
+|---|---|---|
+| 后端全量测试（现代） | Python 3.13.15 / Windows 11 26300 | 195 passed |
+| 后端全量测试（Win7 锁定依赖） | CPython 3.8.10 / Windows x64 | 195 passed |
+| 3.8 静态兼容检查 | 165 个 py 文件 | 通过 |
+| cp38 轮子安装 | `pip install --no-index`，全部 cp38/py3 wheel | 通过，`pip check` 无冲突 |
+| 前端 Win7 构建 | Vite 5.4.21 / chrome108 | 成功，114 个产物 |
+| Electron 45 解包构建 | Windows 11 | 成功；日志 Electron 45.7.0 / Chromium 156.0.8078.129 |
+| Electron 22 解包构建 | Windows 11 | 成功；日志 Electron 22.3.27 / Chromium 108.0.5359.215 |
+| Python 3.8 冻结后端 | PyInstaller 6.11.1 / CPython 3.8.10 | 成功；`/api/health=ok`，自动建库/WAL/日志正常 |
+| 两套解包应用启动 | Windows 11 | 主窗口显示、后端 `/api/health=ok`、正常关闭无残留；Electron 22 版日志出现“建议改用主版本”提示 |
+| NSIS include 编译 | makensis 3.0.4.1 | 两个脚本编译通过 |
+| 全量 NSIS 安装包 | Windows 11 本机 | 在本机生成 uninstaller 阶段被系统拦截（exit 2），未完成；CI/干净 Windows runner 需复验 |
+
+## 7. 未解决 / 未验证
 
 1. **Windows 7 真机验收未执行**（无可用 Win7 SP1 虚拟机）：安装、启动、渲染、输入法、打印、AI 联网均未在 Win7 上实测。
 2. PyInstaller 6.x 官方仅"支持 Windows 8+"，其 bootloader 以 Win7 特性级别编译；冻结 exe 在 Win7 的真实启动仍需验证。
-3. Win7 的 TLS 1.2 / 根证书依赖系统补丁状态，无法在 CI 中模拟。
+3. **Windows 10/11 安装包在本机的完整 NSIS 构建未通过**：electron-builder 执行生成的中间安装包以创建 uninstaller 时返回 exit 2；两套 unpacked 产物与后端启动已通过，安装包需在干净 Windows runner 或关闭 SmartScreen/安全软件的测试机复验。
+4. 更新源仍是占位地址 `https://updates.example.com/ai-erp/`，自动更新未做真实拉取。
+5. 真实大模型 API 未测试（本机无 Key）；只验证了未配置 Key 的规则引擎降级。
+6. Windows 7 的 TLS 1.2 / 根证书状态、企业代理、中文输入法、打印未验证。
 
 以上均在 `WINDOWS7_COMPATIBILITY_REPORT.md` 与 `WINDOWS_FINAL_ACCEPTANCE_REPORT.md` 中列为"未通过/未验证"，**不视为已完成**。

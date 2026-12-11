@@ -42,7 +42,9 @@ frontend/dist/
 
 # ================= 测试 / 迁移临时目录 =================
 pytest-work/
+pytest-of-*/
 migration-work/
+backend/tmp*
 
 # ================= IDE =================
 .idea/

@@ -10,7 +10,7 @@
 |---|---|---|
 | 安装包 | `AI-ERP-Setup-Win7-x64.exe` | `AI-ERP-Setup-Win10-11-x64.exe` |
 | Electron | **22.3.27**（最后支持 Win7 的版本） | **45.7.0** |
-| Chromium | 108 | 140+ |
+| Chromium | 108.0.5359.215 | 156.0.8078.129 |
 | Python | **3.8.10** | 3.11（CI） |
 | 依赖锁定 | `backend/requirements-win7.txt` | `backend/requirements.txt` |
 | 前端构建目标 | `chrome108` | `modules`（Vite 默认） |
@@ -47,35 +47,45 @@
 | `app/routers/ai.py` | 同上 |
 | `app/services/invoice_matching.py` | 补 `from __future__ import annotations` |
 | `tests/test_inbound_recognize.py` | `removeprefix` → 等价实现 |
+| `desktop_entry.py` | 补 future import，修复 `list[logging.Handler]` 在 3.8 的 def 阶段 `TypeError`（打包后端的真实入口） |
+| `scripts/check_sms.py` | 补 future import，修复 `dict[str, str]` 同类问题 |
 
-**回归结果**：`pytest` 全量通过（包含 OCR、财务、权限、AI 工具、现金流等 186 项）。
+**回归结果**：`pytest` 全量通过（包含 OCR、财务、权限、AI 工具、现金流等 **195 项**；
+Python 3.8.10 实测 327.61 秒；现代 Python 3.13.15 同样 195 项）。
 
-**防回退**：`backend/scripts/check_py38_compat.py` 三道检查（3.8 语法、运行期内省注解、3.9+ 标准库），
-由 `tests/test_py38_compat.py` 与 CI `backend-win7` job 强制执行。
+**防回退**：`backend/scripts/check_py38_compat.py` 三道检查（3.8 语法、运行期注解、3.9+ 标准库），
+默认扫描整个 backend（165 个 py 文件），由 `tests/test_py38_compat.py` 与 CI `backend-win7` job 强制执行。
 
 ### 2.3 前端（Chromium 108）
 
 - `vite.config.js` 增加 `win7` 模式，`build.target = 'chrome108'`；
-- 实测 `npm run build:win7` 成功（113 个产物）；
+- 实测 `npm run build:win7` 成功（114 个构建文件）；
 - 源码扫描未发现 Chromium 108 不支持的 API，**不需要 Polyfill**，也没有删除任何页面功能；
 - `check-build-target.mjs` 与 CI `frontend-win7` job 锁定该目标。
 
 ### 2.4 安装包与更新
 
 - 安装包命名区分两个环境，互不覆盖；
+- 安装包检测使用 `CurrentMajorVersionNumber` 而不是 `CurrentVersion`（Windows 10/11 的
+  `CurrentVersion` 仍是 6.3，旧写法会把主版本误判成 Windows 8.1 并拒绝安装）；
 - Win7 安装包检测：64 位、Windows 7（6.1）、SP1、已装主版本拦截；
 - 更新通道 `win7` 与 `latest` 分离，Win7 不会收到主版本更新，反之亦然；
 - `autoUpdater.allowDowngrade = false`，安装前自动备份数据（原有能力保留）。
+
+> 更新源仍是占位地址，自动更新未做真实拉取；不能把“通道已分离”当成“更新已验证”。
 
 ## 3. 已验证 / 未验证清单
 
 | 验收项 | 状态 | 依据 |
 |---|---|---|
-| Python 3.8 安装全部依赖 | ✅ 已验证 | 本地 venv + CI job |
-| Python 3.8 下后端全量测试 | ✅ 已验证 | 本地 186 passed |
-| 前端 Chromium 108 目标构建 | ✅ 已验证 | 本地 + CI job |
-| Electron 22 打包配置可生成 | ✅ 配置级验证 | `check-runtime-config.mjs` |
+| Python 3.8 安装全部依赖 | ✅ 已验证 | 本机 3.8.10 venv + `pip check` |
+| Python 3.8 下后端全量测试 | ✅ 已验证 | 本机 195 passed |
+| 前端 Chromium 108 目标构建 | ✅ 已验证 | 本机 + CI job |
+| Electron 22 解包构建 | ✅ 已验证 | `win7-unpacked` 生成，日志 Electron 22.3.27 / Chromium 108.0.5359.215 |
+| Python 3.8 冻结后端 | ✅ 已验证（Win11） | PyInstaller 6.11.1 产物 `/api/health=ok`，自动建库/WAL/日志正常 |
+| Electron 22 + Python 3.8 解包应用启动 | ✅ 仅在 Windows 11 上冒烟 | 主窗口显示、后端健康、正常关闭无残留；**不等于 Win7 启动** |
 | 安装包 NSIS 脚本可编译 | ✅ 已验证 | makensis 3.0.4.1 编译通过 |
+| 完整 NSIS 安装包构建 | ❌ **本机失败** | electron-builder 生成 uninstaller 的中间安装包被本机系统拦截（exit 2）；干净 runner 待复验 |
 | 安装包在 Win7 真实安装 | ❌ **未验证** | 无 Win7 环境 |
 | 应用在 Win7 启动/登录 | ❌ **未验证** | 同上 |
 | Win7 下 Chromium 108 渲染/输入法/打印 | ❌ **未验证** | 同上 |
@@ -90,9 +100,10 @@
    - 替代方案（若真机失败）：Win7 包改用 **Python 3.8 嵌入式运行时 + 源码** 方式分发，
      由 Electron 直接 `spawn python.exe desktop_entry.py`，彻底绕开 bootloader 的 OS 限制；
      该方案不影响 Win10/11 主版本。
-2. **TLS/证书**：Python 3.8 使用 `certifi` 证书包，但底层 TLS 依赖 Windows SChannel；
-   Windows 7 必须安装 SP1 + KB3140245 等补丁并启用 TLS 1.2 才能访问现代 AI 服务。
-   系统未打补丁属环境问题，**不用关闭证书校验来"修复"**。
+2. **TLS/证书**：后端 `httpx` 使用 Python 3.8 自带的 OpenSSL 1.1.1k 和 `certifi` CA 包，
+   不使用 Windows SChannel 的证书库；因此系统根证书更新对 AI HTTP 客户端不是硬依赖。
+   但 Electron/Chromium 自身的 HTTPS、企业代理/杀毒软件的 TLS 中间人、以及目标服务端是否
+   接受旧客户端仍受 Windows 7 环境影响。必须在 Win7 真机用实际端点验证，**不得关闭证书校验**。
 3. **Electron 22 已 EOL**：不再有安全更新。Win7 兼容版必须提示安全风险，不得宣称与主版本同等安全。
 
 ## 5. 复现方法（供后续真机验收）
@@ -104,6 +115,9 @@ powershell -ExecutionPolicy Bypass -File desktop\scripts\build.ps1 -Flavor win7
 # 2. 产物
 #    desktop\release\AI-ERP-Setup-Win7-x64.exe
 #    desktop\release\win7.yml
+#
+# 只验证 Electron 解包（不生成 NSIS 安装包）：
+node desktop\scripts\build-flavor.mjs win7 --dir
 
 # 3. 在 Windows 7 SP1 x64 上安装后检查
 #    %APPDATA%\AI-ERP\logs\main.log        Electron 主进程日志（含 flavor/Electron/Chromium）

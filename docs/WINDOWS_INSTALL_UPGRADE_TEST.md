@@ -17,20 +17,21 @@
 | 检测 | 行为 |
 |---|---|
 | 非 64 位 | 阻断，提示仅提供 64 位安装包 |
-| Windows 7（`CurrentVersion=6.1`） | 阻断，提示改用 `AI-ERP-Setup-Win7-x64.exe` |
-| Windows 8（6.2）/ 8.1（6.3） | 阻断，提示升级系统 |
+| 无 `CurrentMajorVersionNumber` 且 `CurrentVersion=6.1` | 阻断，提示改用 `AI-ERP-Setup-Win7-x64.exe` |
+| 无 `CurrentMajorVersionNumber` 且为 8/8.1 | 阻断，提示升级系统 |
+| `CurrentMajorVersionNumber>=10` | 正常安装（Windows 10/11；旧写法会把该值误判为 6.3） |
 | 已安装 Win7 兼容版（`HKCU\Software\AI-ERP\Flavor=win7`） | 提示"将替换程序文件，用户数据保留"，可继续 |
-| 其他 | 正常安装 |
 
 ### 2.2 Win7 兼容版（`installer/win7.nsh`）
 
 | 检测 | 行为 |
 |---|---|
 | 非 64 位 | 阻断（32 位未验证） |
-| 非 Windows 7 | 提示"仅适用于 Win7 SP1，Win10/11 请用主版本"，可强制继续 |
-| 未安装 SP1（`CSDVersion` 为空） | 提示可能无法连接 AI 服务（TLS/根证书），可强制继续 |
+| `CurrentMajorVersionNumber>=10`（Win10/11） | **阻断**，提示使用主版本安装包 |
+| `CurrentVersion != "6.1"`（Win8/8.1） | **阻断**，提示不在支持范围 |
+| Windows 7 但 `CSDVersion` 为空（未装 SP1） | **阻断**，要求先安装 SP1 |
 | 已安装主版本（`Flavor=modern`） | **阻断**，不允许兼容版覆盖主版本 |
-| 其他 | 正常安装 |
+| 其他（Win7 SP1 x64） | 正常安装 |
 
 安装/卸载会写入 `HKCU\Software\AI-ERP`：`Flavor`（modern/win7）、`Channel`、`Version`，用于后续覆盖保护与技术支持定位。
 
@@ -63,7 +64,9 @@
 | 产物命名不冲突 | 同上 | ✅ 通过 |
 | 更新通道分离 | 同上（`win7` vs `latest`，URL 不同） | ✅ 通过 |
 | NSIS 脚本语法 | `makensis 3.0.4.1` 编译两个 `.nsh` | ✅ 通过 |
-| 安装包真实构建 | `Build Desktop` 工作流（modern / win7 两个 job） | 由 CI 执行 |
+| Electron 22/45 解包构建 | `build-flavor.mjs <flavor> --dir` | ✅ 两个 flavor 均通过 |
+| 完整 NSIS 安装包（本机） | `electron-builder --win nsis` | ❌ 生成 uninstaller 的中间安装包 exit 2；干净 runner 待复验 |
+| 安装包真实构建（CI） | `Build Desktop` 工作流（modern / win7 两个 job） | 待 CI 记录；本地失败不冒充通过 |
 | Win7 真机安装/卸载 | — | ❌ 未执行 |
 
 ## 6. 真机验收步骤（待执行）

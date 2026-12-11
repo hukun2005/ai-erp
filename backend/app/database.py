@@ -103,6 +103,8 @@ def _migrate_stock_balance_batches(conn) -> None:
             """
         )
     )
+    # 旧表的索引名是全局的，先删旧表再建索引；否则 CREATE INDEX IF NOT EXISTS
+    # 会命中 legacy 表上的同名索引并跳过，旧表一删新表就完全没有索引。
     conn.execute(text("DROP TABLE stock_balances_legacy"))
     for column in ("product_id", "warehouse_id", "location_id", "batch_no"):
         conn.execute(

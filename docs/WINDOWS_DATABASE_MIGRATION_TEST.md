@@ -45,6 +45,14 @@ ensure_schema()                                    # 之后才做结构补齐
 | 同版本再次启动 | 不新增备份，目录内仍只有 1 个文件 |
 | 数据库不存在 | 不创建 `backups` 目录，返回 `None` |
 
+`backend/tests/test_schema_migration.py`（新增）：
+
+| 用例 | 断言 |
+|---|---|
+| 老库升级 | 用 1.0 时代的最小表结构建库，调用 `ensure_schema()` 后：批次库存数据保留、`batch_no`/`unit_cost` 补齐、用户/商品/订单新列补齐 |
+| 索引重建 | legacy `stock_balances` 的索引在表重建后仍存在（锁定“先删旧表、再建索引”的顺序，防止后续改动回退） |
+| 幂等性 | 连续执行两次 `ensure_schema()` 不报错、不丢数据 |
+
 ## 3. 现有迁移能力（审计）
 
 `ensure_schema()` 已覆盖的历史迁移包括：
@@ -63,7 +71,7 @@ ensure_schema()                                    # 之后才做结构补齐
 | 场景 | Win10/11 | Win7 | 说明 |
 |---|---|---|---|
 | 新库初始化 | ✅ 自动化 | ❌ 待真机 | `create_all` + seed |
-| 老库升级（1.0.x → 1.2.0） | ✅ 迁移用例（`test_v108_features.py` 等） | ❌ 待真机 | 同一段代码 |
+| 老库升级（1.0.x → 1.2.0） | ✅ 迁移用例（`test_schema_migration.py` + `test_v108_features.py`） | ❌ 待真机 | 同一段代码 |
 | 升级前自动备份 | ✅ 新增用例通过 | ❌ 待真机 | 见第 2 节 |
 | 备份文件可用性 | ✅ 用例校验行数 | ❌ 待真机 | SQLite 备份 API |
 | 卸载保留数据 | ✅ 配置级（`deleteAppDataOnUninstall=false`） | ❌ 待真机 | 见安装测试 |

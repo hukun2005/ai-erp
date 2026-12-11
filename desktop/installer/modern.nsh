@@ -8,26 +8,25 @@
 !include "LogicLib.nsh"
 !include "x64.nsh"
 
+; 不能用 CurrentVersion 判断 Windows 10/11：该值在 Windows 10/11 上仍是
+; "6.3"，会把现代系统误判成 Windows 8.1。Windows 10/11 新增的
+; CurrentMajorVersionNumber 才是可靠标记；Windows 7/8/8.1 没有这个值。
+
 !macro customInit
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "AI-ERP 仅提供 64 位安装包，请在 64 位 Windows 10/11 上安装。"
     Abort
   ${EndIf}
 
-  ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
+  ReadRegDWORD $R0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentMajorVersionNumber"
+  ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
 
-  ${If} $R0 == "6.1"
-    MessageBox MB_OK|MB_ICONSTOP "检测到 Windows 7，主版本无法在这里运行。$\r$\n$\r$\n请安装 AI-ERP-Setup-Win7-x64.exe（功能一致，使用 Windows 7 兼容运行环境）。"
-    Abort
-  ${EndIf}
-
-  ${If} $R0 == "6.2"
-    MessageBox MB_OK|MB_ICONSTOP "检测到 Windows 8。$\r$\n$\r$\n主版本要求 Windows 10 及以上；Windows 8/8.1 已不在支持范围内，请升级系统。"
-    Abort
-  ${EndIf}
-
-  ${If} $R0 == "6.3"
-    MessageBox MB_OK|MB_ICONSTOP "检测到 Windows 8.1。$\r$\n$\r$\n主版本要求 Windows 10 及以上；Windows 8/8.1 已不在支持范围内，请升级系统。"
+  ${If} $R0 < 10
+    ${If} $R1 == "6.1"
+      MessageBox MB_OK|MB_ICONSTOP "检测到 Windows 7，主版本无法在这里运行。$\r$\n$\r$\n请安装 AI-ERP-Setup-Win7-x64.exe（功能一致，使用 Windows 7 兼容运行环境）。"
+    ${Else}
+      MessageBox MB_OK|MB_ICONSTOP "AI-ERP 主版本要求 Windows 10 或 Windows 11（64 位）。$\r$\n$\r$\nWindows 8/8.1 已不在支持范围内，请升级系统。"
+    ${EndIf}
     Abort
   ${EndIf}
 
