@@ -12,7 +12,7 @@
 | 运行地址 | https://github.com/hukun2005/ai-erp/actions/runs/48722648503 |
 | Runner | `windows-latest` |
 | 步骤 | 前端 `npm ci && npm run build` → 后端 `pyinstaller erp-server.spec`（onedir）→ `electron-builder --win nsis` → 上传安装包 |
-| 结果 | 见 `gh run view 48722648503`（构建日志与产物在 Actions 页面） |
+| 结果 | **成功**（`gh run view 48722648503` → `status=completed, conclusion=success`），产物（PyInstaller onedir + NSIS 安装包）已由工作流上传 |
 
 > 构建成功 ≠ 安装验收成功：CI 只证明"能产出安装包"，不代表已在本机完成安装与升级验证。
 
