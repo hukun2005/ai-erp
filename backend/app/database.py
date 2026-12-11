@@ -340,6 +340,58 @@ def ensure_schema(target_engine=None) -> None:
                     "ON prediction_snapshots (owner)"
                 )
             )
+        # 智能生产协同中心：老库的生产订单 / 用料表补齐排程与执行结果字段
+        order_columns = _columns(conn, tables, "production_orders")
+        if order_columns:
+            for name, ddl in (
+                ("line_id", "INTEGER"),
+                ("strategy", "VARCHAR(20) DEFAULT 'mto'"),
+                ("priority", "INTEGER DEFAULT 5"),
+                ("source_type", "VARCHAR(20) DEFAULT 'manual'"),
+                ("source_no", "VARCHAR(40) DEFAULT ''"),
+                ("started_at", "DATETIME"),
+                ("frozen", "BOOLEAN DEFAULT 0"),
+                ("bom_version", "VARCHAR(20) DEFAULT ''"),
+                ("plan_version", "INTEGER DEFAULT 0"),
+                ("reported_qty", "FLOAT DEFAULT 0"),
+                ("good_qty", "FLOAT DEFAULT 0"),
+                ("defect_qty", "FLOAT DEFAULT 0"),
+                ("rework_qty", "FLOAT DEFAULT 0"),
+                ("scrap_qty", "FLOAT DEFAULT 0"),
+                ("material_cost", "FLOAT DEFAULT 0"),
+                ("ai_reason", "VARCHAR(300) DEFAULT ''"),
+            ):
+                if name not in order_columns:
+                    conn.execute(text(f"ALTER TABLE production_orders ADD COLUMN {name} {ddl}"))
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_production_orders_line_id ON production_orders (line_id)")
+            )
+        material_columns = _columns(conn, tables, "production_materials")
+        if material_columns:
+            for name in (
+                "allocated_qty",
+                "overissue_issued_qty",
+                "consumed_qty",
+                "damaged_qty",
+                "scrapped_qty",
+                "returned_qty",
+            ):
+                if name not in material_columns:
+                    conn.execute(
+                        text(f"ALTER TABLE production_materials ADD COLUMN {name} FLOAT DEFAULT 0")
+                    )
+        # 生产协同高频查询索引
+        for table, index_name, columns in (
+            ("production_material_ledger", "ix_pml_production_product", "production_id, product_id"),
+            ("production_material_allocations", "ix_pma_product_status", "product_id, status"),
+            ("production_overissues", "ix_overissues_production", "production_id"),
+            ("production_reports", "ix_preports_production", "production_id"),
+            ("production_exceptions", "ix_pexceptions_fingerprint", "fingerprint"),
+        ):
+            if table in tables:
+                conn.execute(
+                    text(f"CREATE INDEX IF NOT EXISTS {index_name} ON {table} ({columns})")
+                )
 
 
 def get_db():
