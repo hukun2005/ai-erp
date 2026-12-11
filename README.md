@@ -12,6 +12,7 @@
 - **风控与自动化**：客户信用管控、风险雷达、自动化规则、定时调度预警
 - **协同与审计**：飞书群机器人通知、站内收件箱、审计日志、单据打印
 - **数据交换**：Excel/CSV 导入导出、数据备份与恢复
+- **智能文档导入**：Word / Excel / CSV 自动识别客户、商品、库存与单据，AI + 规则双引擎，预览确认后写入 ERP
 
 ## 技术栈
 
@@ -73,3 +74,4 @@ Windows 7 真机安装/运行仍需按 `docs/WINDOWS_INSTALL_UPGRADE_TEST.md` �
 - 仓库：https://github.com/hukun2005/ai-erp
 - 安装包下载：https://github.com/hukun2005/ai-erp/releases/tag/v1.0.9
 - 使用手册：仓库根目录 `ai-erp-user-manual-v1.4-20261106.pdf`
+- 智能文档导入：[架构与使用文档](docs/smart-document-import-architecture.md)

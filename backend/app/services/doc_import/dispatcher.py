@@ -1,0 +1,701 @@
+"""ERP 多模块导入调度。
+
+所有写入都走现有模型与业务服务：库存走 services.stock 写台账，单据只生成草稿，
+财务类模块明确不支持直接入账。主数据支持「跳过 / 更新 / 作为新记录」三种策略，
+每行独立事务边界，一行失败不会回滚其他已经成功的行。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+from typing import Dict, List, Optional, Tuple
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ...models import (
+    Customer,
+    DocumentImportTask,
+    Product,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    Quotation,
+    QuotationItem,
+    SalesOrder,
+    SalesOrderItem,
+    Supplier,
+)
+from ...permissions import has_permission
+from ...scoping import own_scope
+from ...utils import gen_order_no
+from . import mapping, matching, normalize, registry, validation
+from ..stock import apply_stock_change, default_location, default_warehouse
+
+
+class DispatchError(ValueError):
+    """导入前置条件不满足；message 可直接展示给用户。"""
+
+
+class PermissionDenied(DispatchError):
+    """当前角色缺少目标模块的写入权限。"""
+
+
+def _loads(text: str, default):
+    try:
+        value = json.loads(text or "")
+        return value if value is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _value(values: Dict[str, object], key: str, default=None):
+    value = values.get(key)
+    if value is None or str(value).strip() == "":
+        return default
+    return value
+
+
+def _master_fields(module: str, values: Dict[str, object]) -> Dict[str, object]:
+    fields = registry.allowed_fields(module)
+    data = {}
+    for field in fields:
+        if field in ("opening_stock",):
+            continue
+        if field not in values:
+            continue
+        value = values[field]
+        if value is None or str(value).strip() == "":
+            continue
+        data[field] = value
+    return data
+
+
+def _ensure_permission(user, module: str) -> None:
+    meta = registry.module_meta(module)
+    if not meta.get("supported"):
+        raise DispatchError(meta.get("reason") or "该模块暂不支持导入")
+    permission = meta.get("permission")
+    if permission and not has_permission(user.role, permission):
+        raise PermissionDenied(
+            "当前角色无「%s」导入权限（%s）" % (meta.get("label"), permission)
+        )
+
+
+def _ensure_stock_ready(db: Session) -> Tuple[int, int]:
+    try:
+        warehouse = default_warehouse(db)
+        location = default_location(db, warehouse)
+    except Exception as exc:  # noqa: BLE001 HTTPException 统一转成可读原因
+        raise DispatchError(
+            "导入期初库存前，请先在「仓库与库位」中新建可用的仓库和库位"
+        ) from exc
+    return warehouse.id, location.id
+
+
+def _next_sku(db: Session) -> str:
+    head = "P%s" % dt.datetime.now().strftime("%Y%m%d")
+    values = db.scalars(select(Product.sku).where(Product.sku.like("%s%%" % head))).all()
+    maximum = 0
+    for value in values:
+        suffix = str(value)[len(head):]
+        if suffix.isdigit():
+            maximum = max(maximum, int(suffix))
+    return "%s%03d" % (head, maximum + 1)
+
+
+def _extract_entity_id(match: dict, key: str) -> Optional[int]:
+    part = match.get(key) or {}
+    value = part.get("entity_id")
+    return int(value) if value else None
+
+
+def _commit_customer(db: Session, task, row, values: Dict[str, object], match: dict, options: dict) -> Tuple[str, dict]:
+    existing_id = match.get("entity_id") if match.get("status") in ("matched", "possible") else None
+    mode = options.get("on_existing", "skip")
+    data = _master_fields("customer", values)
+    if not data.get("name"):
+        raise DispatchError("客户名称不能为空")
+
+    if existing_id:
+        customer = db.get(Customer, int(existing_id))
+        if customer and mode == "skip":
+            return "skipped", {"entity_type": "Customer", "entity_id": customer.id, "entity_no": customer.name}
+        if customer and mode == "update":
+            for field, value in data.items():
+                if field == "name" and value != customer.name:
+                    continue  # 名称变更需人工处理，避免误合并
+                setattr(customer, field, value)
+            db.add(customer)
+            return "imported", {
+                "entity_type": "Customer",
+                "entity_id": customer.id,
+                "entity_no": customer.name,
+                "action": "update",
+            }
+        # mode=new：同名也按新记录导入，不擅自改名或合并主体
+    customer = Customer(**data)
+    customer.owner = task.username if own_scope(task.role) else ""
+    db.add(customer)
+    db.flush()
+    return "imported", {"entity_type": "Customer", "entity_id": customer.id, "entity_no": customer.name, "action": "create"}
+
+
+def _commit_supplier(db: Session, task, row, values: Dict[str, object], match: dict, options: dict) -> Tuple[str, dict]:
+    existing_id = match.get("entity_id") if match.get("status") in ("matched", "possible") else None
+    mode = options.get("on_existing", "skip")
+    data = _master_fields("supplier", values)
+    if not data.get("name"):
+        raise DispatchError("供应商名称不能为空")
+    if existing_id:
+        supplier = db.get(Supplier, int(existing_id))
+        if supplier and mode == "skip":
+            return "skipped", {"entity_type": "Supplier", "entity_id": supplier.id, "entity_no": supplier.name}
+        if supplier and mode == "update":
+            for field, value in data.items():
+                if field == "name" and value != supplier.name:
+                    continue
+                setattr(supplier, field, value)
+            db.add(supplier)
+            return "imported", {
+                "entity_type": "Supplier",
+                "entity_id": supplier.id,
+                "entity_no": supplier.name,
+                "action": "update",
+            }
+        # mode=new：同名也按新记录导入，不擅自改名或合并主体
+    supplier = Supplier(**data)
+    db.add(supplier)
+    db.flush()
+    return "imported", {
+        "entity_type": "Supplier",
+        "entity_id": supplier.id,
+        "entity_no": supplier.name,
+        "action": "create",
+    }
+
+
+def _commit_product(
+    db: Session, task, row, values: Dict[str, object], match: dict, options: dict, stock_ready: Optional[Tuple[int, int]]
+) -> Tuple[str, dict]:
+    existing_id = match.get("entity_id") if match.get("status") in ("matched", "possible") else None
+    mode = options.get("on_existing", "skip")
+    data = _master_fields("product", values)
+    if not data.get("name"):
+        raise DispatchError("商品名称不能为空")
+    data.setdefault("category", "默认分类")
+    data.setdefault("unit", "件")
+    data.setdefault("product_type", "finished_good")
+    opening = values.get("opening_stock") or 0
+    if opening and float(opening) > 0 and stock_ready is None:
+        raise DispatchError("商品设置了期初库存，但没有可用仓库/库位，请先配置仓库与库位")
+
+    if existing_id:
+        product = db.get(Product, int(existing_id))
+        if product and mode == "skip":
+            return "skipped", {"entity_type": "Product", "entity_id": product.id, "entity_no": product.sku}
+        if product and mode == "update":
+            for field, value in data.items():
+                if field in ("sku",) and value != product.sku:
+                    continue  # 改编码会影响历史单据，需人工处理
+                setattr(product, field, value)
+            db.add(product)
+            return "imported", {
+                "entity_type": "Product",
+                "entity_id": product.id,
+                "entity_no": product.sku,
+                "action": "update",
+            }
+        if product and mode == "new":
+            # 作为新记录：不沿用原 SKU（唯一约束），名称保持不变
+            data.pop("sku", None)
+
+    data.setdefault("sku", _next_sku(db))
+    product = Product(**data)
+    db.add(product)
+    db.flush()
+    if opening and float(opening) > 0 and stock_ready is not None:
+        warehouse_id, location_id = stock_ready
+        apply_stock_change(
+            db,
+            product,
+            "in",
+            int(opening),
+            warehouse_id=warehouse_id,
+            location_id=location_id,
+            reason="智能文档导入期初库存",
+            biz_type="期初导入",
+            username=task.username,
+        )
+    return "imported", {
+        "entity_type": "Product",
+        "entity_id": product.id,
+        "entity_no": product.sku,
+        "action": "create",
+    }
+
+
+ORDER_MODELS = {
+    "purchase_order": (PurchaseOrder, PurchaseOrderItem, "order_no", "PO", "supplier_id"),
+    "sales_order": (SalesOrder, SalesOrderItem, "order_no", "SO", "customer_id"),
+    "quotation": (Quotation, QuotationItem, "quote_no", "QT", "customer_id"),
+}
+
+
+def _group_order_rows(db: Session, task: DocumentImportTask) -> List[Tuple[str, List]]:
+    groups: Dict[str, List] = {}
+    for row in task.rows:
+        if row.excluded or row.status in ("imported", "skipped"):
+            continue
+        values = _loads(row.normalized_json, {})
+        order_no = str(values.get("order_no") or values.get("quote_no") or "").strip()
+        key = order_no or "__TASK__"
+        groups.setdefault(key, []).append(row)
+    return list(groups.items())
+
+
+def _commit_order_group(
+    db: Session, task, group_key: str, rows: List, options: dict
+) -> Tuple[str, dict]:
+    module = task.module
+    model, item_model, no_field, prefix, partner_field = ORDER_MODELS[module]
+    first = _loads(rows[0].normalized_json, {})
+    first_match = _loads(rows[0].match_json, {})
+
+    partner_label = "supplier" if module == "purchase_order" else "customer"
+    partner_id = _extract_entity_id(first_match, "partner")
+    if not partner_id:
+        raise DispatchError(
+            "%s在系统中不存在，请先导入主数据或等待关联" % ("供应商" if module == "purchase_order" else "客户")
+        )
+
+    order_date_text = str(first.get("order_date") or "").strip()
+    try:
+        order_date = (
+            dt.datetime.strptime(order_date_text, "%Y-%m-%d") if order_date_text else dt.datetime.now()
+        )
+    except ValueError as exc:
+        raise DispatchError("订单日期格式不合法：%s" % order_date_text) from exc
+
+    order_no = group_key if group_key != "__TASK__" else ""
+    if not order_no:
+        order_no = gen_order_no(db, model, prefix, field=no_field)
+    elif db.scalar(select(model.id).where(getattr(model, no_field) == order_no)):
+        raise DispatchError("单据号 %s 已存在，不能重复导入" % order_no)
+
+    if module == "purchase_order":
+        order = model(
+            order_no=order_no,
+            supplier_id=partner_id,
+            order_date=order_date,
+            tax_rate=float(first.get("tax_rate") or 0),
+            remark=str(first.get("remark") or ""),
+            created_by=task.username,
+            status="draft",
+        )
+    elif module == "sales_order":
+        order = model(
+            order_no=order_no,
+            customer_id=partner_id,
+            order_date=order_date,
+            discount_amount=float(first.get("discount_amount") or 0),
+            tax_rate=float(first.get("tax_rate") or 0),
+            remark=str(first.get("remark") or ""),
+            created_by=task.username,
+            status="draft",
+        )
+    else:
+        valid_until = str(first.get("valid_until") or "").strip()
+        order = model(
+            quote_no=order_no,
+            customer_id=partner_id,
+            valid_until=dt.datetime.strptime(valid_until, "%Y-%m-%d") if valid_until else None,
+            discount_amount=float(first.get("discount_amount") or 0),
+            remark=str(first.get("remark") or ""),
+            created_by=task.username,
+            status="draft",
+        )
+
+    total = 0.0
+    for row in rows:
+        values = _loads(row.normalized_json, {})
+        row_match = _loads(row.match_json, {})
+        product_id = _extract_entity_id(row_match, "product")
+        if not product_id:
+            raise DispatchError("第 %d 行商品在系统中不存在" % row.row_no)
+        product = db.get(Product, int(product_id))
+        if product is None:
+            raise DispatchError("第 %d 行商品不存在" % row.row_no)
+        if module == "purchase_order" and product.product_type == "finished_good":
+            raise DispatchError("第 %d 行商品「%s」是成品，不能用于采购" % (row.row_no, product.name))
+        if module in ("sales_order", "quotation") and product.product_type == "raw_material":
+            raise DispatchError("第 %d 行商品「%s」是原料，不能用于销售" % (row.row_no, product.name))
+        quantity = int(values.get("item.quantity") or 0)
+        unit_price = float(values.get("item.unit_price") or 0)
+        if quantity <= 0:
+            raise DispatchError("第 %d 行数量必须大于 0" % row.row_no)
+        amount = round(quantity * unit_price, 2)
+        total += amount
+        order.items.append(
+            item_model(product_id=product.id, quantity=quantity, unit_price=unit_price, amount=amount)
+        )
+
+    if module == "purchase_order":
+        order.total_amount = round(total, 2)
+    else:
+        order.total_amount = max(round(total - float(first.get("discount_amount") or 0), 2), 0.0)
+    db.add(order)
+    db.flush()
+    return "imported", {
+        "entity_type": model.__name__,
+        "entity_id": order.id,
+        "entity_no": getattr(order, no_field),
+        "action": "create_draft",
+    }
+
+
+def _commit_inventory(
+    db: Session, task, row, values: Dict[str, object], match: dict, options: dict
+) -> Tuple[str, dict]:
+    product_match = match.get("product") or {}
+    product_id = product_match.get("entity_id")
+    if not product_id:
+        raise DispatchError("商品在系统中不存在，请先导入商品资料")
+    product = db.get(Product, int(product_id))
+    if product is None:
+        raise DispatchError("商品不存在")
+    quantity = int(values.get("quantity") or 0)
+    if quantity < 0:
+        raise DispatchError("库存数量不能为负数")
+    if quantity == 0:
+        raise DispatchError("库存数量为 0，请使用库存调整功能处理零库存")
+    warehouse = match.get("warehouse") or {}
+    mode = options.get("inventory_mode", "opening")
+    change_type = "check" if mode == "stocktake" else "in"
+    batch_no = str(values.get("batch_no") or "")
+    expiry_date = None
+    expiry_text = str(values.get("expiry_date") or "").strip()
+    if expiry_text:
+        try:
+            expiry_date = dt.datetime.strptime(expiry_text, "%Y-%m-%d")
+        except ValueError as exc:
+            raise DispatchError("有效期格式不合法：%s" % expiry_text) from exc
+
+    result = apply_stock_change(
+        db,
+        product,
+        change_type,
+        quantity,
+        warehouse_id=warehouse.get("entity_id"),
+        batch_no=batch_no,
+        expiry_date=expiry_date,
+        reason="智能文档导入%s" % ("库存盘点" if mode == "stocktake" else "期初库存"),
+        biz_type="期初导入" if mode == "opening" else "盘点调整",
+        username=task.username,
+    )
+    return "imported", {
+        "entity_type": "StockLog",
+        "entity_id": product.id,
+        "entity_no": "%s %+d" % (product.sku, int(result.get("change_qty") or quantity)),
+        "action": mode,
+    }
+
+
+def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[dict] = None) -> dict:
+    """执行导入；返回统计结果。调用方负责提交事务与写审计日志。"""
+    module = task.module
+    _ensure_permission(user, module)
+    if task.status in ("IMPORTING",):
+        raise DispatchError("任务正在导入中，请勿重复提交")
+    if task.status not in ("PREVIEW_READY", "COMPLETED", "PARTIALLY_COMPLETED", "FAILED"):
+        raise DispatchError("当前任务状态不允许导入：%s" % task.status)
+
+    options = dict(options or {})
+    if task.status in ("COMPLETED", "PARTIALLY_COMPLETED"):
+        raise DispatchError("该任务已经导入完成；如需重试失败行，请使用失败重试")
+
+    task.status = "IMPORTING"
+    db.add(task)
+    db.flush()
+
+    stock_ready = None
+    if module == "product" and any(
+        _loads(row.normalized_json, {}).get("opening_stock") for row in task.rows if not row.excluded
+    ):
+        stock_ready = _ensure_stock_ready(db)
+
+    rows = [row for row in task.rows if not row.excluded and row.status not in ("imported", "excluded")]
+    if not rows:
+        raise DispatchError("没有可导入的数据行")
+
+    imported = skipped = failed = 0
+    failures: List[dict] = []
+    results: List[dict] = []
+
+    if module in ("purchase_order", "sales_order", "quotation"):
+        groups = _group_order_rows(db, task)
+        handled: Dict[int, Tuple[str, dict]] = {}
+        for group_key, group_rows in groups:
+            savepoint = db.begin_nested()
+            try:
+                status, info = _commit_order_group(db, task, group_key, group_rows, options)
+                savepoint.commit()
+                for row in group_rows:
+                    handled[row.id] = (status, info)
+            except Exception as exc:  # noqa: BLE001 一组失败只影响该单据
+                savepoint.rollback()
+                reason = str(exc)
+                for row in group_rows:
+                    handled[row.id] = ("failed", {"entity_type": "", "entity_id": None, "entity_no": "", "error": reason})
+        for row in rows:
+            status, info = handled.get(row.id, ("failed", {"error": "未执行"}))
+            _apply_row_result(row, status, info)
+            if status == "imported":
+                imported += 1
+            elif status == "skipped":
+                skipped += 1
+            else:
+                failed += 1
+                failures.append({"row": row.row_no, "reason": info.get("error", "")})
+            results.append({"row_no": row.row_no, **info, "status": status})
+    else:
+        for row in rows:
+            values = _loads(row.normalized_json, {})
+            match = _loads(row.match_json, {})
+            savepoint = db.begin_nested()
+            try:
+                if module == "customer":
+                    status, info = _commit_customer(db, task, row, values, match, options)
+                elif module == "supplier":
+                    status, info = _commit_supplier(db, task, row, values, match, options)
+                elif module == "product":
+                    status, info = _commit_product(db, task, row, values, match, options, stock_ready)
+                elif module == "inventory":
+                    status, info = _commit_inventory(db, task, row, values, match, options)
+                else:
+                    raise DispatchError("该模块暂不支持导入")
+                savepoint.commit()
+            except Exception as exc:  # noqa: BLE001 单行失败不影响其他行
+                savepoint.rollback()
+                status, info = "failed", {"error": str(exc), "entity_type": "", "entity_id": None, "entity_no": ""}
+            _apply_row_result(row, status, info)
+            if status == "imported":
+                imported += 1
+            elif status == "skipped":
+                skipped += 1
+            else:
+                failed += 1
+                failures.append({"row": row.row_no, "reason": info.get("error", "")})
+            results.append({"row_no": row.row_no, **info, "status": status})
+
+    # 未处理的 error 行也计入失败，保证统计口径与预览一致
+    error_rows = [row for row in task.rows if not row.excluded and row.status == "error"]
+    failed += len(error_rows)
+    for row in error_rows:
+        failures.append(
+            {
+                "row": row.row_no,
+                "reason": "；".join(
+                    item.get("message", "")
+                    for item in _loads(row.issues_json, [])
+                    if item.get("level") == "error"
+                )
+                or "校验未通过",
+            }
+        )
+
+    if imported and not failed:
+        task.status = "COMPLETED"
+    elif imported:
+        task.status = "PARTIALLY_COMPLETED"
+    else:
+        task.status = "FAILED"
+
+    task.success_count = imported
+    task.skipped_count = skipped
+    task.failed_count = failed
+    task.finished_at = dt.datetime.now()
+    task.result_json = json.dumps(
+        {
+            "results": results,
+            "failures": failures[:200],
+            "options": options,
+            "finished_at": task.finished_at.isoformat(timespec="seconds"),
+        },
+        ensure_ascii=False,
+    )
+    task.error_message = "" if failed == 0 else "%d 行导入失败，可在预览中查看原因" % failed
+    db.add(task)
+
+    # 真实成功的映射才沉淀为学习规则
+    if imported and task.mapping_json:
+        snapshot = _loads(task.mapping_json, {})
+        for source_map in (snapshot.get("segments") or {}).values():
+            columns = (source_map or {}).get("columns") or []
+            mapping.learn_mapping(db, module, source_map.get("template_signature", ""), columns, user.username)
+
+    db.flush()
+    return {
+        "status": task.status,
+        "imported": imported,
+        "skipped": skipped,
+        "failed": failed,
+        "failures": failures[:50],
+        "results": results[:200],
+    }
+
+
+def _apply_row_result(row, status: str, info: dict) -> None:
+    row.status = status
+    row.entity_type = info.get("entity_type") or ""
+    row.entity_id = info.get("entity_id")
+    row.entity_no = str(info.get("entity_no") or "")
+    row.error = str(info.get("error") or "")
+
+
+def retry_failed(db: Session, task: DocumentImportTask, user, options: Optional[dict] = None) -> dict:
+    """失败重试：只把失败行恢复为待导入，已成功的行保持不动。"""
+    if task.status not in ("FAILED", "PARTIALLY_COMPLETED", "COMPLETED"):
+        raise DispatchError("只有已完成或失败的任务可以重试")
+    changed = 0
+    for row in task.rows:
+        if row.status in ("failed", "error"):
+            if row.status == "error":
+                continue  # 校验错误必须先修正数据或映射
+            row.status = "ready"
+            row.error = ""
+            row.entity_type = ""
+            row.entity_id = None
+            row.entity_no = ""
+            changed += 1
+    if not changed:
+        raise DispatchError("没有可重试的失败行；校验错误行请先修改数据或字段映射")
+    task.status = "PREVIEW_READY"
+    task.finished_at = None
+    db.add(task)
+    db.flush()
+    from . import tasks as task_service
+
+    task_service.validate_again(db, task, options)
+    return commit_task(db, task, user, options)
+
+
+UNDO_BLOCKED_REFERENCE = "已被业务单据引用，不能删除"
+
+
+def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
+    """撤销导入：只撤销本任务新建的主数据、草稿单据与库存变动。
+
+    更新类操作、已确认单据、财务与库存正式影响不做自动回滚，明确回报需要人工处理。
+    """
+    if task.status not in ("COMPLETED", "PARTIALLY_COMPLETED", "FAILED"):
+        raise DispatchError("当前任务状态不可撤销")
+    _ensure_permission(user, task.module)
+    undone = 0
+    blocked: List[dict] = []
+    details: List[dict] = []
+
+    for row in task.rows:
+        if row.status != "imported":
+            continue
+        action = ""
+        result = _loads(task.result_json, {})
+        for item in result.get("results") or []:
+            if item.get("row_no") == row.row_no:
+                action = item.get("action", "")
+                break
+        entity_type = row.entity_type
+        try:
+            if entity_type in ("Customer", "Supplier", "Product") and action == "create":
+                model = {"Customer": Customer, "Supplier": Supplier, "Product": Product}[entity_type]
+                record = db.get(model, row.entity_id)
+                if record is None:
+                    continue
+                if entity_type == "Product":
+                    used = db.scalar(
+                        select(func.count()).select_from(SalesOrderItem).where(SalesOrderItem.product_id == record.id)
+                    ) or db.scalar(
+                        select(func.count()).select_from(PurchaseOrderItem).where(PurchaseOrderItem.product_id == record.id)
+                    )
+                    if used:
+                        blocked.append({"row": row.row_no, "reason": "商品已被单据引用，不能删除"})
+                        continue
+                elif entity_type == "Customer":
+                    used = db.scalar(
+                        select(func.count()).select_from(SalesOrder).where(SalesOrder.customer_id == record.id)
+                    )
+                    if used:
+                        blocked.append({"row": row.row_no, "reason": "客户已有销售订单，不能删除"})
+                        continue
+                elif entity_type == "Supplier":
+                    used = db.scalar(
+                        select(func.count()).select_from(PurchaseOrder).where(PurchaseOrder.supplier_id == record.id)
+                    )
+                    if used:
+                        blocked.append({"row": row.row_no, "reason": "供应商已有采购订单，不能删除"})
+                        continue
+                db.delete(record)
+                row.status = "skipped"
+                row.error = "已撤销导入"
+                undone += 1
+                details.append({"row": row.row_no, "action": "delete", "entity": entity_type})
+            elif entity_type in ("PurchaseOrder", "SalesOrder", "Quotation") and action == "create_draft":
+                model = {"PurchaseOrder": PurchaseOrder, "SalesOrder": SalesOrder, "Quotation": Quotation}[entity_type]
+                record = db.get(model, row.entity_id)
+                if record is None:
+                    continue
+                if getattr(record, "status", "") != "draft":
+                    blocked.append({"row": row.row_no, "reason": "单据已不是草稿，不能自动删除"})
+                    continue
+                db.delete(record)
+                row.status = "skipped"
+                row.error = "已撤销草稿单据"
+                undone += 1
+                details.append({"row": row.row_no, "action": "delete_draft", "entity": entity_type})
+            elif entity_type == "StockLog":
+                product = db.get(Product, row.entity_id)
+                if product is None:
+                    continue
+                values = _loads(row.normalized_json, {})
+                quantity = int(values.get("quantity") or 0)
+                if quantity <= 0:
+                    blocked.append({"row": row.row_no, "reason": "库存数量为 0，无法自动冲销"})
+                    continue
+                mode = _loads(task.options_json, {}).get("inventory_mode", "opening")
+                if mode != "opening":
+                    blocked.append(
+                        {
+                            "row": row.row_no,
+                            "reason": "盘点调整已产生库存影响，请通过库存调整或盘点单人工冲销",
+                        }
+                    )
+                    continue
+                apply_stock_change(
+                    db,
+                    product,
+                    "out",
+                    quantity,
+                    reason="智能文档导入撤销",
+                    biz_type="导入撤销",
+                    username=user.username,
+                )
+                row.status = "skipped"
+                row.error = "已撤销库存变动"
+                undone += 1
+                details.append({"row": row.row_no, "action": "reverse_stock", "entity": "Product"})
+            elif action == "update":
+                blocked.append({"row": row.row_no, "reason": "更新已有记录不可自动撤销，请人工核对"})
+            else:
+                blocked.append({"row": row.row_no, "reason": "该记录没有可自动撤销的动作"})
+        except Exception as exc:  # noqa: BLE001 单行撤销失败不能中断其他行
+            blocked.append({"row": row.row_no, "reason": str(exc)})
+
+    db.add(task)
+    if undone and not blocked:
+        task.status = "CANCELLED"
+    result = _loads(task.result_json, {})
+    result["undo"] = {"undone": undone, "blocked": blocked, "details": details}
+    task.result_json = json.dumps(result, ensure_ascii=False)
+    task.error_message = "已撤销 %d 行，%d 行需人工处理" % (undone, len(blocked)) if blocked else ""
+    db.flush()
+    return {"undone": undone, "blocked": blocked}

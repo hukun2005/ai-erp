@@ -1,0 +1,552 @@
+"""智能文档导入接口。
+
+上传与解析分离：上传接口只做安全校验、落盘与建任务，解析在后台线程执行，
+HTTP 请求不会被大文件解析阻塞；前端通过任务列表轮询真实状态。
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..audit import record
+from ..config import settings
+from ..database import get_db
+from ..deps import get_current_user, require_perm
+from ..models import DocumentImportMappingRule, DocumentImportRow, DocumentImportTask, User
+from ..permissions import has_permission
+from ..services.doc_import import dispatcher, registry, security, tasks
+
+router = APIRouter(prefix="/api/document-import", tags=["智能文档导入"])
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class ReclassifyIn(BaseModel):
+    module: str = ""
+
+
+class RemapIn(BaseModel):
+    overrides: Dict[str, Dict[str, str]] = Field(default_factory=dict)
+
+
+class RowUpdateIn(BaseModel):
+    values: Optional[Dict[str, Any]] = None
+    excluded: Optional[bool] = None
+
+
+class CommitIn(BaseModel):
+    options: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CancelIn(BaseModel):
+    reason: str = ""
+
+
+def _is_admin(user: User) -> bool:
+    return user.role == "admin"
+
+
+def _task_or_404(db: Session, task_id: int, user: User) -> DocumentImportTask:
+    task = db.get(DocumentImportTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="导入任务不存在")
+    if not _is_admin(user) and task.username != user.username:
+        raise HTTPException(status_code=403, detail="无权访问其他用户的导入任务")
+    return task
+
+
+def _fail(db: Session, exc: Exception) -> None:
+    db.rollback()
+    if isinstance(exc, HTTPException):
+        raise exc
+    if isinstance(exc, dispatcher.PermissionDenied):
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/status", summary="智能文档导入可用状态", dependencies=[Depends(require_perm("document:view"))])
+def import_status(user: User = Depends(get_current_user)):
+    return {
+        "enabled": True,
+        "ai_enabled": settings.llm_enabled,
+        "max_mb": settings.DOC_IMPORT_MAX_MB,
+        "max_files": settings.DOC_IMPORT_MAX_FILES,
+        "max_rows": settings.DOC_IMPORT_MAX_ROWS,
+        "max_sheets": settings.DOC_IMPORT_MAX_SHEETS,
+        "allow_low_confidence": settings.DOC_IMPORT_ALLOW_LOW_CONFIDENCE,
+        "doc_converter": bool(security.resolve_doc_converter()),
+        "file_types": list(security.ALLOWED_TYPES),
+        "modules": [
+            {
+                "key": key,
+                "label": meta["label"],
+                "supported": meta["supported"],
+                "permission": meta.get("permission", ""),
+                "reason": meta.get("reason", ""),
+                "fields": [
+                    {
+                        "key": field,
+                        "label": field_meta.get("label", field),
+                        "type": field_meta.get("type", "text"),
+                        "required": bool(field_meta.get("required")),
+                        "item": bool(field_meta.get("item")),
+                        "enum": field_meta.get("enum", []),
+                    }
+                    for field, field_meta in (meta.get("fields") or {}).items()
+                ],
+                "allowed": has_permission(user.role, meta.get("permission", ""))
+                if meta.get("permission")
+                else False,
+            }
+            for key, meta in registry.MODULES.items()
+        ],
+    }
+
+
+@router.post("/upload", summary="上传 Word / Excel / CSV 文件", dependencies=[Depends(require_perm("document:import"))])
+async def upload_documents(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    files: List[UploadFile] = File(...),
+    allow_duplicate: bool = Form(False),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    if not files:
+        raise HTTPException(status_code=400, detail="请选择要上传的文件")
+    if len(files) > settings.DOC_IMPORT_MAX_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail="一次最多上传 %d 个文件" % settings.DOC_IMPORT_MAX_FILES,
+        )
+
+    payloads = []
+    for upload in files:
+        content = await upload.read()
+        try:
+            file_type = security.detect_type(upload.filename or "", content)
+        except security.DocumentRejected as exc:
+            raise HTTPException(status_code=400, detail="%s：%s" % (upload.filename, exc)) from exc
+        payloads.append((upload.filename or "document", content, file_type))
+
+    # 幂等：同一用户重复上传同一文件时先提示历史任务，不悄悄重复导入
+    duplicates = []
+    if not allow_duplicate:
+        for filename, content, _file_type in payloads:
+            previous = tasks.duplicate_task(db, security.sha256_hex(content), user.username)
+            if previous is not None:
+                duplicates.append(tasks.serialize_task(previous))
+        if duplicates:
+            return {
+                "tasks": [],
+                "duplicates": duplicates,
+                "message": "检测到历史导入任务，请选择查看历史结果，或确认创建新任务",
+            }
+
+    batch_no = tasks.gen_batch_no()
+    created = []
+    for filename, content, _file_type in payloads:
+        try:
+            task, _previous = tasks.create_task(
+                db, user, filename, content, batch_no, allow_duplicate=True
+            )
+        except security.DocumentRejected as exc:
+            db.rollback()
+            raise HTTPException(status_code=400, detail="%s：%s" % (filename, exc)) from exc
+        created.append(task)
+
+    db.commit()
+    for task in created:
+        record(
+            username=user.username,
+            role=user.role,
+            action="上传智能文档",
+            resource="智能文档导入",
+            detail="%s（%s，%d 字节），任务 %s" % (task.filename, task.file_type, task.file_size, task.task_no),
+            request=request,
+        )
+        background_tasks.add_task(tasks.process_task_by_id, task.id)
+
+    return {
+        "tasks": [tasks.serialize_task(task) for task in created],
+        "duplicates": [],
+        "batch_no": batch_no,
+    }
+
+
+@router.get("/tasks", summary="导入任务列表", dependencies=[Depends(require_perm("document:view"))])
+def list_tasks(
+    status: str = Query(""),
+    module: str = Query(""),
+    keyword: str = Query(""),
+    batch_no: str = Query(""),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    stmt = select(DocumentImportTask)
+    if not _is_admin(user):
+        stmt = stmt.where(DocumentImportTask.username == user.username)
+    if status:
+        stmt = stmt.where(DocumentImportTask.status == status)
+    if module:
+        stmt = stmt.where(DocumentImportTask.module == module)
+    if batch_no:
+        stmt = stmt.where(DocumentImportTask.batch_no == batch_no)
+    if keyword:
+        like = "%%%s%%" % keyword
+        stmt = stmt.where(
+            or_(
+                DocumentImportTask.filename.like(like),
+                DocumentImportTask.task_no.like(like),
+                DocumentImportTask.source_label.like(like),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(DocumentImportTask.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    status_counts = {
+        status_name: count
+        for status_name, count in db.execute(
+            select(DocumentImportTask.status, func.count())
+            .where(DocumentImportTask.username == user.username)
+            .group_by(DocumentImportTask.status)
+        ).all()
+    } if not _is_admin(user) else {
+        status_name: count
+        for status_name, count in db.execute(
+            select(DocumentImportTask.status, func.count()).group_by(DocumentImportTask.status)
+        ).all()
+    }
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": [tasks.serialize_task(row) for row in rows],
+        "status_counts": status_counts,
+    }
+
+
+@router.get("/tasks/{task_id}", summary="导入任务详情", dependencies=[Depends(require_perm("document:view"))])
+def task_detail(task_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    task = _task_or_404(db, task_id, user)
+    return tasks.serialize_task(task)
+
+
+@router.get(
+    "/tasks/{task_id}/preview",
+    summary="导入预览（分页 / 按状态筛选）",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def task_preview(
+    task_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    status: str = Query(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    task = _task_or_404(db, task_id, user)
+    return tasks.preview(db, task, page=page, page_size=page_size, status=status)
+
+
+@router.post(
+    "/tasks/{task_id}/reclassify",
+    summary="人工指定业务类型并重新映射",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def reclassify(
+    task_id: int,
+    payload: ReclassifyIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    if task.status in ("IMPORTING", "COMPLETED", "PARTIALLY_COMPLETED"):
+        raise HTTPException(status_code=400, detail="当前任务状态不允许重新识别")
+    try:
+        result = tasks.reclassify_task(db, task, payload.module, user)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="文档导入重新识别",
+        resource="智能文档导入",
+        detail="任务 %s 指定模块 %s" % (task.task_no, payload.module or "未识别"),
+        request=request,
+    )
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.post(
+    "/tasks/{task_id}/remap",
+    summary="修改字段映射并重新校验",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def remap(
+    task_id: int,
+    payload: RemapIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    try:
+        result = tasks.remap_task(db, task, payload.overrides, user)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="文档导入修改映射",
+        resource="智能文档导入",
+        detail="任务 %s 修改 %d 列" % (task.task_no, result.get("changed", 0)),
+        request=request,
+    )
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.post(
+    "/tasks/{task_id}/validate",
+    summary="重新匹配与校验",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def validate(
+    task_id: int,
+    payload: Optional[CommitIn] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    try:
+        result = tasks.validate_again(db, task, (payload.options if payload else {}))
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.post(
+    "/tasks/{task_id}/rows/{row_id}",
+    summary="修改单行数据或排除该行",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def update_row(
+    task_id: int,
+    row_id: int,
+    payload: RowUpdateIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    row = db.get(DocumentImportRow, row_id)
+    if row is None or row.task_id != task.id:
+        raise HTTPException(status_code=404, detail="预览行不存在")
+    try:
+        result = tasks.update_row(db, task, row, payload.values, payload.excluded)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    return result
+
+
+@router.post(
+    "/tasks/{task_id}/commit",
+    summary="执行导入（主数据 / 草稿单据 / 库存）",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def commit(
+    task_id: int,
+    payload: CommitIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    options = payload.options or {}
+    try:
+        result = dispatcher.commit_task(db, task, user, options)
+        task.options_json = tasks._dumps({**tasks._loads(task.options_json, {}), **options})
+        db.add(task)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="执行文档导入",
+        resource="智能文档导入",
+        detail="任务 %s（%s）：成功 %d，跳过 %d，失败 %d"
+        % (task.task_no, task.module_label or task.module, result["imported"], result["skipped"], result["failed"]),
+        request=request,
+        result="success" if result["failed"] == 0 else "failed",
+    )
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.post(
+    "/tasks/{task_id}/cancel",
+    summary="取消导入任务",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def cancel(
+    task_id: int,
+    payload: Optional[CancelIn] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    try:
+        result = tasks.cancel_task(db, task, payload.reason if payload else "")
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.post(
+    "/tasks/{task_id}/retry",
+    summary="失败任务重试",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def retry(
+    task_id: int,
+    payload: Optional[CommitIn] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    options = payload.options if payload else {}
+    try:
+        if task.status == "FAILED" and not task.rows:
+            task.status = "UPLOADED"
+            task.error_message = ""
+            db.add(task)
+            db.flush()
+            tasks.process_uploaded_task(db, task)
+            db.commit()
+            result = {"status": task.status}
+        else:
+            result = dispatcher.retry_failed(db, task, user, options)
+            db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.post(
+    "/tasks/{task_id}/undo",
+    summary="撤销本次导入",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def undo(
+    task_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    try:
+        result = dispatcher.undo_task(db, task, user)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="撤销文档导入",
+        resource="智能文档导入",
+        detail="任务 %s：撤销 %d 行，%d 行需人工处理"
+        % (task.task_no, result["undone"], len(result["blocked"])),
+        request=request,
+    )
+    return {"task": tasks.serialize_task(task), **result}
+
+
+@router.get(
+    "/tasks/{task_id}/report",
+    summary="导入报告（JSON）",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def report(task_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    task = _task_or_404(db, task_id, user)
+    return tasks.build_report(task)
+
+
+@router.get(
+    "/tasks/{task_id}/report.xlsx",
+    summary="导入报告（Excel）",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def report_xlsx(task_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    task = _task_or_404(db, task_id, user)
+    content = tasks.build_report_xlsx(task)
+    filename = quote("文档导入报告_%s.xlsx" % task.task_no)
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''%s" % filename},
+    )
+
+
+@router.get(
+    "/mappings",
+    summary="已学习的字段映射规则",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def list_mappings(
+    module: str = Query(""),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    stmt = select(DocumentImportMappingRule)
+    if module:
+        stmt = stmt.where(DocumentImportMappingRule.module == module)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(DocumentImportMappingRule.success_count.desc(), DocumentImportMappingRule.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": row.id,
+                "module": row.module,
+                "module_label": registry.MODULE_LABELS.get(row.module, row.module),
+                "source_key": row.source_key,
+                "target_field": row.target_field,
+                "target_label": registry.field_label(row.module, row.target_field),
+                "success_count": row.success_count,
+                "fail_count": row.fail_count,
+                "version": row.version,
+                "verified": row.verified,
+                "source": row.source,
+                "last_used_at": row.last_used_at,
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.get(
+    "/duplicates",
+    summary="按文件指纹查询历史任务",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def find_duplicates(sha256: str = Query(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    previous = tasks.duplicate_task(db, sha256, user.username)
+    return {"duplicate": tasks.serialize_task(previous) if previous else None}

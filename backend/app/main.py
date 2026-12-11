@@ -30,6 +30,7 @@ from .routers import (
     dashboard,
     data_exchange,
     decision,
+    document_import,
     finance,
     inbox,
     inbounds,
@@ -149,6 +150,7 @@ app.include_router(public_statements.router)
 app.include_router(dashboard.router)
 app.include_router(decision.router)
 app.include_router(data_exchange.router)
+app.include_router(document_import.router)
 app.include_router(finance.router)
 app.include_router(ledger.router)
 app.include_router(period.router)
