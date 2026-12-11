@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -38,8 +40,8 @@ def ranges(user: User = Depends(require_perm("ai:insight"))):
 @router.get("/overview", summary="经营驾驶舱总览")
 def overview(
     range: str = Query("30d"),
-    start: str | None = None,
-    end: str | None = None,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("finance:view")),
 ):
@@ -58,7 +60,7 @@ def health(
 
 @router.get("/report/daily", summary="AI 每日经营报告")
 def daily_report(
-    day: str | None = None,
+    day: Optional[str] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("finance:view")),
 ):
@@ -212,7 +214,7 @@ def customer_profile(
 @router.get("/demand", summary="商品需求预测")
 def demand(
     horizon: int = Query(30),
-    product_id: int | None = None,
+    product_id: Optional[int] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:forecast")),
 ):
@@ -266,8 +268,8 @@ class DecisionCreate(BaseModel):
 
 class DecisionUpdate(BaseModel):
     status: str
-    actual_effect: float | None = None
-    expected_amount: float | None = None
+    actual_effect: Optional[float] = None
+    expected_amount: Optional[float] = None
     cost: float = 0
     result: str = ""
 
@@ -278,8 +280,8 @@ class AnomalyDecision(BaseModel):
 
 @router.get("/decisions", summary="AI 决策记录")
 def list_decisions(
-    status: str | None = None,
-    category: str | None = None,
+    status: Optional[str] = None,
+    category: Optional[str] = None,
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:insight")),

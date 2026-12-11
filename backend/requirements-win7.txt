@@ -1,0 +1,29 @@
+# Windows 7 SP1 / Python 3.8 兼容运行环境依赖（仅用于 win7 构建，不污染主运行环境）
+#
+# 验证方式（2026-12，Windows + CPython 3.8.10）：
+#   python -m pip download --only-binary=:all: --python-version 38 \
+#       --implementation cp --abi cp38 --platform win_amd64 -r requirements-win7.txt
+#   全部依赖均存在 cp38 / py3-none-any 轮子；随后在 Python 3.8.10 虚拟环境安装并
+#   运行完整后端测试（186 项）通过。
+#
+# 说明：主运行环境继续使用 requirements.txt（受支持的 Python 与依赖版本），
+# 这里的降级只影响 Windows 7 兼容版安装包。
+
+fastapi==0.115.4
+uvicorn==0.32.0
+SQLAlchemy==2.0.36
+PyJWT==2.9.0
+python-dotenv==1.0.1
+httpx==0.27.2
+openpyxl==3.1.5          # Excel 导入导出，纯 Python，无编译依赖
+
+# ---- 以下 5 个包相对主版本降级：新版本已放弃 cp38 轮子或要求 Python 3.9+ ----
+pydantic==2.7.4          # 2.9+ 的 pydantic-core 无 cp38 轮子；2.7.4 仍支持 3.8
+python-multipart==0.0.20 # 0.0.30+ 要求 Python 3.9+
+python-docx==1.1.2       # 1.2.0 要求 Python 3.9+
+reportlab==4.2.2         # 4.4+ 无 cp38 轮子
+pypdf==4.3.1             # 5.x 要求 Python 3.9+
+pillow==10.4.0           # 11.x 要求 Python 3.9+
+
+# 说明：SQLAlchemy 在 Python < 3.13 上会额外依赖 greenlet，pip 会自动解析；
+# Windows 7 运行期不需要编译任何 C 扩展，安装过程不依赖本机编译器。

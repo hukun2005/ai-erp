@@ -1174,7 +1174,7 @@ class ProductionOrder(Base):
     cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
 
     product: Mapped["Product"] = relationship(foreign_keys=[product_id])
-    bom: Mapped["BillOfMaterials | None"] = relationship()
+    bom: Mapped[Optional["BillOfMaterials"]] = relationship()
     warehouse: Mapped["Warehouse"] = relationship()
     materials: Mapped[List['ProductionMaterial']] = relationship(
         back_populates="production", cascade="all, delete-orphan"
@@ -1204,7 +1204,7 @@ class ProductionMaterial(Base):
 
     production: Mapped["ProductionOrder"] = relationship(back_populates="materials")
     product: Mapped["Product"] = relationship()
-    warehouse: Mapped["Warehouse | None"] = relationship()
+    warehouse: Mapped[Optional["Warehouse"]] = relationship()
 
 
 class ProductionProcess(Base):
@@ -1603,14 +1603,14 @@ class DecisionRecord(Base):
     status: Mapped[str] = mapped_column(String(20), default="suggested", index=True)
     # suggested / accepted / rejected / executed / verified
     result: Mapped[str] = mapped_column(Text, default="")
-    actual_effect: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    actual_effect: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
     cost: Mapped[float] = mapped_column(Float, default=0.0)
-    accuracy: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    accuracy: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
     created_by: Mapped[str] = mapped_column(String(50), default="")
     accepted_by: Mapped[str] = mapped_column(String(50), default="")
-    accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    executed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -1634,8 +1634,8 @@ class AiActionLog(Base):
     idempotency_key: Mapped[str] = mapped_column(String(120), default="", index=True)
     data_scope: Mapped[str] = mapped_column(String(30), default="")
     params: Mapped[dict] = mapped_column(JSON, default=dict)
-    before_data: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
-    after_data: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    before_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, default=None)
+    after_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, default=None)
     approval_required: Mapped[bool] = mapped_column(Boolean, default=False)
     approval_status: Mapped[str] = mapped_column(String(20), default="not_required", index=True)
     status: Mapped[str] = mapped_column(String(20), default="success", index=True)  # success/failed/duplicated
@@ -1664,8 +1664,8 @@ class PredictionSnapshot(Base):
     period_start: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     period_end: Mapped[datetime] = mapped_column(DateTime, default=now)
     predicted: Mapped[float] = mapped_column(Float, default=0.0)
-    actual: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
-    error: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    actual: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    error: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
     data_days: Mapped[int] = mapped_column(Integer, default=0)
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
     # 预测明细（JSON）：现金流分层金额、情景假设等，便于事后复盘而不用重算

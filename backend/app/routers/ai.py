@@ -203,7 +203,7 @@ def run_action(
 @router.get("/actions", summary="AI 操作审计日志")
 def action_logs(
     limit: int = Query(50, ge=1, le=200),
-    level: str | None = None,
+    level: Optional[str] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("audit:view")),
 ):
