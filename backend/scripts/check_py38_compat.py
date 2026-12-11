@@ -121,6 +121,12 @@ def scan(paths: list[pathlib.Path]) -> list[str]:
 
 
 def main() -> int:
+    # Windows 控制台/CI 默认可能是 cp1252，中文输出会直接抛 UnicodeEncodeError，
+    # 让"检查通过"反而变成构建失败。统一按 UTF-8 输出，无法编码的字符替换掉。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(description="检查后端是否仍兼容 Python 3.8 / Windows 7")
     parser.add_argument("paths", nargs="*", help="要检查的目录，默认 app 与 tests")
     parser.add_argument("--verbose", action="store_true")
