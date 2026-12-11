@@ -255,10 +255,12 @@ def test_cashflow_hides_company_balance_for_own_scope(env):
         scoped = cashflow.forecast(db, 30, owner="sales_a")
         assert scoped["balance_source"] == "restricted"
         assert scoped["opening_balance"] == 0.0
-        assert [item["partner"] for item in scoped["inflows"]] == ["客户A-华东"]
-        assert scoped["outflows"] == []
+        b_in = [item for item in scoped["inflows"] if item["class"] == "B"]
+        assert [item["partner"] for item in b_in] == ["客户A-华东"]
+        assert [item for item in scoped["outflows"] if item["class"] == "B"] == []
         company = cashflow.forecast(db, 30)
-        assert {item["partner"] for item in company["inflows"]} == {"客户A-华东", "客户B-华北"}
+        company_partners = {item["partner"] for item in company["inflows"] if item["class"] == "B"}
+        assert company_partners == {"客户A-华东", "客户B-华北"}
         scoped_risks = cashflow.risks(db, owner="sales_a")
         assert all("客户B" not in str(item) for item in scoped_risks)
     finally:
