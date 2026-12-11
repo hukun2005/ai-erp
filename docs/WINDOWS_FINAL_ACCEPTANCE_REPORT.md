@@ -2,8 +2,8 @@
 
 > 报告时间：2026-12-11（复审）
 > 分支：`feature/win-compat-a` ~ `feature/win-compat-e`（PR #9 ~ #13）
-> **结论：代码层、依赖层、前端构建、两套 Electron 解包与 Windows 11 启动冒烟通过；
-> Windows 7 真机验收未完成，完整 NSIS 安装包在本机生成 uninstaller 阶段被系统拦截，
+> **结论：代码层、依赖层、前端构建、两套 Electron 解包、Windows 11 启动冒烟、CI 双 NSIS 安装包构建均通过；
+> Windows 7 真机安装/运行验收未完成，安装/覆盖升级未在测试机执行，
 > 因此本专项不能标记为"已完成"。**
 
 ## 1. 交付物
