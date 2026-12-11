@@ -1,4 +1,7 @@
 from __future__ import annotations
+import datetime as dt
+import sqlite3
+from pathlib import Path
 from typing import Set, Tuple
 
 from sqlalchemy import create_engine, event, inspect, text
@@ -141,6 +144,52 @@ def _columns(conn, tables: Set[str], table: str) -> Set[str]:
     if table not in tables:
         return set()
     return {column["name"] for column in inspect(conn).get_columns(table)}
+
+
+def _sqlite_db_path() -> Path | None:
+    """取当前 SQLite 数据库文件路径；非 SQLite 或内存库返回 None。"""
+    url = settings.DATABASE_URL
+    if not url.startswith("sqlite"):
+        return None
+    raw = url.split("sqlite:///", 1)[-1]
+    if not raw or raw == ":memory:":
+        return None
+    return Path(raw)
+
+
+def backup_before_upgrade(version: str, data_dir: Path | None = None) -> Path | None:
+    """程序版本变化后的首次启动：在结构迁移之前留一份旧库副本。
+
+    桌面端升级安装只替换程序文件，数据库仍在 userData 目录；一旦新版迁移语句
+    在老库上失败，需要能立刻回退。WAL 模式下直接复制文件可能拿到不一致状态，
+    因此用 SQLite 在线备份 API。
+    """
+    db_path = _sqlite_db_path()
+    if db_path is None or not db_path.exists():
+        return None
+    base = data_dir or db_path.parent
+    marker = base / ".schema-version"
+    try:
+        if marker.read_text(encoding="utf-8").strip() == version:
+            return None
+    except OSError:
+        pass
+
+    target_dir = base / "backups"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = target_dir / f"erp-preupgrade-{version}-{stamp}.db"
+    source = sqlite3.connect(str(db_path))
+    try:
+        dest = sqlite3.connect(str(target))
+        try:
+            source.backup(dest)
+        finally:
+            dest.close()
+    finally:
+        source.close()
+    marker.write_text(version, encoding="utf-8")
+    return target
 
 
 def ensure_schema(target_engine=None) -> None:
