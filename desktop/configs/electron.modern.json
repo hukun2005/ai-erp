@@ -1,0 +1,17 @@
+{
+  "electronVersion": "45.7.0",
+  "win": {
+    "artifactName": "AI-ERP-${version}-win-x64.${ext}"
+  },
+  "nsis": {
+    "artifactName": "AI-ERP-Setup-Win10-11-x64.${ext}",
+    "include": "installer/modern.nsh"
+  },
+  "publish": [
+    {
+      "provider": "generic",
+      "channel": "latest",
+      "url": "https://updates.example.com/ai-erp/"
+    }
+  ]
+}

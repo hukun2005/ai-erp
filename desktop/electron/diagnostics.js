@@ -9,6 +9,7 @@ const os = require('node:os')
 const path = require('node:path')
 
 const log = require('./logger')
+const platform = require('./platform')
 const { dataDir, logDir, maskConfig, readConfig, readEnv } = require('./config')
 
 function stamp() {
@@ -61,6 +62,7 @@ function systemInfo(state) {
     '=== AI-ERP 诊断信息 ===',
     `时间：${new Date().toLocaleString('zh-CN')}`,
     `应用版本：${app.getVersion()}`,
+    `运行环境：${platform.flavor}（更新通道 ${platform.updaterChannel()}）`,
     `Electron：${process.versions.electron}  Node：${process.versions.node}  Chromium：${process.versions.chrome}`,
     `系统：${os.type()} ${os.release()} ${os.arch()}  主机名=${os.hostname()}`,
     `运行模式：${state && state.mode}`,

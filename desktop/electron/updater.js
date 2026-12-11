@@ -7,6 +7,7 @@ const { app, dialog } = require('electron')
 const { autoUpdater } = require('electron-updater')
 
 const log = require('./logger')
+const platform = require('./platform')
 const { readConfig } = require('./config')
 const { backupData } = require('./diagnostics')
 
@@ -24,6 +25,11 @@ function init() {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.logger = log
+  // 更新通道与运行环境绑定：Win7 兼容版只接收 win7 通道（生成 win7.yml），
+  // 主版本只接收 latest 通道，避免旧安装包覆盖新版本、或主版本被推给 Windows 7。
+  autoUpdater.channel = platform.updaterChannel()
+  autoUpdater.allowDowngrade = false
+  log.info(`更新通道：${autoUpdater.channel}（运行环境 ${platform.flavor}）`)
 
   autoUpdater.on('update-available', async (info) => {
     log.info(`发现新版本 ${info.version}`)

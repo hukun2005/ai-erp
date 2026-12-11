@@ -11,6 +11,7 @@ app.setName('AI-ERP')
 
 const { request } = require('./request')
 const log = require('./logger')
+const platform = require('./platform')
 const configStore = require('./config')
 const backend = require('./backend')
 const { exportDiagnostics, backupData } = require('./diagnostics')
@@ -191,7 +192,12 @@ function buildMenu() {
               type: 'info',
               title: '关于 AI-ERP',
               message: `AI-ERP 智能管理系统 ${app.getVersion()}`,
-              detail: `数据目录：${configStore.dataDir()}\n日志目录：${configStore.logDir()}`
+              detail:
+                `运行环境：${platform.flavor === platform.FLAVORS.WIN7 ? 'Windows 7 兼容版' : 'Windows 10/11 主版本'}\n` +
+                `Electron ${platform.runtime.electron} / Chromium ${platform.runtime.chrome}\n` +
+                `当前系统：${platform.windowsInfo().name} ${platform.windowsInfo().release}\n` +
+                `更新通道：${platform.updaterChannel()}\n` +
+                `数据目录：${configStore.dataDir()}\n日志目录：${configStore.logDir()}`
             })
         }
       ]
@@ -612,6 +618,23 @@ if (!gotLock) {
     configStore.ensureDirs()
     registerIpc()
     buildMenu()
+
+    const info = platform.describe()
+    log.info(
+      `运行环境 flavor=${info.flavor} Electron=${info.electron} Chromium=${info.chrome} ` +
+        `系统=${info.os} 架构=${info.arch} 更新通道=${info.channel}`
+    )
+
+    // 安装包与系统不匹配时直接拦下，避免用户在不受支持的系统上启动失败却看不到原因
+    const unsupported = platform.unsupportedReason()
+    if (unsupported) {
+      log.error(`系统不受支持：${unsupported}`)
+      dialog.showErrorBox('系统不受支持', unsupported)
+      app.quit()
+      return
+    }
+    const mismatch = platform.flavorMismatchHint()
+    if (mismatch) log.warn(mismatch)
 
     const config = configStore.readConfig()
     log.info(`应用启动 v${app.getVersion()} mode=${config.mode} packaged=${app.isPackaged}`)

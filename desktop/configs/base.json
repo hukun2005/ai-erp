@@ -1,0 +1,54 @@
+{
+  "appId": "com.aierp.desktop",
+  "productName": "AI-ERP",
+  "asar": true,
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "electron/**/*",
+    "ui/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "../backend/dist/erp-server",
+      "to": "backend",
+      "filter": [
+        "**/*"
+      ]
+    },
+    {
+      "from": "../ai-erp-user-manual-v1.6-20261114.pdf",
+      "to": "docs/ai-erp-user-manual.pdf"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "build/icon.png",
+    "executableName": "AI-ERP"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": true,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "AI-ERP",
+    "installerLanguages": [
+      "zh_CN"
+    ],
+    "language": "2052",
+    "runAfterFinish": true,
+    "deleteAppDataOnUninstall": false
+  }
+}
