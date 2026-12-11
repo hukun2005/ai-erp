@@ -29,7 +29,7 @@ class Settings:
     """全局配置，优先读取 .env 环境变量。"""
 
     APP_NAME: str = "AI-ERP 智能管理系统"
-    VERSION: str = "0.4.0"
+    VERSION: str = "0.5.0"
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-key-please-change-in-production")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "720"))
