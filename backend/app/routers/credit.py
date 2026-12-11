@@ -3,6 +3,8 @@
 额度是客户主数据的一部分，但「已占用多少」得按应收口径实时算，
 所以单独开一个只读接口，避免在客户列表里塞进一堆聚合查询。
 """
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 

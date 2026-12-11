@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
@@ -67,7 +69,14 @@ def list_inquiries(
     db: Session = Depends(get_db),
     _: User = Depends(require_perm("purchase:view")),
 ):
-    stmt = select(PurchaseInquiry).join(Product, Product.id == PurchaseInquiry.product_id)
+    stmt = (
+        select(PurchaseInquiry)
+        .options(
+            selectinload(PurchaseInquiry.product),
+            selectinload(PurchaseInquiry.quotes).selectinload(PurchaseInquiryQuote.supplier),
+        )
+        .join(Product, Product.id == PurchaseInquiry.product_id)
+    )
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(PurchaseInquiry.inquiry_no.like(like), Product.name.like(like)))

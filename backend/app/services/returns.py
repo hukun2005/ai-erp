@@ -5,6 +5,9 @@
 - 退货数量不能超过原订单数量，也不能超过原订单尚未退货的部分；
 - 销售退货默认入退货仓（无退货仓时入默认仓），采购退货从库存中扣减。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional, Union
+
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -35,25 +38,25 @@ def _sum_by(db: Session, model, statuses, group_col, **filters):
     return {int(k): round(float(v or 0), 2) for k, v in db.execute(stmt.group_by(group_col)).all()}
 
 
-def sales_returned_amount_by_customer(db: Session) -> dict[int, float]:
+def sales_returned_amount_by_customer(db: Session) -> Dict[int, float]:
     return _sum_by(db, SalesReturn, CONFIRMED_STATUS, SalesReturn.customer_id)
 
 
-def sales_returned_amount_by_order(db: Session, order_id: int | None = None) -> dict[int, float]:
+def sales_returned_amount_by_order(db: Session, order_id: Optional[int] = None) -> Dict[int, float]:
     filters = {"order_id": order_id} if order_id else {}
     return _sum_by(db, SalesReturn, CONFIRMED_STATUS, SalesReturn.order_id, **filters)
 
 
-def purchase_returned_amount_by_supplier(db: Session) -> dict[int, float]:
+def purchase_returned_amount_by_supplier(db: Session) -> Dict[int, float]:
     return _sum_by(db, PurchaseReturn, CONFIRMED_STATUS, PurchaseReturn.supplier_id)
 
 
-def purchase_returned_amount_by_order(db: Session, order_id: int | None = None) -> dict[int, float]:
+def purchase_returned_amount_by_order(db: Session, order_id: Optional[int] = None) -> Dict[int, float]:
     filters = {"order_id": order_id} if order_id else {}
     return _sum_by(db, PurchaseReturn, CONFIRMED_STATUS, PurchaseReturn.order_id, **filters)
 
 
-def _returned_qty(db: Session, item_model, header_model, order_id: int, statuses) -> dict[int, int]:
+def _returned_qty(db: Session, item_model, header_model, order_id: int, statuses) -> Dict[int, int]:
     rows = db.execute(
         select(item_model.product_id, func.sum(item_model.quantity))
         .join(header_model, header_model.id == item_model.return_id)
@@ -64,16 +67,16 @@ def _returned_qty(db: Session, item_model, header_model, order_id: int, statuses
     return {int(pid): int(qty or 0) for pid, qty in rows}
 
 
-def sales_returned_qty(db: Session, order_id: int, statuses=RESERVED_STATUS) -> dict[int, int]:
+def sales_returned_qty(db: Session, order_id: int, statuses=RESERVED_STATUS) -> Dict[int, int]:
     return _returned_qty(db, SalesReturnItem, SalesReturn, order_id, statuses)
 
 
-def purchase_returned_qty(db: Session, order_id: int, statuses=RESERVED_STATUS) -> dict[int, int]:
+def purchase_returned_qty(db: Session, order_id: int, statuses=RESERVED_STATUS) -> Dict[int, int]:
     return _returned_qty(db, PurchaseReturnItem, PurchaseReturn, order_id, statuses)
 
 
 # ---------------- 仓库 ----------------
-def return_warehouse(db: Session, preferred_id: int | None) -> Warehouse | None:
+def return_warehouse(db: Session, preferred_id: Optional[int]) -> Optional[Warehouse]:
     """销售退货优先入「退货仓」（code=RTN），找不到则交给默认仓逻辑。"""
     if preferred_id:
         warehouse = db.get(Warehouse, preferred_id)
@@ -86,7 +89,7 @@ def return_warehouse(db: Session, preferred_id: int | None) -> Warehouse | None:
 
 
 # ---------------- 序列化 ----------------
-def serialize_return(ret: SalesReturn | PurchaseReturn, kind: str) -> dict:
+def serialize_return(ret: Union[SalesReturn, PurchaseReturn], kind: str) -> dict:
     is_sales = kind == "sales"
     partner = ret.customer if is_sales else ret.supplier
     return {
@@ -122,7 +125,7 @@ def serialize_return(ret: SalesReturn | PurchaseReturn, kind: str) -> dict:
 
 
 # ---------------- 可退明细 ----------------
-def sales_returnable_items(db: Session, order: SalesOrder) -> list[dict]:
+def sales_returnable_items(db: Session, order: SalesOrder) -> List[dict]:
     """可退明细：订单数量扣除已退，出库模式下还要受「已发货数量」限制。
 
     货没发出就不存在退货，否则会凭空回补库存。
@@ -156,7 +159,7 @@ def sales_returnable_items(db: Session, order: SalesOrder) -> list[dict]:
     return rows
 
 
-def purchase_returnable_items(db: Session, order: PurchaseOrder) -> list[dict]:
+def purchase_returnable_items(db: Session, order: PurchaseOrder) -> List[dict]:
     returned = purchase_returned_qty(db, order.id)
     return [
         {
@@ -174,7 +177,7 @@ def purchase_returnable_items(db: Session, order: PurchaseOrder) -> list[dict]:
 
 # ---------------- 建单 ----------------
 def build_sales_return(
-    db: Session, payload, user, order: SalesOrder, warehouse_id: int | None
+    db: Session, payload, user, order: SalesOrder, warehouse_id: Optional[int]
 ) -> SalesReturn:
     if order.status not in ("confirmed", "completed"):
         raise HTTPException(status_code=400, detail="只有已确认/已完成的销售订单可以退货")
@@ -218,7 +221,7 @@ def build_sales_return(
 
 
 def build_purchase_return(
-    db: Session, payload, user, order: PurchaseOrder, warehouse_id: int | None
+    db: Session, payload, user, order: PurchaseOrder, warehouse_id: Optional[int]
 ) -> PurchaseReturn:
     if order.status != "received":
         raise HTTPException(status_code=400, detail="只有已入库的采购订单可以退货")

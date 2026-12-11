@@ -1,4 +1,6 @@
 """信用策略与超额特批接口。"""
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session

@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List, Optional, Set
+
 import io
 from datetime import date, datetime
 from urllib.parse import quote
@@ -30,9 +33,9 @@ def _payload(inv: Invoice) -> dict:
 
 @router.get("", dependencies=[Depends(require_perm("invoice:view"))])
 def list_invoices(
-    direction: str | None = None,
-    keyword: str | None = None,
-    status: str | None = None,
+    direction: Optional[str] = None,
+    keyword: Optional[str] = None,
+    status: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -221,8 +224,8 @@ def import_invoices(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     created = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
+    errors: List[dict] = []
+    seen: Set[str] = set()
     for row in rows:
         lineno = row["_row"]
         try:
@@ -263,7 +266,7 @@ def batch_delete_invoices(payload: dict, db: Session = Depends(get_db)):
     raw_ids = payload.get("ids") if isinstance(payload, dict) else None
     if not raw_ids:
         raise HTTPException(status_code=400, detail="请先选择要删除的发票")
-    ids: list[int] = []
+    ids: List[int] = []
     for value in raw_ids:
         try:
             ids.append(int(value))
@@ -290,7 +293,7 @@ def batch_update_invoices(payload: dict, db: Session = Depends(get_db)):
         data = {}
     if not raw_ids:
         raise HTTPException(status_code=400, detail="请先选择要编辑的发票")
-    ids: list[int] = []
+    ids: List[int] = []
     for value in raw_ids:
         try:
             ids.append(int(value))
@@ -372,7 +375,7 @@ def batch_export_invoices(payload: dict, db: Session = Depends(get_db)):
     raw_ids = payload.get("ids") if isinstance(payload, dict) else None
     if not raw_ids:
         raise HTTPException(status_code=400, detail="请先选择要导出的发票")
-    ids: list[int] = []
+    ids: List[int] = []
     for value in raw_ids:
         try:
             ids.append(int(value))
@@ -430,7 +433,7 @@ def batch_export_invoices(payload: dict, db: Session = Depends(get_db)):
     )
 
 
-def _build_invoices_docx(rows: list[Invoice]) -> bytes:
+def _build_invoices_docx(rows: List[Invoice]) -> bytes:
     """把多张发票拼成一个 Word 文档，每张一页，方便一次性打印。"""
     doc = Document()
     section = doc.sections[0]
@@ -502,7 +505,7 @@ def batch_print_invoices(payload: dict, db: Session = Depends(get_db)):
     raw_ids = payload.get("ids") if isinstance(payload, dict) else None
     if not raw_ids:
         raise HTTPException(status_code=400, detail="请先选择要打印的发票")
-    ids: list[int] = []
+    ids: List[int] = []
     for value in raw_ids:
         try:
             ids.append(int(value))
@@ -533,7 +536,7 @@ def batch_review_invoices(
     raw_ids = payload.get("ids") if isinstance(payload, dict) else None
     if not raw_ids:
         raise HTTPException(status_code=400, detail="请先选择要审核的发票")
-    ids: list[int] = []
+    ids: List[int] = []
     for value in raw_ids:
         try:
             ids.append(int(value))

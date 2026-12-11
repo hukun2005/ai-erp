@@ -5,6 +5,9 @@
    出现两套对不上的账；
 2. 单元格错误只影响该行，其余行照常入库，并逐行返回原因，让用户改完再传一次。
 """
+from __future__ import annotations
+from typing import List
+
 from io import BytesIO
 
 from openpyxl import Workbook, load_workbook
@@ -17,7 +20,7 @@ MAX_IMPORT_BYTES = 5 * 1024 * 1024
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def build_template(columns: list[str], sample: list[list], sheet_name: str = "导入模板") -> bytes:
+def build_template(columns: List[str], sample: List[list], sheet_name: str = "导入模板") -> bytes:
     """生成带表头样式与示例行的 xlsx 模板。"""
     workbook = Workbook()
     sheet = workbook.active
@@ -37,7 +40,7 @@ def build_template(columns: list[str], sample: list[list], sheet_name: str = "�
     return buffer.getvalue()
 
 
-def parse_workbook(content: bytes, columns: list[str]) -> list[dict]:
+def parse_workbook(content: bytes, columns: List[str]) -> List[dict]:
     """解析上传的 xlsx，返回 [{"_row": 行号, 列名: 值}]。
 
     表头顺序不限，但列名必须齐全；空行自动跳过。
@@ -62,7 +65,7 @@ def parse_workbook(content: bytes, columns: list[str]) -> list[dict]:
         raise ValueError(f"表头缺少列：{'、'.join(missing)}")
     positions = {name: names.index(name) for name in columns}
 
-    rows: list[dict] = []
+    rows: List[dict] = []
     for offset, raw in enumerate(iterator, start=2):
         if raw is None or all(cell is None or str(cell).strip() == "" for cell in raw):
             continue
@@ -120,7 +123,7 @@ def parse_int(value, default: int = 0) -> int:
     return int(number)
 
 
-def build_error_report(errors: list[dict], columns: list[str]) -> bytes:
+def build_error_report(errors: List[dict], columns: List[str]) -> bytes:
     """把逐行校验错误导出为 xlsx：行号 + 原始数据 + 原因，方便改完再传。"""
     workbook = Workbook()
     sheet = workbook.active

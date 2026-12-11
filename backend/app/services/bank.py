@@ -6,6 +6,9 @@
 
 匹配复用 services.reconciliation.match（单号/金额/组合/先进先出同一套策略）。
 """
+from __future__ import annotations
+from typing import List, Optional, Tuple
+
 import json
 from datetime import datetime
 
@@ -44,7 +47,7 @@ def _norm(text: str) -> str:
     return "".join(ch for ch in (text or "").lower() if ch.isalnum())
 
 
-def find_partner(db: Session, direction: str, counterparty: str) -> tuple[str, int, str] | None:
+def find_partner(db: Session, direction: str, counterparty: str) -> Optional[Tuple[str, int, str]]:
     """按对方户名在客户/供应商里找往来对象；流入找客户，流出找供应商。"""
     text = _norm(counterparty)
     if not text:
@@ -62,7 +65,7 @@ def find_partner(db: Session, direction: str, counterparty: str) -> tuple[str, i
     return None
 
 
-def _suggest(db: Session, statement: BankStatement) -> dict | None:
+def _suggest(db: Session, statement: BankStatement) -> Optional[dict]:
     """为一条流水生成核销建议；找不到往来对象或没有未结单据时返回 None。"""
     partner = find_partner(db, statement.direction, statement.counterparty)
     if partner is None:
@@ -92,11 +95,11 @@ def _suggest(db: Session, statement: BankStatement) -> dict | None:
     }
 
 
-def import_statements(db: Session, rows: list[dict], username: str) -> dict:
+def import_statements(db: Session, rows: List[dict], username: str) -> dict:
     """rows: [{trans_date, direction, amount, counterparty, ref_no, summary, bank_account}]"""
     created = 0
     skipped = 0
-    errors: list[dict] = []
+    errors: List[dict] = []
     for index, row in enumerate(rows, start=1):
         try:
             trans_date = row.get("trans_date") or datetime.now()

@@ -2,6 +2,8 @@
 
 工具只给建议，不写库：真正的采购单仍由用户在前端确认后生成。
 """
+from __future__ import annotations
+
 from pydantic import BaseModel, Field
 
 from ...services.replenishment import get_replenishment

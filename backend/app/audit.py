@@ -7,6 +7,7 @@
 审计日志使用独立数据库会话写入，不参与业务事务，业务回滚时日志依然保留。
 """
 from __future__ import annotations
+from typing import Optional, Tuple
 
 import logging
 
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 AUTO_SKIP_PATHS = {"/api/health", "/api/auth/login"}
 
 
-def _client_ip(request: Request | None) -> str:
+def _client_ip(request: Optional[Request]) -> str:
     if request is None:
         return ""
     forwarded = request.headers.get("x-forwarded-for")
@@ -41,7 +42,7 @@ def record(
     resource: str = "",
     detail: str = "",
     result: str = "success",
-    request: Request | None = None,
+    request: Optional[Request] = None,
     status_code: int = 200,
 ) -> None:
     """写入一条审计日志；任何异常都不影响主业务流程。"""
@@ -69,7 +70,7 @@ def record(
         db.close()
 
 
-def _identity(request: Request) -> tuple[str, str]:
+def _identity(request: Request) -> Tuple[str, str]:
     """从 JWT 中解析操作人，解析失败按匿名处理。"""
     header = request.headers.get("authorization", "")
     if not header.lower().startswith("bearer "):

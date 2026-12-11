@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List, Set
+
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
@@ -207,8 +210,8 @@ def import_customers(
     owner = user.username if own_scope(user.role) else ""
     created = 0
     skipped = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
+    errors: List[dict] = []
+    seen: Set[str] = set()
 
     for row in rows:
         line = row["_row"]

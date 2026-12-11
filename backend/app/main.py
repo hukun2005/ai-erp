@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -54,6 +56,7 @@ from .routers import (
     risk,
     sales,
     search,
+    settings as settings_router,
     stocktakes,
     tax,
     templates,
@@ -150,6 +153,7 @@ app.include_router(inbox.router)
 app.include_router(automations.router)
 app.include_router(risk.router)
 app.include_router(search.router)
+app.include_router(settings_router.router)
 app.include_router(backup.router)
 
 
@@ -180,6 +184,6 @@ if _frontend_dir.is_dir():
             raise HTTPException(status_code=404, detail="Not Found")
         if full_path:
             candidate = (_frontend_dir / full_path).resolve()
-            if candidate.is_file() and candidate.is_relative_to(_frontend_dir.resolve()):
+            if candidate.is_file() and _frontend_dir.resolve() in candidate.parents:
                 return FileResponse(candidate)
         return FileResponse(_frontend_dir / "index.html", headers={"Cache-Control": "no-cache"})

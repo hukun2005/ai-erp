@@ -3,8 +3,10 @@
 工具是 ERP 能力的最小可调度单元：模型只负责「选哪个工具、填什么参数」，
 鉴权、数据范围过滤和审计全部在服务端完成，模型无法绕过。
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Optional, Type
 
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -22,7 +24,7 @@ class ToolContext:
 
     db: Session
     user: User
-    owner: str | None
+    owner: Optional[str]
 
     @property
     def role(self) -> str:
@@ -65,7 +67,7 @@ class Tool:
     name: str
     title: str
     description: str
-    params: type[BaseModel]
+    params: Type[BaseModel]
     required_perm: str
     handler: Callable[[ToolContext, Any], Any]
     read_only: bool = True

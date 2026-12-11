@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List
+
 from datetime import datetime
 import json
 
@@ -7,7 +10,7 @@ from sqlalchemy.orm import Session
 from .models import PurchaseOrder, SalesOrder
 
 
-def photo_pages(raw: str) -> list[dict]:
+def photo_pages(raw: str) -> List[dict]:
     """把 photo_paths 里存的 JSON 还原成照片列表，坏数据按空处理。"""
     try:
         data = json.loads(raw or "[]")

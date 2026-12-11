@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
@@ -27,7 +30,7 @@ def download_backup(name: str):
 
 
 @router.post("/{name}/restore", dependencies=[Depends(require_perm("user:manage"))])
-def restore_backup(name: str, payload: dict | None = None):
+def restore_backup(name: str, payload: Optional[dict] = None):
     if not (payload or {}).get("confirm"):
         raise HTTPException(status_code=400, detail="恢复会覆盖当前全部数据，请显式确认（confirm=true）")
     try:

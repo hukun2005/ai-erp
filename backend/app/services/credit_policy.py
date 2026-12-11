@@ -3,6 +3,9 @@
 策略优先级：客户等级专属配置 → 全局默认（customer_level="*"）→ .env 的 CREDIT_POLICY。
 超额时不允许确认，但可以发起「特批」；审批通过前该单始终被拦截。
 """
+from __future__ import annotations
+from typing import Dict, Optional
+
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -16,7 +19,7 @@ VALID_POLICIES = ("off", "warn", "block")
 GLOBAL_LEVEL = "*"
 
 
-def policy_for(db: Session, customer: Customer | None) -> str:
+def policy_for(db: Session, customer: Optional[Customer]) -> str:
     """解析某个客户适用的策略。"""
     level = (customer.level or "").strip().upper() if customer else ""
     if level:
@@ -37,7 +40,7 @@ def list_policies(db: Session) -> dict:
     }
 
 
-def save_policies(db: Session, policies: dict[str, str], operator: str) -> dict:
+def save_policies(db: Session, policies: Dict[str, str], operator: str) -> dict:
     """批量保存策略；非法值直接拒绝，避免写进库里才发现。"""
     for level, policy in policies.items():
         value = (policy or "").strip().lower()
@@ -60,7 +63,7 @@ def save_policies(db: Session, policies: dict[str, str], operator: str) -> dict:
     return list_policies(db)
 
 
-def approved_override(db: Session, order_id: int, order_type: str = "sales") -> CreditOverride | None:
+def approved_override(db: Session, order_id: int, order_type: str = "sales") -> Optional[CreditOverride]:
     return db.scalar(
         select(CreditOverride)
         .where(CreditOverride.order_type == order_type)
@@ -69,7 +72,7 @@ def approved_override(db: Session, order_id: int, order_type: str = "sales") -> 
     )
 
 
-def latest_override(db: Session, order_id: int, order_type: str = "sales") -> CreditOverride | None:
+def latest_override(db: Session, order_id: int, order_type: str = "sales") -> Optional[CreditOverride]:
     return db.scalar(
         select(CreditOverride)
         .where(CreditOverride.order_type == order_type)

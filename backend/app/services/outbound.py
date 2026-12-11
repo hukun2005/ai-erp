@@ -6,6 +6,9 @@
 - 签收：只登记交付凭证，不动库存；
 - 取消：已发货的出库单取消时把货退回默认库位，草稿则直接删除。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional, Tuple
+
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -14,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Customer, OutboundItem, OutboundOrder, Product, SalesOrder, SalesOrderItem
 from . import reservation
-from .stock import apply_stock_change, deduct_stock, resolve_target
+from .stock import apply_stock_change, compute_cogs, deduct_stock, resolve_target
 
 STATUS_TEXT = {
     "draft": "待发货",
@@ -28,7 +31,7 @@ STATUS_TEXT = {
 OCCUPYING_STATUSES = ("draft", "shipped", "signed")
 
 
-def shipped_quantities(db: Session, order_id: int) -> dict[int, int]:
+def shipped_quantities(db: Session, order_id: int) -> Dict[int, int]:
     """按订单明细行汇总已发出的数量（不含已取消的单）。"""
     rows = db.execute(
         select(OutboundItem.order_item_id, func.sum(OutboundItem.quantity))
@@ -40,7 +43,7 @@ def shipped_quantities(db: Session, order_id: int) -> dict[int, int]:
     return {row[0]: int(row[1] or 0) for row in rows if row[0] is not None}
 
 
-def shipped_by_product(db: Session, order_id: int) -> dict[int, int]:
+def shipped_by_product(db: Session, order_id: int) -> Dict[int, int]:
     """按商品汇总已发出的数量（已出库 + 已签收），用于限制可退数量。"""
     rows = db.execute(
         select(OutboundItem.product_id, func.sum(OutboundItem.quantity))
@@ -52,7 +55,7 @@ def shipped_by_product(db: Session, order_id: int) -> dict[int, int]:
     return {row[0]: int(row[1] or 0) for row in rows if row[0] is not None}
 
 
-def reserved_quantities(db: Session, order_id: int) -> dict[int, int]:
+def reserved_quantities(db: Session, order_id: int) -> Dict[int, int]:
     """按订单明细行汇总「在建出库单但还没发货」的数量，避免重复建单超发。"""
     rows = db.execute(
         select(OutboundItem.order_item_id, func.sum(OutboundItem.quantity))
@@ -64,7 +67,7 @@ def reserved_quantities(db: Session, order_id: int) -> dict[int, int]:
     return {row[0]: int(row[1] or 0) for row in rows if row[0] is not None}
 
 
-def item_progress(db: Session, order: SalesOrder) -> list[dict]:
+def item_progress(db: Session, order: SalesOrder) -> List[dict]:
     """每行的订单数量、已发、在途与未发数量。"""
     shipped = shipped_quantities(db, order.id)
     reserved = reserved_quantities(db, order.id)
@@ -100,7 +103,7 @@ def order_progress(db: Session, order: SalesOrder) -> dict:
     }
 
 
-def _remaining_map(db: Session, order: SalesOrder) -> dict[int, int]:
+def _remaining_map(db: Session, order: SalesOrder) -> Dict[int, int]:
     """订单每一行还能发多少（已发 + 在途都算占用）。"""
     shipped = shipped_quantities(db, order.id)
     reserved = reserved_quantities(db, order.id)
@@ -110,7 +113,7 @@ def _remaining_map(db: Session, order: SalesOrder) -> dict[int, int]:
     }
 
 
-def remaining_for_order(db: Session, order: SalesOrder) -> dict[int, int]:
+def remaining_for_order(db: Session, order: SalesOrder) -> Dict[int, int]:
     """供扫码累加数量时校验上限：按订单明细行返回剩余可发量。"""
     return _remaining_map(db, order)
 
@@ -120,8 +123,8 @@ def create_outbound(
     order: SalesOrder,
     *,
     user,
-    items: list[dict] | None = None,
-    warehouse_id: int | None = None,
+    items: Optional[List[dict]] = None,
+    warehouse_id: Optional[int] = None,
     logistics_company: str = "",
     logistics_no: str = "",
     remark: str = "",
@@ -136,7 +139,7 @@ def create_outbound(
     if not any(remaining.values()):
         raise HTTPException(status_code=400, detail="该订单已经没有待发数量")
 
-    plan: list[tuple[SalesOrderItem, int]] = []
+    plan: List[Tuple[SalesOrderItem, int]] = []
     if items:
         by_id = {item.id: item for item in order.items}
         for row in items:
@@ -212,9 +215,11 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     """确认发货：逐行扣库存并写流水。库存不足时整单失败，不会出现半单。"""
     if outbound.status != "draft":
         raise HTTPException(status_code=400, detail=f"当前状态为「{STATUS_TEXT.get(outbound.status, outbound.status)}」，不能重复发货")
+    ids = [item.product_id for item in outbound.items]
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(ids))).all()}
     shortages = []
     for item in outbound.items:
-        product = db.get(Product, item.product_id)
+        product = products.get(item.product_id)
         if product is None:
             raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不存在")
         if product.stock_qty < item.quantity:
@@ -223,7 +228,11 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
         raise HTTPException(status_code=400, detail="库存不足：" + "；".join(shortages))
 
     for item in outbound.items:
-        product = db.get(Product, item.product_id)
+        product = products[item.product_id]
+        # 先按当前批次成本层结转 COGS（FIFO 需在扣减前看到完整层），再扣库存
+        cost_amount, unit_cost = compute_cogs(db, product, item.quantity)
+        item.unit_cost = unit_cost
+        item.cost_amount = cost_amount
         deduct_stock(
             db,
             product,
@@ -234,7 +243,7 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
             username=user.username,
         )
     # 发货即把订单占用转为已消耗，可用量随之释放
-    quantities: dict[int, int] = {}
+    quantities: Dict[int, int] = {}
     for item in outbound.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + int(item.quantity)
     reservation.consume_for_order(db, outbound.sales_order, quantities)
@@ -279,7 +288,7 @@ def cancel(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
             )
         # 货回到库里，订单仍有效时重新占用，避免这段库存被别的单抢走
         if outbound.sales_order is not None and outbound.sales_order.status in ("confirmed", "completed"):
-            quantities: dict[int, int] = {}
+            quantities: Dict[int, int] = {}
             for item in outbound.items:
                 quantities[item.product_id] = quantities.get(item.product_id, 0) + int(item.quantity)
             reservation.reserve_quantities(

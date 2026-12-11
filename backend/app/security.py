@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Optional
+
 import base64
 import hashlib
 import hmac
@@ -40,7 +43,7 @@ def create_access_token(user_id: int, username: str) -> str:
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_token(token: str) -> dict | None:
+def decode_token(token: str) -> Optional[dict]:
     try:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
     except jwt.PyJWTError:

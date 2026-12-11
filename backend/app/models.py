@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import datetime
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -18,7 +21,7 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(200))
     full_name: Mapped[str] = mapped_column(String(50), default="")
     role: Mapped[str] = mapped_column(String(20), default="staff")  # admin / staff
-    phone: Mapped[str | None] = mapped_column(
+    phone: Mapped[Optional[str]] = mapped_column(
         String(30), unique=True, index=True, nullable=True, default=None
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -44,7 +47,19 @@ class Product(Base):
     stock_qty: Mapped[int] = mapped_column(Integer, default=0)
     safety_stock: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    batch_managed: Mapped[bool] = mapped_column(Boolean, default=False)  # 是否启用批次管理
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class SystemSetting(Base):
+    """系统级运行设置（单行）：成本核算方式等可运行时切换的全局开关。"""
+
+    __tablename__ = "system_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cost_method: Mapped[str] = mapped_column(String(20), default="moving_average")  # moving_average / fifo
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
@@ -105,7 +120,7 @@ class Warehouse(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
-    locations: Mapped[list["StorageLocation"]] = relationship(
+    locations: Mapped[List['StorageLocation']] = relationship(
         back_populates="warehouse", cascade="all, delete-orphan"
     )
 
@@ -145,8 +160,9 @@ class StockBalance(Base):
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
     location_id: Mapped[int] = mapped_column(ForeignKey("storage_locations.id"), index=True)
     batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
-    expiry_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=0)
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)  # 批次成本层单价，FIFO 结转用
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
     product: Mapped[Product] = relationship()
@@ -271,10 +287,10 @@ class SalesOrder(Base):
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
 
     customer: Mapped[Customer] = relationship()
-    items: Mapped[list["SalesOrderItem"]] = relationship(
+    items: Mapped[List['SalesOrderItem']] = relationship(
         back_populates="order", cascade="all, delete-orphan"
     )
-    outbounds: Mapped[list["OutboundOrder"]] = relationship(
+    outbounds: Mapped[List['OutboundOrder']] = relationship(
         back_populates="sales_order", cascade="all, delete-orphan"
     )
 
@@ -307,18 +323,18 @@ class OutboundOrder(Base):
     sales_order_id: Mapped[int] = mapped_column(ForeignKey("sales_orders.id"), index=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
-    location_id: Mapped[int | None] = mapped_column(
+    location_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("storage_locations.id"), nullable=True, default=None
     )
     # draft=待发货 / shipped=已出库（库存已扣） / signed=已签收 / cancelled=已取消
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     logistics_company: Mapped[str] = mapped_column(String(60), default="")
     logistics_no: Mapped[str] = mapped_column(String(60), default="", index=True)
-    ship_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None, index=True)
-    shipped_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    signed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    ship_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    shipped_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    signed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     signed_by: Mapped[str] = mapped_column(String(50), default="")
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     total_quantity: Mapped[int] = mapped_column(Integer, default=0)
     total_amount: Mapped[float] = mapped_column(Float, default=0.0)
     remark: Mapped[str] = mapped_column(Text, default="")
@@ -331,8 +347,8 @@ class OutboundOrder(Base):
     sales_order: Mapped[SalesOrder] = relationship(back_populates="outbounds")
     customer: Mapped[Customer] = relationship()
     warehouse: Mapped[Warehouse] = relationship()
-    location: Mapped[StorageLocation | None] = relationship()
-    items: Mapped[list["OutboundItem"]] = relationship(
+    location: Mapped[Optional[StorageLocation]] = relationship()
+    items: Mapped[List['OutboundItem']] = relationship(
         back_populates="outbound", cascade="all, delete-orphan"
     )
 
@@ -343,13 +359,15 @@ class OutboundItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     outbound_id: Mapped[int] = mapped_column(ForeignKey("outbound_orders.id"), index=True)
     # 对应销售订单明细行：多次发货按行累计已发数量，避免超发
-    order_item_id: Mapped[int | None] = mapped_column(
+    order_item_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("sales_order_items.id"), nullable=True, default=None, index=True
     )
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     unit_price: Mapped[float] = mapped_column(Float, default=0.0)
     amount: Mapped[float] = mapped_column(Float, default=0.0)
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)  # 出库单位成本
+    cost_amount: Mapped[float] = mapped_column(Float, default=0.0)  # 出库结转成本（COGS）
     remark: Mapped[str] = mapped_column(String(200), default="")
 
     outbound: Mapped[OutboundOrder] = relationship(back_populates="items")
@@ -380,7 +398,7 @@ class PurchaseOrder(Base):
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
 
     supplier: Mapped[Supplier] = relationship()
-    items: Mapped[list["PurchaseOrderItem"]] = relationship(
+    items: Mapped[List['PurchaseOrderItem']] = relationship(
         back_populates="order", cascade="all, delete-orphan"
     )
 
@@ -412,12 +430,12 @@ class TransferOrder(Base):
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
 
     from_warehouse: Mapped[Warehouse] = relationship(foreign_keys=[from_warehouse_id])
     to_warehouse: Mapped[Warehouse] = relationship(foreign_keys=[to_warehouse_id])
-    items: Mapped[list["TransferItem"]] = relationship(
+    items: Mapped[List['TransferItem']] = relationship(
         back_populates="transfer", cascade="all, delete-orphan"
     )
 
@@ -431,8 +449,8 @@ class TransferItem(Base):
     transfer_id: Mapped[int] = mapped_column(ForeignKey("transfer_orders.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=1)
-    from_location_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
-    to_location_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    from_location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    to_location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
 
     transfer: Mapped[TransferOrder] = relationship(back_populates="items")
     product: Mapped[Product] = relationship()
@@ -461,7 +479,9 @@ class AlertRule(Base):
     condition: Mapped[str] = mapped_column(String(20), default="below_safety")  # below_safety / out_of_stock
     cooldown_minutes: Mapped[int] = mapped_column(Integer, default=120)
     include_replenishment: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    expiry_enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # 效期预警开关
+    expiry_warning_days: Mapped[int] = mapped_column(Integer, default=30)  # 提前多少天预警
+    last_triggered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -475,6 +495,23 @@ class AlertState(Base):
     product_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)
     last_alert_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     last_stock_qty: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AlertLog(Base):
+    """库存预警历史：每次触发自动预警记录一条，供「预警记录」页查询回溯。"""
+
+    __tablename__ = "alert_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    triggered_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    condition: Mapped[str] = mapped_column(String(20), default="below_safety", index=True)  # below_safety / out_of_stock
+    scene: Mapped[str] = mapped_column(String(40), default="")  # 库存变动 / 定时库存巡检
+    product_count: Mapped[int] = mapped_column(Integer, default=0)
+    product_names: Mapped[str] = mapped_column(Text, default="")
+    inbox_count: Mapped[int] = mapped_column(Integer, default=0)
+    feishu_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    message: Mapped[str] = mapped_column(Text, default="")
+    triggered_by: Mapped[str] = mapped_column(String(50), default="")
 
 
 class Notification(Base):
@@ -526,7 +563,7 @@ class Payment(Base):
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
 
     customer: Mapped["Customer"] = relationship()
-    allocations: Mapped[list["PaymentAllocation"]] = relationship(
+    allocations: Mapped[List['PaymentAllocation']] = relationship(
         back_populates="payment", cascade="all, delete-orphan"
     )
 
@@ -568,7 +605,7 @@ class StatementSnapshot(Base):
     payload: Mapped[str] = mapped_column(Text, default="")  # 冻结的对账明细 JSON
     content_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
     status: Mapped[str] = mapped_column(String(20), default="issued", index=True)  # issued/confirmed/disputed
-    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -588,7 +625,7 @@ class ShareToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     max_uses: Mapped[int] = mapped_column(Integer, default=20)
     used_count: Mapped[int] = mapped_column(Integer, default=0)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -598,7 +635,7 @@ class DocumentEvent(Base):
     __tablename__ = "document_events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    statement_id: Mapped[int | None] = mapped_column(
+    statement_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("statement_snapshots.id"), index=True, nullable=True, default=None
     )
     event_type: Mapped[str] = mapped_column(String(20), default="view", index=True)  # view/confirm/dispute/deny
@@ -685,7 +722,7 @@ class ApprovalRule(Base):
     name: Mapped[str] = mapped_column(String(60), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     min_amount: Mapped[float] = mapped_column(Float, default=0.0)  # 含下限
-    max_amount: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)  # 不含上限
+    max_amount: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)  # 不含上限
     level: Mapped[int] = mapped_column(Integer, default=1)
     # 该级需要的权限 key，例如 sales:approve / finance:manage / purchase:approve
     permission: Mapped[str] = mapped_column(String(50), default="")
@@ -745,7 +782,7 @@ class CreditOverride(Base):
     requested_by: Mapped[str] = mapped_column(String(50), default="")
     requested_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     decided_by: Mapped[str] = mapped_column(String(50), default="")
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     comment: Mapped[str] = mapped_column(String(300), default="")
 
 
@@ -759,15 +796,15 @@ class SalesReturn(Base):
     return_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("sales_orders.id"), index=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
-    warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True, default=None)
-    location_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    warehouse_id: Mapped[Optional[int]] = mapped_column(ForeignKey("warehouses.id"), nullable=True, default=None)
+    location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft/confirmed/cancelled
     total_amount: Mapped[float] = mapped_column(Float, default=0.0)
     reason: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     # 多级审批
     approval_required: Mapped[int] = mapped_column(Integer, default=0)
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
@@ -775,7 +812,7 @@ class SalesReturn(Base):
     order: Mapped["SalesOrder"] = relationship()
     customer: Mapped["Customer"] = relationship()
     warehouse: Mapped["Warehouse"] = relationship()
-    items: Mapped[list["SalesReturnItem"]] = relationship(
+    items: Mapped[List['SalesReturnItem']] = relationship(
         back_populates="ret", cascade="all, delete-orphan"
     )
 
@@ -803,14 +840,14 @@ class PurchaseReturn(Base):
     return_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id"), index=True)
     supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)
-    warehouse_id: Mapped[int | None] = mapped_column(ForeignKey("warehouses.id"), nullable=True, default=None)
+    warehouse_id: Mapped[Optional[int]] = mapped_column(ForeignKey("warehouses.id"), nullable=True, default=None)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft/confirmed/cancelled
     total_amount: Mapped[float] = mapped_column(Float, default=0.0)
     reason: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     # 多级审批
     approval_required: Mapped[int] = mapped_column(Integer, default=0)
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
@@ -818,7 +855,7 @@ class PurchaseReturn(Base):
     order: Mapped["PurchaseOrder"] = relationship()
     supplier: Mapped["Supplier"] = relationship()
     warehouse: Mapped["Warehouse"] = relationship()
-    items: Mapped[list["PurchaseReturnItem"]] = relationship(
+    items: Mapped[List['PurchaseReturnItem']] = relationship(
         back_populates="ret", cascade="all, delete-orphan"
     )
 
@@ -860,7 +897,7 @@ class SupplierPayment(Base):
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
 
     supplier: Mapped["Supplier"] = relationship()
-    allocations: Mapped[list["SupplierPaymentAllocation"]] = relationship(
+    allocations: Mapped[List['SupplierPaymentAllocation']] = relationship(
         back_populates="payment", cascade="all, delete-orphan"
     )
 
@@ -915,20 +952,20 @@ class StocktakeOrder(Base):
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     # 差异审批：提交后由第二个人复核，通过才真正调整库存
     submitted_by: Mapped[str] = mapped_column(String(50), default="")
-    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     approved_by: Mapped[str] = mapped_column(String(50), default="")
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     approve_comment: Mapped[str] = mapped_column(String(300), default="")
     # 多级审批：配置了盘点审批规则时，差异复核走通用审批（支持会签/委托）
     approval_required: Mapped[int] = mapped_column(Integer, default=0)
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
 
     warehouse: Mapped["Warehouse"] = relationship()
-    items: Mapped[list["StocktakeItem"]] = relationship(
+    items: Mapped[List['StocktakeItem']] = relationship(
         back_populates="stocktake", cascade="all, delete-orphan"
     )
 
@@ -941,7 +978,7 @@ class StocktakeItem(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     location_id: Mapped[int] = mapped_column(ForeignKey("storage_locations.id"), index=True)
     book_qty: Mapped[int] = mapped_column(Integer, default=0)
-    actual_qty: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    actual_qty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
     diff_qty: Mapped[int] = mapped_column(Integer, default=0)
 
     stocktake: Mapped[StocktakeOrder] = relationship(back_populates="items")
@@ -982,12 +1019,12 @@ class InboundOrder(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     inbound_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
-    purchase_order_id: Mapped[int | None] = mapped_column(
+    purchase_order_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("purchase_orders.id"), nullable=True, default=None, index=True
     )
     supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
-    location_id: Mapped[int | None] = mapped_column(
+    location_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("storage_locations.id"), nullable=True, default=None
     )
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft/confirmed/cancelled
@@ -1001,14 +1038,14 @@ class InboundOrder(Base):
     ocr_raw: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
 
     supplier: Mapped["Supplier"] = relationship()
     warehouse: Mapped["Warehouse"] = relationship()
     location: Mapped["StorageLocation"] = relationship()
     purchase_order: Mapped["PurchaseOrder"] = relationship()
-    items: Mapped[list["InboundItem"]] = relationship(
+    items: Mapped[List['InboundItem']] = relationship(
         back_populates="inbound", cascade="all, delete-orphan"
     )
 
@@ -1023,7 +1060,7 @@ class InboundItem(Base):
     unit_price: Mapped[float] = mapped_column(Float, default=0.0)
     amount: Mapped[float] = mapped_column(Float, default=0.0)
     batch_no: Mapped[str] = mapped_column(String(60), default="")
-    expiry_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     remark: Mapped[str] = mapped_column(String(200), default="")
 
     inbound: Mapped[InboundOrder] = relationship(back_populates="items")
@@ -1048,7 +1085,7 @@ class AutomationRule(Base):
     action_type: Mapped[str] = mapped_column(String(30), default="", index=True)
     action_config: Mapped[dict] = mapped_column(JSON, default=dict)
     cooldown_minutes: Mapped[int] = mapped_column(Integer, default=240)
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     last_status: Mapped[str] = mapped_column(String(20), default="")
     run_count: Mapped[int] = mapped_column(Integer, default=0)
     created_by: Mapped[str] = mapped_column(String(50), default="")
@@ -1090,7 +1127,7 @@ class BillOfMaterials(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
     product: Mapped["Product"] = relationship()
-    items: Mapped[list["BomItem"]] = relationship(
+    items: Mapped[List['BomItem']] = relationship(
         back_populates="bom", cascade="all, delete-orphan"
     )
 
@@ -1118,34 +1155,34 @@ class ProductionOrder(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     order_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
-    bom_id: Mapped[int | None] = mapped_column(ForeignKey("boms.id"), nullable=True, default=None)
+    bom_id: Mapped[Optional[int]] = mapped_column(ForeignKey("boms.id"), nullable=True, default=None)
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     # draft=草稿 / released=已下达（用料已展开） / in_progress=生产中 / completed=已完工 / cancelled=已取消
-    source_order_id: Mapped[int | None] = mapped_column(
+    source_order_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("sales_orders.id"), nullable=True, default=None, index=True
     )
-    plan_start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    plan_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    plan_start: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    plan_end: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     total_cost: Mapped[float] = mapped_column(Float, default=0.0)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-    released_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    released_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
 
     product: Mapped["Product"] = relationship(foreign_keys=[product_id])
     bom: Mapped["BillOfMaterials | None"] = relationship()
     warehouse: Mapped["Warehouse"] = relationship()
-    materials: Mapped[list["ProductionMaterial"]] = relationship(
+    materials: Mapped[List['ProductionMaterial']] = relationship(
         back_populates="production", cascade="all, delete-orphan"
     )
-    processes: Mapped[list["ProductionProcess"]] = relationship(
+    processes: Mapped[List['ProductionProcess']] = relationship(
         back_populates="production", cascade="all, delete-orphan"
     )
-    expenses: Mapped[list["ProductionExpense"]] = relationship(
+    expenses: Mapped[List['ProductionExpense']] = relationship(
         back_populates="production", cascade="all, delete-orphan"
     )
 
@@ -1161,7 +1198,7 @@ class ProductionMaterial(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     required_qty: Mapped[float] = mapped_column(Float, default=0.0)
     issued_qty: Mapped[float] = mapped_column(Float, default=0.0)
-    warehouse_id: Mapped[int | None] = mapped_column(
+    warehouse_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("warehouses.id"), nullable=True, default=None
     )  # 领料仓，取消生产时按此仓退回
 
@@ -1181,7 +1218,7 @@ class ProductionProcess(Base):
     name: Mapped[str] = mapped_column(String(50), default="")
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/completed
     operator: Mapped[str] = mapped_column(String(50), default="")
-    scanned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    scanned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     remark: Mapped[str] = mapped_column(String(200), default="")
 
     production: Mapped["ProductionOrder"] = relationship(back_populates="processes")
@@ -1214,10 +1251,10 @@ class Quotation(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     # draft=草稿 / sent=已发送 / accepted=客户确认 / rejected=已失效 / converted=已转订单
-    valid_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    valid_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     total_amount: Mapped[float] = mapped_column(Float, default=0.0)
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0)
-    converted_order_id: Mapped[int | None] = mapped_column(
+    converted_order_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("sales_orders.id"), nullable=True, default=None
     )
     remark: Mapped[str] = mapped_column(Text, default="")
@@ -1225,7 +1262,7 @@ class Quotation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     customer: Mapped["Customer"] = relationship()
-    items: Mapped[list["QuotationItem"]] = relationship(
+    items: Mapped[List['QuotationItem']] = relationship(
         back_populates="quotation", cascade="all, delete-orphan"
     )
 
@@ -1254,20 +1291,20 @@ class PurchaseRequisition(Base):
     req_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     # draft=草稿 / pending=待审批 / approved=已批准 / rejected=已驳回 / converted=已转采购单 / cancelled=已取消
-    needed_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    needed_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     remark: Mapped[str] = mapped_column(Text, default="")
     approved_by: Mapped[str] = mapped_column(String(50), default="")
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     # 多级审批：应走几级、已完成几级；0 表示沿用单级流程
     approval_required: Mapped[int] = mapped_column(Integer, default=0)
     approval_approved: Mapped[int] = mapped_column(Integer, default=0)
-    converted_order_id: Mapped[int | None] = mapped_column(
+    converted_order_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("purchase_orders.id"), nullable=True, default=None
     )
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
-    items: Mapped[list["PurchaseRequisitionItem"]] = relationship(
+    items: Mapped[List['PurchaseRequisitionItem']] = relationship(
         back_populates="requisition", cascade="all, delete-orphan"
     )
 
@@ -1296,7 +1333,7 @@ class ApprovalSla(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     doc_type: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     remind_hours: Mapped[int] = mapped_column(Integer, default=24)  # N：到时提醒审批人
-    escalate_hours: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)  # M：到时升级上级，空=不升级
+    escalate_hours: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)  # M：到时升级上级，空=不升级
     enabled: Mapped[int] = mapped_column(Integer, default=1)
     updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
@@ -1319,11 +1356,11 @@ class StockAdjustment(Base):
     source_no: Mapped[str] = mapped_column(String(40), default="", index=True)
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-    posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    posted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
 
     warehouse: Mapped["Warehouse"] = relationship()
-    items: Mapped[list["StockAdjustmentItem"]] = relationship(
+    items: Mapped[List['StockAdjustmentItem']] = relationship(
         back_populates="adjustment", cascade="all, delete-orphan"
     )
 
@@ -1354,16 +1391,16 @@ class PurchaseInquiry(Base):
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     # draft=草稿 / open=询价中 / closed=已截止 / converted=已转采购订单
-    deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    deadline: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     remark: Mapped[str] = mapped_column(Text, default="")
-    converted_order_id: Mapped[int | None] = mapped_column(
+    converted_order_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("purchase_orders.id"), nullable=True, default=None
     )
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     product: Mapped["Product"] = relationship()
-    quotes: Mapped[list["PurchaseInquiryQuote"]] = relationship(
+    quotes: Mapped[List['PurchaseInquiryQuote']] = relationship(
         back_populates="inquiry", cascade="all, delete-orphan"
     )
 
@@ -1400,10 +1437,10 @@ class Invoice(Base):
     total_amount: Mapped[float] = mapped_column(Float, default=0.0)  # 价税合计
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/issued/voided
     certified: Mapped[bool] = mapped_column(Boolean, default=False)  # 进项已认证
-    certified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    certified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)  # 已审核
     reviewed_by: Mapped[str] = mapped_column(String(50), default="")
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     issue_date: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
@@ -1421,7 +1458,7 @@ class PrintJob(Base):
     doc_type: Mapped[str] = mapped_column(String(30), default="", index=True)
     doc_ids: Mapped[str] = mapped_column(String(300), default="")  # 逗号分隔，批量时多条
     doc_nos: Mapped[str] = mapped_column(String(600), default="")
-    template_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
     copies: Mapped[int] = mapped_column(Integer, default=1)
     watermark: Mapped[str] = mapped_column(String(50), default="")
     page_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -1497,9 +1534,9 @@ class AccountPeriod(Base):
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open/closed
     carry_voucher_no: Mapped[str] = mapped_column(String(40), default="")  # 结转损益凭证号，反结账时冲回
     closed_by: Mapped[str] = mapped_column(String(50), default="")
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     reopened_by: Mapped[str] = mapped_column(String(50), default="")
-    reopened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    reopened_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
 
 
 # ---------------- 银行流水对账 ----------------
@@ -1520,7 +1557,7 @@ class BankStatement(Base):
     status: Mapped[str] = mapped_column(String(20), default="unmatched", index=True)  # unmatched/matched/ignored
     # 匹配结果：unmatched=未匹配 / matched=已生成收付款核销 / ignored=已忽略（费用、手续费等）
     matched_type: Mapped[str] = mapped_column(String(20), default="")  # receipt 收款 / payment 付款
-    matched_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)  # 生成的收/付款单 id
+    matched_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)  # 生成的收/付款单 id
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -1540,7 +1577,7 @@ class BankStatementMatch(Base):
     strategy: Mapped[str] = mapped_column(String(20), default="")
     allocations: Mapped[str] = mapped_column(Text, default="")  # JSON 数组：核销建议明细
     status: Mapped[str] = mapped_column(String(20), default="suggested", index=True)  # suggested/applied/dismissed
-    applied_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    applied_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

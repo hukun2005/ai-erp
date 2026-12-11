@@ -10,6 +10,9 @@
 可读性。因此这里不做「把整库快照塞进提示词」的事——快照会和工具返回的数字冲突，
 也会让模型偷懒不调用工具。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional, Set, Tuple
+
 import json
 import logging
 import time
@@ -76,9 +79,9 @@ def _finance_summary(db: Session, days: int = 30) -> dict:
 
 
 # ---------------- 经营洞察 ----------------
-def get_insights(db: Session, allowed_types: set[str] | None = None, owner: str | None = None) -> list[dict]:
+def get_insights(db: Session, allowed_types: Optional[Set[str]] = None, owner: Optional[str] = None) -> List[dict]:
     """owner 非空时，销售类洞察只统计数据范围内（本人）的数据。"""
-    insights: list[dict] = []
+    insights: List[dict] = []
     products = analytics.product_sales(db, 30, owner)
     sales_30 = sum(p["qty"] for p in products)
     total_revenue = sum(p["revenue"] for p in products)
@@ -235,7 +238,7 @@ def get_insights(db: Session, allowed_types: set[str] | None = None, owner: str 
 
 
 # ---------------- 销售预测 ----------------
-def _linear_forecast(series: list[float], future: int) -> list[float]:
+def _linear_forecast(series: List[float], future: int) -> List[float]:
     n = len(series)
     if n < 2:
         return [series[-1] if series else 0.0] * future
@@ -252,7 +255,7 @@ def _linear_forecast(series: list[float], future: int) -> list[float]:
     return result
 
 
-def get_forecast(db: Session, product_id: int | None = None, days: int = 14, owner: str | None = None) -> dict:
+def get_forecast(db: Session, product_id: Optional[int] = None, days: int = 14, owner: Optional[str] = None) -> dict:
     history_days = 30
     if product_id:
         product = db.get(Product, product_id)
@@ -313,7 +316,7 @@ def _deny(feature: str) -> dict:
 _RETURN_STATUS = {"draft": "草稿", "confirmed": "已确认", "cancelled": "已取消"}
 
 
-def _return_overview(db: Session, owner: str | None) -> dict:
+def _return_overview(db: Session, owner: Optional[str]) -> dict:
     """近 90 天退货概况；own 范围时只统计本人创建的单据。"""
     start = (datetime.now() - timedelta(days=89)).date().isoformat()
     overview = {}
@@ -345,7 +348,7 @@ def _return_overview(db: Session, owner: str | None) -> dict:
     return overview
 
 
-def _rule_answer(db: Session, message: str, perms: set[str], role: str, owner: str | None = None) -> dict:
+def _rule_answer(db: Session, message: str, perms: Set[str], role: str, owner: Optional[str] = None) -> dict:
     text = message.strip()
     trend = analytics.daily_sales(db, 30, owner)
     products = analytics.product_sales(db, 30, owner)
@@ -594,7 +597,7 @@ def _rule_answer(db: Session, message: str, perms: set[str], role: str, owner: s
     }
 
 
-_http_client: httpx.Client | None = None
+_http_client: Optional[httpx.Client] = None
 
 
 def _client() -> httpx.Client:
@@ -608,7 +611,7 @@ def _client() -> httpx.Client:
     return _http_client
 
 
-def _tool_specs(role: str) -> list[dict]:
+def _tool_specs(role: str) -> List[dict]:
     """把已注册工具转成 OpenAI tools 定义，只暴露该角色有权使用的能力。"""
     specs = []
     for tool in available_tools(role):
@@ -627,7 +630,7 @@ def _tool_specs(role: str) -> list[dict]:
     return specs
 
 
-def _post_chat(messages: list[dict], tools: list[dict], tool_choice: str = "auto") -> dict | None:
+def _post_chat(messages: List[dict], tools: List[dict], tool_choice: str = "auto") -> Optional[dict]:
     """调用兼容 OpenAI 协议的 /chat/completions。
 
     429/5xx 与连接错误重试一次；仍失败则返回 None，由调用方决定降级。
@@ -680,7 +683,7 @@ def _dump(value) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def _fit_rows(build, rows: list, limit: int) -> dict | None:
+def _fit_rows(build, rows: list, limit: int) -> Optional[dict]:
     """二分出能放进 limit 的最大行数；一行都放不下时返回 None。"""
     low, high, best = 1, len(rows), None
     while low <= high:
@@ -693,7 +696,7 @@ def _fit_rows(build, rows: list, limit: int) -> dict | None:
     return best
 
 
-def _tool_content(body: dict, limit: int | None = None) -> str:
+def _tool_content(body: dict, limit: Optional[int] = None) -> str:
     """把工具结果压成模型可读的 JSON。
 
     超长时按行裁剪并标注 truncated。直接按字符截断会把 JSON 切成半截，
@@ -746,7 +749,7 @@ def _tool_content(body: dict, limit: int | None = None) -> str:
     )
 
 
-def _parse_tool_args(call: dict) -> tuple[dict | None, str]:
+def _parse_tool_args(call: dict) -> Tuple[Optional[dict], str]:
     """解析模型给的参数；解析失败要明确报错，不能当成空参数去查一份错数据。"""
     raw = (call.get("function") or {}).get("arguments") or "{}"
     try:
@@ -759,8 +762,8 @@ def _parse_tool_args(call: dict) -> tuple[dict | None, str]:
 
 
 def _execute_tool_call(
-    call: dict, ctx: ToolContext, cache: dict[str, ToolResult]
-) -> tuple[dict, list[dict], str, dict | None]:
+    call: dict, ctx: ToolContext, cache: Dict[str, ToolResult]
+) -> Tuple[dict, List[dict], str, Optional[dict]]:
     """执行一个 tool_call，返回 (tool 消息, 可展示明细, 工具名, 原始数据)。
 
     同一轮对话里参数完全相同的调用只真正执行一次：模型偶尔会把同一个查询调两遍，
@@ -781,7 +784,7 @@ def _execute_tool_call(
         cache[key] = execute(name, args, ctx)
     result = cache[key]
 
-    rows: list[dict] = []
+    rows: List[dict] = []
     payload = result.data if isinstance(result.data, dict) else None
     if result.ok:
         body = {"ok": True, "data": result.data}
@@ -799,7 +802,7 @@ def _execute_tool_call(
     return message, rows[:20], name, payload
 
 
-def _system_prompt(role: str, owner: str | None) -> str:
+def _system_prompt(role: str, owner: Optional[str]) -> str:
     """构造系统提示词：角色、当前时间、统计口径与回答格式都在这里约定。"""
     meta = role_meta(role)
     now = datetime.now()
@@ -832,11 +835,11 @@ def _system_prompt(role: str, owner: str | None) -> str:
 def _llm_answer(
     db: Session,
     message: str,
-    history: list[dict],
+    history: List[dict],
     role: str,
     user,
-    owner: str | None = None,
-) -> dict | None:
+    owner: Optional[str] = None,
+) -> Optional[dict]:
     """带工具调用的大模型回答；未配置密钥、模型失败或最终无内容时返回 None 交给规则引擎。
 
     轮次或调用次数用尽时不直接放弃，而是追加一条「禁止再调工具」的指令，让模型基于已取到的
@@ -845,7 +848,7 @@ def _llm_answer(
     if not settings.llm_enabled:
         return None
 
-    messages: list[dict] = [{"role": "system", "content": _system_prompt(role, owner)}]
+    messages: List[dict] = [{"role": "system", "content": _system_prompt(role, owner)}]
     history_window = settings.LLM_MAX_HISTORY
     for item in (history[-history_window:] if history_window else []):
         item_role = item.get("role")
@@ -856,10 +859,10 @@ def _llm_answer(
 
     specs = _tool_specs(role)
     ctx = ToolContext(db=db, user=user, owner=owner)
-    cache: dict[str, ToolResult] = {}
-    used: list[str] = []
-    table: list[dict] = []
-    proposal: dict | None = None
+    cache: Dict[str, ToolResult] = {}
+    used: List[str] = []
+    table: List[dict] = []
+    proposal: Optional[dict] = None
     executed = 0
 
     for _round in range(settings.LLM_MAX_TOOL_ROUNDS):
@@ -916,7 +919,7 @@ def _llm_answer(
     return {"answer": answer, "data": table, "source": "llm", "tools_used": used, "draft": proposal}
 
 
-def chat(db: Session, message: str, history: list[dict] | None = None, user=None) -> dict:
+def chat(db: Session, message: str, history: Optional[List[dict]] = None, user=None) -> dict:
     role = getattr(user, "role", "sales")
     perms = set(permissions_for(role))
     if not message.strip():

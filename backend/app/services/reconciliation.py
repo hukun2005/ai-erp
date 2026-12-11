@@ -12,6 +12,9 @@
 5. 金额小于最早一笔余额，按部分付款冲抵；
 6. 以上都不中，退回先进先出，并明确标注是兜底结果。
 """
+from __future__ import annotations
+from typing import List, Optional, Set
+
 import itertools
 from datetime import date, datetime
 
@@ -50,7 +53,7 @@ def _to_amount(cents: int) -> float:
     return round(cents / 100, 2)
 
 
-def _parse_date(value) -> date | None:
+def _parse_date(value) -> Optional[date]:
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -63,7 +66,7 @@ def _parse_date(value) -> date | None:
         return None
 
 
-def _normalize(open_orders: list[dict]) -> list[dict]:
+def _normalize(open_orders: List[dict]) -> List[dict]:
     rows = []
     for order in open_orders or []:
         balance_cents = _to_cents(order.get("balance"))
@@ -83,18 +86,18 @@ def _normalize(open_orders: list[dict]) -> list[dict]:
     return rows
 
 
-def _date_distance(order: dict, pay_date: date | None) -> int:
+def _date_distance(order: dict, pay_date: Optional[date]) -> int:
     if pay_date is None or order["_date"] is None:
         return UNKNOWN_DATE_DISTANCE
     return abs((pay_date - order["_date"]).days)
 
 
-def _pick_closest(candidates: list[dict], pay_date: date | None) -> dict:
+def _pick_closest(candidates: List[dict], pay_date: Optional[date]) -> dict:
     """同金额命中多张时，挑日期最接近付款日的那张。"""
     return min(candidates, key=lambda row: (_date_distance(row, pay_date), row["order_id"]))
 
 
-def _reference_hits(rows: list[dict], reference: str) -> list[dict]:
+def _reference_hits(rows: List[dict], reference: str) -> List[dict]:
     """流水号里是否出现单号；比较前去掉空格与分隔符，容忍 SO 2026 1103 这种写法。"""
     text = "".join(ch for ch in (reference or "").lower() if ch.isalnum())
     if not text:
@@ -107,7 +110,7 @@ def _reference_hits(rows: list[dict], reference: str) -> list[dict]:
     return hits
 
 
-def _find_combination(rows: list[dict], target_cents: int) -> list[dict] | None:
+def _find_combination(rows: List[dict], target_cents: int) -> Optional[List[dict]]:
     """找张数最少的组合，使其余额之和正好等于目标金额。"""
     candidates = [row for row in rows if row["balance_cents"] <= target_cents]
     candidates = candidates[:MAX_COMBO_CANDIDATES]
@@ -132,19 +135,19 @@ def _allocation(order: dict, cents: int, reason: str) -> dict:
 
 
 def _build(
-    rows: list[dict],
+    rows: List[dict],
     amount_cents: int,
     strategy: str,
     explanation: str,
-    primary_ids: list[int] | None = None,
+    primary_ids: Optional[List[int]] = None,
     primary_reason: str = "",
-    pay_date: date | None = None,
+    pay_date: Optional[date] = None,
 ) -> dict:
     """先按主匹配顺序分配，余款再按先进先出补足。"""
     by_id = {row["order_id"]: row for row in rows}
     remaining = amount_cents
-    allocations: list[dict] = []
-    used: set[int] = set()
+    allocations: List[dict] = []
+    used: Set[int] = set()
 
     for order_id in primary_ids or []:
         order = by_id.get(order_id)
@@ -169,7 +172,7 @@ def _build(
         allocations.append(_allocation(order, take, reason))
         remaining -= take
 
-    warnings: list[str] = []
+    warnings: List[str] = []
     if remaining > 0:
         warnings.append(f"未分配 {_to_amount(remaining):,.2f}，将作为预收/预付挂账")
     partial_count = sum(1 for item in allocations if item["partial"])
@@ -190,7 +193,7 @@ def _build(
 
 
 def match(
-    open_orders: list[dict],
+    open_orders: List[dict],
     amount: float,
     pay_date=None,
     reference: str = "",

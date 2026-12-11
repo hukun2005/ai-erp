@@ -2,6 +2,9 @@
 
 以销售订单为枢纽，把每条链路节点的完成度拉成一张表，定位订单卡在哪一环。
 """
+from __future__ import annotations
+from typing import List
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -37,7 +40,7 @@ def sales_pipeline(db: Session) -> dict:
         .all()
     )
 
-    rows: list[dict] = []
+    rows: List[dict] = []
     stuck = {"order": 0, "outbound": 0, "invoice": 0, "receipt": 0}
 
     for so in orders:

@@ -217,6 +217,30 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'alert-logs',
+    name: 'alert-logs',
+    component: () => import('../views/AlertLogs.vue'),
+    meta: {
+      title: '预警记录',
+      icon: 'Warning',
+      perm: 'inventory:view',
+      group: '库存',
+      desc: '库存自动预警的触发历史回溯',
+    },
+  },
+  {
+    path: 'batch-trace',
+    name: 'batch-trace',
+    component: () => import('../views/BatchTrace.vue'),
+    meta: {
+      title: '批次追溯',
+      icon: 'Connection',
+      perm: 'inventory:view',
+      group: '库存',
+      desc: '按批次号追溯入库、库存与出库全链路',
+    },
+  },
+  {
     path: 'inbounds',
     name: 'inbounds',
     component: () => import('../views/Inbound.vue'),
@@ -496,6 +520,18 @@ export const workspaceRoutes = [
       perm: 'notify:manage',
       group: '系统',
       desc: '审批、预警推送到飞书群',
+    },
+  },
+  {
+    path: 'system-settings',
+    name: 'system-settings',
+    component: () => import('../views/SystemSettings.vue'),
+    meta: {
+      title: '系统设置',
+      icon: 'Tools',
+      perm: 'notify:manage',
+      group: '系统',
+      desc: '成本核算方式等全局开关',
     },
   },
   {

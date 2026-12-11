@@ -3,6 +3,9 @@
 权限采用 `资源:动作` 形式，前端菜单、按钮和后端接口共用同一套 key。
 `data_scope` 表示数据范围：all=全部数据，own=仅本人负责的数据。
 """
+from __future__ import annotations
+from typing import Dict, List, Set
+
 
 ALL_PERMISSIONS = [
     "dashboard:view",
@@ -73,7 +76,7 @@ ALL_PERMISSIONS = [
     "credit:manage",
 ]
 
-ROLE_DEFINITIONS: dict[str, dict] = {
+ROLE_DEFINITIONS: Dict[str, dict] = {
     "admin": {
         "name": "管理员",
         "color": "#6366f1",
@@ -254,7 +257,7 @@ ROLE_DEFINITIONS: dict[str, dict] = {
 }
 
 
-def permissions_for(role: str) -> list[str]:
+def permissions_for(role: str) -> List[str]:
     definition = ROLE_DEFINITIONS.get(role)
     if not definition:
         return []
@@ -277,7 +280,7 @@ def can_view_cost(role: str) -> bool:
     return any(has_permission(role, p) for p in ("finance:view", "purchase:view", "inventory:view"))
 
 
-def insight_types_for(role: str) -> set[str]:
+def insight_types_for(role: str) -> Set[str]:
     definition = ROLE_DEFINITIONS.get(role, {})
     types = definition.get("insight_types", [])
     if "*" in types:

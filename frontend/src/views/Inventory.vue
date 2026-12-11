@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouteKeyword } from '../utils/routeQuery'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { inventoryApi, warehouseApi } from '../api'
 import { useUserStore } from '../stores/user'
+import StockDetailPanel from '../components/StockDetailPanel.vue'
 
 const userStore = useUserStore()
+const router = useRouter()
 const canAdjust = userStore.hasPerm('inventory:adjust')
 
 const summary = ref({})
@@ -55,6 +58,10 @@ const logLoading = ref(false)
 const logQuery = reactive({ keyword: '', change_type: '', warehouse_id: null })
 const logRange = ref([])
 const exporting = ref(false)
+
+const detailVisible = ref(false)
+const detailProductId = ref(null)
+const detailTitle = ref('库存详情')
 
 const dialogVisible = ref(false)
 const adjustForm = reactive({
@@ -300,6 +307,12 @@ function refreshAll() {
   loadLogs()
 }
 
+function openDetail(row) {
+  detailProductId.value = row.id
+  detailTitle.value = `${row.sku} ${row.name}`
+  detailVisible.value = true
+}
+
 function openAdjust(row) {
   const warehouse = warehouses.value.find((w) => w.is_default && w.is_active) || warehouses.value[0]
   Object.assign(adjustForm, {
@@ -479,6 +492,7 @@ onMounted(refreshAll)
           @clear="search"
         />
         <el-switch v-model="query.only_low" active-text="只看预警商品" @change="search" />
+        <el-button text type="primary" @click="router.push('/alert-logs')">预警记录</el-button>
         <el-button @click="search">查询</el-button>
         <el-button
           type="primary"
@@ -529,8 +543,9 @@ onMounted(refreshAll)
             <el-tag :type="statusTag(row.status)" size="small" effect="light">{{ row.status }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="90" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
+            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
             <el-button v-perm="'inventory:adjust'" link type="primary" @click="openAdjust(row)">出入库</el-button>
             <span v-if="!canAdjust" class="no-perm">只读</span>
           </template>
@@ -546,6 +561,14 @@ onMounted(refreshAll)
           @current-change="loadStock"
         />
       </div>
+    </div>
+
+    <div v-if="total === 1 && list.length === 1" class="card detail-card">
+      <div class="panel-head">
+        <h3>商品详情</h3>
+        <span class="hint">已定位到单个商品：{{ list[0].sku }} {{ list[0].name }}</span>
+      </div>
+      <StockDetailPanel :product-id="list[0].id" />
     </div>
 
     <div class="card dist-card">
@@ -784,6 +807,14 @@ onMounted(refreshAll)
         <el-button type="primary" :loading="submitLoading" @click="submitAdjust">确定</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer
+      v-model="detailVisible"
+      size="760px"
+      :title="detailTitle"
+    >
+      <StockDetailPanel v-if="detailProductId" :product-id="detailProductId" />
+    </el-drawer>
   </div>
 </template>
 
@@ -866,6 +897,10 @@ onMounted(refreshAll)
   margin-top: 16px;
 }
 
+.detail-card {
+  margin-top: 16px;
+}
+
 .ref-no {
   margin-top: 2px;
   font-size: 11px;
@@ -891,6 +926,10 @@ onMounted(refreshAll)
 .hint {
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.detail-section {
+  margin-top: 22px;
 }
 
 .no-perm {

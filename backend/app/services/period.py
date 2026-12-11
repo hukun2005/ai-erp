@@ -3,6 +3,9 @@
 期间一旦结账，该期间的凭证不允许再改（新增/作废/自动重生成），
 并生成一张「结转损益」凭证把损益类余额转入本年利润；反结账时冲回该凭证。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -17,7 +20,7 @@ def _now_period() -> str:
     return datetime.now().strftime("%Y-%m")
 
 
-def list_periods(db: Session) -> list[dict]:
+def list_periods(db: Session) -> List[dict]:
     """返回所有有凭证的期间 + 当前期间，按期间倒序。"""
     periods = {
         row[0]
@@ -46,7 +49,7 @@ def list_periods(db: Session) -> list[dict]:
     return result
 
 
-def _get(db: Session, period: str) -> AccountPeriod | None:
+def _get(db: Session, period: str) -> Optional[AccountPeriod]:
     return db.query(AccountPeriod).filter(AccountPeriod.period == period).first()
 
 
@@ -58,7 +61,7 @@ def check_period(db: Session, period: str) -> dict:
     企业永远结不了账。提醒项照常返回，供页面上展示。
     """
     period = period or _now_period()
-    items: list[dict] = []
+    items: List[dict] = []
 
     # 1) 未审核凭证（草稿）
     draft_count = (

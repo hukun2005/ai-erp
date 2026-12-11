@@ -1,4 +1,7 @@
 """单据打印：服务端 PDF、批量合并、水印/多联、套打校准与打印留痕。"""
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import datetime
 from io import BytesIO
 from urllib.parse import quote
@@ -41,7 +44,7 @@ def _ensure_perm(user: User, doc_type: str) -> None:
         raise HTTPException(status_code=403, detail=f"当前角色无此操作权限（{permission}）")
 
 
-def _load_template(db: Session, doc_type: str, template_id: int | None) -> dict | None:
+def _load_template(db: Session, doc_type: str, template_id: Optional[int]) -> Optional[dict]:
     """优先用指定模板，其次用该单据类型的默认模板。"""
     if template_id:
         row = db.get(DocumentTemplate, template_id)
@@ -65,11 +68,11 @@ def _options(
     copies: int = 1,
     watermark: str = "",
     paper: str = "A4",
-    width_mm: float | None = None,
-    height_mm: float | None = None,
+    width_mm: Optional[float] = None,
+    height_mm: Optional[float] = None,
     offset_x_mm: float = 0.0,
     offset_y_mm: float = 0.0,
-    copy_labels: list[str] | None = None,
+    copy_labels: Optional[List[str]] = None,
     barcode: bool = True,
 ) -> pdf_render.PrintOptions:
     return pdf_render.PrintOptions(
@@ -105,12 +108,12 @@ def _record_job(db: Session, job: PrintJob) -> None:
 def print_pdf(
     doc_type: str,
     doc_id: int,
-    template_id: int | None = Query(None),
+    template_id: Optional[int] = Query(None),
     copies: int = Query(1, ge=1, le=8),
     watermark: str = Query(""),
     paper: str = Query("A4"),
-    width_mm: float | None = Query(None, gt=0),
-    height_mm: float | None = Query(None, gt=0),
+    width_mm: Optional[float] = Query(None, gt=0),
+    height_mm: Optional[float] = Query(None, gt=0),
     offset_x_mm: float = Query(0),
     offset_y_mm: float = Query(0),
     labels: str = Query("", description="多联标签，逗号分隔，如：存根,客户,财务"),

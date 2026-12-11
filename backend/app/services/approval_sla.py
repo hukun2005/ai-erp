@@ -10,6 +10,7 @@ escalate_hours 则升级到上级。
 由人来做最终决定。
 """
 from __future__ import annotations
+from typing import Dict, List, Optional
 
 from datetime import datetime
 
@@ -23,11 +24,11 @@ from . import approval_flow, approvals
 DEFAULT_REMIND_HOURS = 24
 
 
-def _doc_types() -> list[str]:
+def _doc_types() -> List[str]:
     return list(approval_flow.DOC_LABELS.keys())
 
 
-def list_configs(db: Session) -> list[dict]:
+def list_configs(db: Session) -> List[dict]:
     """返回所有单据类型的超时配置（未配置过的用默认值占位）。"""
     saved = {row.doc_type: row for row in db.scalars(select(ApprovalSla)).all()}
     rows = []
@@ -53,7 +54,7 @@ def save_config(
     doc_type: str,
     *,
     remind_hours: int,
-    escalate_hours: int | None,
+    escalate_hours: Optional[int],
     enabled: bool,
     username: str,
 ) -> dict:
@@ -88,11 +89,11 @@ def save_config(
     }
 
 
-def _config_map(db: Session) -> dict[str, ApprovalSla]:
+def _config_map(db: Session) -> Dict[str, ApprovalSla]:
     return {row.doc_type: row for row in db.scalars(select(ApprovalSla)).all()}
 
 
-def pending_since(db: Session, doc_type: str, doc_id: int, fallback: datetime | None) -> datetime:
+def pending_since(db: Session, doc_type: str, doc_id: int, fallback: Optional[datetime]) -> datetime:
     """待审批起点：取最后一次 submit 日志时间，没有日志时退回单据时间。"""
     since = db.scalar(
         select(func.max(ApprovalLog.created_at)).where(
@@ -104,12 +105,12 @@ def pending_since(db: Session, doc_type: str, doc_id: int, fallback: datetime | 
     return since or fallback or datetime.now()
 
 
-def overdue_hours(db: Session, doc_type: str, doc_id: int, fallback: datetime | None) -> float:
+def overdue_hours(db: Session, doc_type: str, doc_id: int, fallback: Optional[datetime]) -> float:
     since = pending_since(db, doc_type, doc_id, fallback)
     return max((datetime.now() - since).total_seconds() / 3600, 0.0)
 
 
-def _last_action_time(db: Session, doc_type: str, doc_id: int, action: str) -> datetime | None:
+def _last_action_time(db: Session, doc_type: str, doc_id: int, action: str) -> Optional[datetime]:
     return db.scalar(
         select(func.max(ApprovalLog.created_at)).where(
             ApprovalLog.order_type == doc_type,
@@ -119,7 +120,7 @@ def _last_action_time(db: Session, doc_type: str, doc_id: int, action: str) -> d
     )
 
 
-def _notify(db: Session, title: str, lines: list[str], template: str) -> None:
+def _notify(db: Session, title: str, lines: List[str], template: str) -> None:
     """超时提醒走飞书（已配置时）；未配置就只留审批日志，不阻断扫描。"""
     try:
         from . import feishu, notify_config
@@ -231,7 +232,7 @@ def scan(db: Session, force: bool = False) -> dict:
     }
 
 
-def overdue_rows(db: Session, rows: list[dict]) -> list[dict]:
+def overdue_rows(db: Session, rows: List[dict]) -> List[dict]:
     """给待办列表补上「已等待多久 / 是否超时 / 是否升级」，供前端打标签。"""
     configs = _config_map(db)
     for row in rows:

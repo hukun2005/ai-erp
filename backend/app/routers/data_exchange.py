@@ -5,6 +5,8 @@
 - 概览：数量与期初余额，供页面对账；
 - 日志：模板下载、导入成功/失败、导出成功/失败都写入审计日志。
 """
+from __future__ import annotations
+
 from datetime import datetime, timedelta
 from urllib.parse import quote
 

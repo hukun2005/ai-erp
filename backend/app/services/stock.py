@@ -3,8 +3,11 @@
 所有会改变库存的动作（手工出入库、采购入库、销售出库、单据撤销）都应走这里，
 保证 StockBalance（库位余额）、Product.stock_qty（商品总库存）与 StockLog（流水）三者一致。
 """
+from __future__ import annotations
+from typing import List, Optional, Tuple
+
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..models import Product, StockBalance, StockLog, StorageLocation, Warehouse
@@ -39,8 +42,8 @@ def default_location(db: Session, warehouse: Warehouse) -> StorageLocation:
 
 
 def resolve_target(
-    db: Session, warehouse_id: int | None, location_id: int | None
-) -> tuple[Warehouse, StorageLocation]:
+    db: Session, warehouse_id: Optional[int], location_id: Optional[int]
+) -> Tuple[Warehouse, StorageLocation]:
     """校验并解析目标仓库/库位；未指定时落到默认仓库的第一个库位。"""
     if warehouse_id:
         warehouse = db.get(Warehouse, warehouse_id)
@@ -66,7 +69,7 @@ def resolve_target(
 
 def _balance(
     db: Session, product_id: int, warehouse_id: int, location_id: int, batch_no: str = ""
-) -> StockBalance | None:
+) -> Optional[StockBalance]:
     return db.scalar(
         select(StockBalance)
         .where(StockBalance.product_id == product_id)
@@ -77,7 +80,7 @@ def _balance(
 
 
 def batch_available(
-    db: Session, product_id: int, warehouse_id: int | None = None, location_id: int | None = None
+    db: Session, product_id: int, warehouse_id: Optional[int] = None, location_id: Optional[int] = None
 ) -> int:
     """某库位（或全仓）的现存量合计，跨批次汇总。"""
     stmt = select(func.coalesce(func.sum(StockBalance.quantity), 0)).where(
@@ -106,15 +109,15 @@ def apply_stock_change(
     change_type: str,
     quantity: int,
     *,
-    warehouse_id: int | None = None,
-    location_id: int | None = None,
+    warehouse_id: Optional[int] = None,
+    location_id: Optional[int] = None,
     batch_no: str = "",
     expiry_date=None,
     reason: str = "",
     biz_type: str = "手工出入库",
     ref_no: str = "",
     username: str = "",
-    unit_cost: float | None = None,
+    unit_cost: Optional[float] = None,
 ) -> dict:
     """在指定库位/批次上入/出库或盘点，写入流水并同步商品总库存。
 
@@ -177,7 +180,31 @@ def apply_stock_change(
     # 已有批次补效期：批次号相同视为同一批，效期以最新入库为准
     if expiry_date is not None:
         balance.expiry_date = expiry_date
-    balance.quantity = after
+    if change_type == "out":
+        # 出库用原子条件更新，防止并发超卖：行数不符说明库存已被其他单据占用
+        updated = db.execute(
+            update(StockBalance)
+            .where(StockBalance.id == balance.id)
+            .where(StockBalance.quantity >= quantity)
+            .values(quantity=StockBalance.quantity - quantity)
+        )
+        if updated.rowcount == 0:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"库存不足：{warehouse.name} / {location.code}"
+                    f"{' 批次 ' + batch if batch else ''} 库存已被其他单据占用，请重试"
+                ),
+            )
+    else:
+        balance.quantity = after
+
+    if change_type == "in":
+        # 记录批次成本层单价：入库给出成本价用成本价，否则退回当前均价/参考成本
+        cost = unit_cost if (unit_cost is not None and unit_cost > 0) else (
+            float(product.avg_cost or 0.0) or float(product.cost_price or 0.0)
+        )
+        balance.unit_cost = round(cost, 4)
 
     db.add(
         StockLog(
@@ -327,7 +354,7 @@ def deduct_stock(
     biz_type: str = "手工出库",
     ref_no: str = "",
     username: str = "",
-) -> list[dict]:
+) -> List[dict]:
     """跨库位扣减：默认仓库优先，批次按先到期先出（FEFO），逐库位写流水。"""
     if quantity <= 0:
         raise HTTPException(status_code=400, detail="出库数量必须大于 0")
@@ -359,14 +386,25 @@ def deduct_stock(
             detail=f"库存不足：{product.name} 可用库存 {available}，需要 {quantity}",
         )
 
-    results: list[dict] = []
+    results: List[dict] = []
     remaining = quantity
     for balance, wh_code, wh_name, loc_code, loc_name in rows:
         if remaining <= 0:
             break
         take = min(balance.quantity, remaining)
         before = balance.quantity
-        balance.quantity = before - take
+        # 原子条件扣减：并发下保证不超卖，行数不符说明已被其他单据占用
+        updated = db.execute(
+            update(StockBalance)
+            .where(StockBalance.id == balance.id)
+            .where(StockBalance.quantity >= take)
+            .values(quantity=StockBalance.quantity - take)
+        )
+        if updated.rowcount == 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"库存不足：{product.name} 库存已被其他单据占用，请重试",
+            )
         remaining -= take
         db.add(
             StockLog(
@@ -379,7 +417,7 @@ def deduct_stock(
                 ref_no=ref_no or "",
                 change_qty=-take,
                 stock_before=before,
-                stock_after=balance.quantity,
+                stock_after=before - take,
                 reason=reason,
                 created_by=username,
             )
@@ -394,8 +432,50 @@ def deduct_stock(
                 "batch_no": balance.batch_no,
                 "change_qty": -take,
                 "stock_before": before,
-                "stock_after": balance.quantity,
+                "stock_after": before - take,
             }
         )
     sync_product_stock(db, product)
     return results
+
+
+def compute_cogs(
+    db: Session,
+    product: Product,
+    quantity: int,
+    method: Optional[str] = None,
+) -> Tuple[float, float]:
+    """计算一次出库的结转成本，返回 (total_cost, unit_cost)。
+
+    moving_average（默认）：数量 × 当前移动均价；
+    fifo：按批次成本层先进先出（StockBalance.id 升序）逐层结转。
+    """
+    if quantity <= 0:
+        return 0.0, 0.0
+    if method is None:
+        from .settings_service import effective_cost_method
+
+        method = effective_cost_method(db)
+
+    if method == "fifo":
+        rows = db.scalars(
+            select(StockBalance)
+            .where(StockBalance.product_id == product.id)
+            .where(StockBalance.quantity > 0)
+            .order_by(StockBalance.id)
+        ).all()
+        total = 0.0
+        remaining = quantity
+        for row in rows:
+            if remaining <= 0:
+                break
+            take = min(int(row.quantity), remaining)
+            unit = float(row.unit_cost or 0.0)
+            if unit <= 0:
+                unit = float(product.avg_cost or product.cost_price or 0.0)
+            total += take * unit
+            remaining -= take
+        return round(total, 2), round(total / quantity, 4)
+
+    unit = float(product.avg_cost or product.cost_price or 0.0)
+    return round(quantity * unit, 2), round(unit, 4)

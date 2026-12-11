@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi } from '../api'
 import { saveBlob } from '../utils/download'
 import { useQuickCreate } from '../utils/quickCreate'
+import StockDetailPanel from '../components/StockDetailPanel.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -12,6 +13,9 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const categories = ref([])
+
+const detailProductId = ref(null)
+const detailTitle = ref('商品库存详情')
 
 const query = reactive({ keyword: '', category: '', product_type: '', only_low_stock: false })
 useRouteKeyword(query, () => {
@@ -35,6 +39,7 @@ const form = reactive({
   stock_qty: 0,
   safety_stock: 0,
   is_active: true,
+  batch_managed: false,
 })
 
 const rules = {
@@ -88,6 +93,7 @@ function openCreate() {
     stock_qty: 0,
     safety_stock: 0,
     is_active: true,
+    batch_managed: false,
   })
   dialogVisible.value = true
 }
@@ -96,6 +102,15 @@ function openEdit(row) {
   editing.value = true
   Object.assign(form, row)
   dialogVisible.value = true
+}
+
+function openDetail(row) {
+  detailProductId.value = row.id
+  detailTitle.value = `${row.sku} ${row.name}`
+}
+
+function closeDetail() {
+  detailProductId.value = null
 }
 
 async function submit() {
@@ -223,6 +238,12 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column prop="safety_stock" label="安全库存" width="90" align="center" />
+        <el-table-column label="批次" width="70" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.batch_managed" type="warning" size="small" effect="plain">批次</el-tag>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="80" align="center">
           <template #default="{ row }">
             <el-tag :type="row.is_active ? 'success' : 'info'" size="small" effect="plain">
@@ -230,8 +251,9 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
+            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
             <el-button v-perm="'product:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button v-perm="'product:manage'" link type="danger" @click="remove(row)">删除</el-button>
           </template>
@@ -247,6 +269,17 @@ onMounted(() => {
           @current-change="load"
         />
       </div>
+    </div>
+
+    <div v-if="detailProductId" class="card detail-card">
+      <div class="panel-head">
+        <h3>商品详情</h3>
+        <div style="display: flex; align-items: center; gap: 12px">
+          <span class="hint">{{ detailTitle }}</span>
+          <el-button link type="primary" @click="closeDetail">收起</el-button>
+        </div>
+      </div>
+      <StockDetailPanel :product-id="detailProductId" />
     </div>
 
     <el-dialog v-model="importVisible" title="批量导入商品" width="660px">
@@ -345,6 +378,11 @@ onMounted(() => {
               <el-input-number v-model="form.safety_stock" :min="0" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="批次管理">
+              <el-switch v-model="form.batch_managed" active-text="启用" inactive-text="停用" />
+            </el-form-item>
+          </el-col>
         </el-row>
       </el-form>
       <template #footer>
@@ -360,5 +398,26 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+.detail-card {
+  margin-top: 16px;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+}
+
+.panel-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 </style>

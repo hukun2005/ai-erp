@@ -1,4 +1,6 @@
 """待审批单据列表与审批轨迹查询（支持任意单据类型）。"""
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -26,10 +28,13 @@ def list_pending(
     user: User = Depends(get_current_user),
 ):
     # 有该单据类型审批权限的人，或作为某笔委托的代理人，都能看到待办
+    raw = approvals.pending_orders(db)
+    types = {row["order_type"] for row in raw}
+    # is_delegatee 只依赖单据类型，按类型预计算一次，避免逐行查询 N+1
+    delegatee_types = {t for t in types if approval_flow.is_delegatee(db, t, user.username)}
     items = [
-        row for row in approvals.pending_orders(db)
-        if _can_approve(user, row["order_type"])
-        or approval_flow.is_delegatee(db, row["order_type"], user.username)
+        row for row in raw
+        if _can_approve(user, row["order_type"]) or row["order_type"] in delegatee_types
     ]
     if type:
         items = [row for row in items if row["order_type"] == type]

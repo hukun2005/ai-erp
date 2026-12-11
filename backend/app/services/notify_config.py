@@ -1,4 +1,7 @@
 """飞书接入配置的解析：优先用页面保存的数据库配置，其次回退到 .env。"""
+from __future__ import annotations
+from typing import Optional
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,7 +10,7 @@ from ..models import FeishuConfig
 from . import feishu
 
 
-def saved(db: Session) -> FeishuConfig | None:
+def saved(db: Session) -> Optional[FeishuConfig]:
     return db.scalars(select(FeishuConfig).order_by(FeishuConfig.id)).first()
 
 
@@ -38,7 +41,7 @@ def ready(cfg: dict) -> bool:
 
 def payload(db: Session) -> dict:
     cfg = effective(db)
-    row: FeishuConfig | None = cfg["row"]
+    row: Optional[FeishuConfig] = cfg["row"]
     return {
         "configured": ready(cfg),
         "enabled": cfg["enabled"],

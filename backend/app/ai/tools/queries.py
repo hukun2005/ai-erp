@@ -5,8 +5,10 @@
    不信任模型传参；
 2. 只返回回答所需字段：成本价、毛利类字段按权限裁剪，避免通过 AI 绕开字段级限制。
 """
+from __future__ import annotations
+
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select
@@ -57,7 +59,7 @@ class QuerySalesParams(BaseModel):
         return self
 
 
-def _order_amount_series(ctx: ToolContext, start: str, group_by: str) -> list[dict]:
+def _order_amount_series(ctx: ToolContext, start: str, group_by: str) -> List[dict]:
     """在销售订单粒度聚合营收与订单数。"""
     stmt = select(
         func.sum(SalesOrder.total_amount).label("revenue"),
@@ -81,7 +83,7 @@ def _order_amount_series(ctx: ToolContext, start: str, group_by: str) -> list[di
     return ctx.db.execute(stmt).all()
 
 
-def _item_qty_series(ctx: ToolContext, start: str, group_by: str) -> list[dict]:
+def _item_qty_series(ctx: ToolContext, start: str, group_by: str) -> List[dict]:
     """在订单明细粒度聚合销量。"""
     stmt = select(func.sum(SalesOrderItem.quantity).label("qty"))
     stmt = stmt.join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
@@ -209,7 +211,7 @@ class GetStockParams(BaseModel):
     limit: int = Field(10, ge=1, le=50, description="最多返回多少条")
 
 
-def _in_transit(db) -> dict[int, int]:
+def _in_transit(db) -> Dict[int, int]:
     """已下单未入库的采购数量，按商品汇总。
 
     补货决策必须扣掉在途，否则同一次缺货会被重复下单。
@@ -280,9 +282,9 @@ register(
 
 # ---------------- 成交价历史 ----------------
 class PriceHistoryParams(BaseModel):
-    product_id: int | None = Field(None, ge=1, description="商品 ID，与 keyword 二选一")
+    product_id: Optional[int] = Field(None, ge=1, description="商品 ID，与 keyword 二选一")
     keyword: str = Field("", max_length=50, description="商品名或 SKU 关键字，product_id 为空时使用")
-    customer_id: int | None = Field(None, ge=1, description="只看某个客户的历史价")
+    customer_id: Optional[int] = Field(None, ge=1, description="只看某个客户的历史价")
     limit: int = Field(10, ge=1, le=50, description="最多返回多少条")
 
 
@@ -338,7 +340,7 @@ register(
 
 # ---------------- 应收估算 ----------------
 class ReceivableParams(BaseModel):
-    customer_id: int | None = Field(None, ge=1, description="只看某个客户")
+    customer_id: Optional[int] = Field(None, ge=1, description="只看某个客户")
     min_days: int = Field(0, ge=0, le=3650, description="只看账龄超过多少天的欠款")
     limit: int = Field(10, ge=1, le=100, description="最多返回多少个客户")
 
@@ -703,7 +705,7 @@ def _payables(ctx: ToolContext, params: PayablesParams) -> dict:
     if params.min_days:
         items = [item for item in items if item["age_days"] >= params.min_days]
 
-    buckets: dict[str, float] = {}
+    buckets: Dict[str, float] = {}
     for item in items:
         buckets[item["bucket"]] = round(buckets.get(item["bucket"], 0.0) + item["balance"], 2)
     return {

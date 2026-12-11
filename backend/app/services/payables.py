@@ -4,6 +4,9 @@
 付款单可作废，作废后自动回退应付；
 供应商对账单同样是某一期台账的冻结快照。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional
+
 import json
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -24,7 +27,7 @@ from ..models import (
 AP_STATUS = ("received",)  # 形成应付的采购单状态
 
 
-def allocated_by_supplier(db: Session) -> dict[int, float]:
+def allocated_by_supplier(db: Session) -> Dict[int, float]:
     rows = db.execute(
         select(PurchaseOrder.supplier_id, func.sum(SupplierPaymentAllocation.amount))
         .join(SupplierPaymentAllocation, SupplierPaymentAllocation.order_id == PurchaseOrder.id)
@@ -35,7 +38,7 @@ def allocated_by_supplier(db: Session) -> dict[int, float]:
     return {int(sid): round(float(amount or 0), 2) for sid, amount in rows}
 
 
-def allocated_by_order(db: Session, supplier_id: int | None = None) -> dict[int, float]:
+def allocated_by_order(db: Session, supplier_id: Optional[int] = None) -> Dict[int, float]:
     stmt = (
         select(SupplierPaymentAllocation.order_id, func.sum(SupplierPaymentAllocation.amount))
         .join(SupplierPayment, SupplierPayment.id == SupplierPaymentAllocation.payment_id)
@@ -49,7 +52,7 @@ def allocated_by_order(db: Session, supplier_id: int | None = None) -> dict[int,
     return {int(oid): round(float(amount or 0), 2) for oid, amount in db.execute(stmt).all()}
 
 
-def _returned_amount(db: Session) -> dict[int, float]:
+def _returned_amount(db: Session) -> Dict[int, float]:
     rows = db.execute(
         select(PurchaseReturn.supplier_id, func.sum(PurchaseReturn.total_amount))
         .where(PurchaseReturn.status == "confirmed")
@@ -58,7 +61,7 @@ def _returned_amount(db: Session) -> dict[int, float]:
     return {int(sid): round(float(amount or 0), 2) for sid, amount in rows}
 
 
-def supplier_payables(db: Session) -> list[dict]:
+def supplier_payables(db: Session) -> List[dict]:
     """供应商维度应付账龄：只返回还有余额的供应商。"""
     rows = db.execute(
         select(
@@ -159,7 +162,7 @@ def payable_total(db: Session) -> float:
     return round(float(total) - float(returned) - float(paid) + float(opening), 2)
 
 
-def open_orders(db: Session, supplier_id: int) -> list[dict]:
+def open_orders(db: Session, supplier_id: int) -> List[dict]:
     """供应商未结清入库单，按时间正序，供付款核销。"""
     allocated = allocated_by_order(db, supplier_id)
     returned = {
@@ -198,7 +201,7 @@ def open_orders(db: Session, supplier_id: int) -> list[dict]:
     return items
 
 
-def allocate(db: Session, payment: SupplierPayment, allocations: list[dict] | None) -> None:
+def allocate(db: Session, payment: SupplierPayment, allocations: Optional[List[dict]]) -> None:
     """把付款核销到入库单；未指定时按先进先出自动分摊。"""
     open_rows = {row["order_id"]: row["balance"] for row in open_orders(db, payment.supplier_id)}
     remaining = round(float(payment.amount), 2)
@@ -267,7 +270,7 @@ def build_statement(db: Session, supplier_id: int, period_start: str, period_end
         .where(OpeningBalance.partner_id == supplier_id)
     )
     opening_extra = 0.0
-    opening_entries: list[dict] = []
+    opening_entries: List[dict] = []
     if opening_record and opening_record.amount > 0:
         if opening_record.balance_date < start:
             opening_extra = round(float(opening_record.amount), 2)
@@ -313,7 +316,7 @@ def build_statement(db: Session, supplier_id: int, period_start: str, period_end
         .order_by(SupplierPayment.pay_date, SupplierPayment.id)
     ).all()
 
-    entries: list[dict] = []
+    entries: List[dict] = []
     for order in orders:
         entries.append(
             {

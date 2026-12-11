@@ -1,4 +1,7 @@
 """税务报表：进项/销项税额明细与汇总（价税分离口径）。"""
+from __future__ import annotations
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -59,7 +62,7 @@ def tax_report(
 
 @router.get("/detail", summary="税额明细（按发票）", dependencies=[Depends(require_perm("finance:view"))])
 def tax_detail(
-    direction: str | None = Query(None),
+    direction: Optional[str] = Query(None),
     period: str = Query(""),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),

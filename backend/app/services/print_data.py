@@ -3,6 +3,7 @@
 PDF 渲染不直接碰 ORM，这里统一取数，保证不同单据的字段口径一致。
 """
 from __future__ import annotations
+from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -36,11 +37,11 @@ def _day(value) -> str:
     return value.strftime("%Y-%m-%d") if value else ""
 
 
-def _product(item) -> Product | None:
+def _product(item) -> Optional[Product]:
     return item.product
 
 
-def _item_columns(with_batch: bool = False) -> list[dict]:
+def _item_columns(with_batch: bool = False) -> List[dict]:
     columns = [
         {"key": "sku", "label": "商品编码", "width": 1.2},
         {"key": "name", "label": "商品名称", "width": 2.4},

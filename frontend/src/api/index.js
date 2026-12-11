@@ -133,6 +133,7 @@ export const dashboardApi = {
 export const inventoryApi = {
   summary: () => http.get('/inventory/summary'),
   stock: (params) => http.get('/inventory/stock', { params }),
+  stockDetail: (id) => http.get(`/inventory/stock/${id}`),
   exportStock: (params) => http.get('/inventory/stock/export', { params, responseType: 'blob' }),
   distribution: (params) => http.get('/inventory/distribution', { params }),
   exportDistribution: (params) =>
@@ -141,6 +142,7 @@ export const inventoryApi = {
   logs: (params) => http.get('/inventory/logs', { params }),
   exportLogs: (params) => http.get('/inventory/logs/export', { params, responseType: 'blob' }),
   expiring: (days = 30) => http.get('/inventory/expiring', { params: { days } }),
+  batchTrace: (batchNo) => http.get('/inventory/batch-trace', { params: { batch_no: batchNo } }),
 }
 
 export const transferApi = {
@@ -174,6 +176,7 @@ export const notificationApi = {
   testConfig: (data) => http.post('/notifications/config/test', data || {}),
   alertRule: () => http.get('/notifications/alert-rule'),
   saveAlertRule: (data) => http.put('/notifications/alert-rule', data),
+  alertLogs: (params) => http.get('/notifications/alert-logs', { params }),
   preview: (params) => http.get('/notifications/preview', { params }),
   send: (data) => http.post('/notifications/send', data),
   test: () => http.post('/notifications/test'),
@@ -526,4 +529,9 @@ export const printApi = {
   batch: (payload) => http.post('/print/batch', payload, { responseType: 'blob' }),
   calibration: (params) => http.get('/print/calibration/sheet', { params, responseType: 'blob' }),
   jobs: (params) => http.get('/print/jobs', { params }),
+}
+
+export const systemSettingsApi = {
+  get: () => http.get('/settings'),
+  save: (data) => http.put('/settings', data),
 }

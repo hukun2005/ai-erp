@@ -1,4 +1,7 @@
 """财务模块：营收成本、毛利与应收分析。"""
+from __future__ import annotations
+from typing import Optional
+
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -15,7 +18,7 @@ from ..services import receivables as ar_service
 router = APIRouter(prefix="/api/finance", tags=["财务"], dependencies=[Depends(require_perm("finance:view"))])
 
 
-def _cost_of_orders(db: Session, start: str, end: str | None = None) -> float:
+def _cost_of_orders(db: Session, start: str, end: Optional[str] = None) -> float:
     stmt = (
         select(func.coalesce(func.sum(SalesOrderItem.quantity * Product.cost_price), 0))
         .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)

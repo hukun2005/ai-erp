@@ -3,6 +3,9 @@
 规则本身只是配置，真正的执行在 services/automation.py；
 这里提供增删改查、试运行与执行记录查询。
 """
+from __future__ import annotations
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -28,13 +31,13 @@ class RuleIn(BaseModel):
 
 
 class RuleUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=80)
-    enabled: bool | None = None
-    trigger_type: str | None = Field(default=None, min_length=1, max_length=30)
-    trigger_config: dict | None = None
-    action_type: str | None = Field(default=None, min_length=1, max_length=30)
-    action_config: dict | None = None
-    cooldown_minutes: int | None = Field(default=None, ge=0, le=10080)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    enabled: Optional[bool] = None
+    trigger_type: Optional[str] = Field(default=None, min_length=1, max_length=30)
+    trigger_config: Optional[dict] = None
+    action_type: Optional[str] = Field(default=None, min_length=1, max_length=30)
+    action_config: Optional[dict] = None
+    cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=10080)
 
 
 class RunIn(BaseModel):
@@ -79,7 +82,7 @@ def _serialize_run(run: AutomationRun) -> dict:
     }
 
 
-def _validate(trigger_type: str | None, action_type: str | None) -> None:
+def _validate(trigger_type: Optional[str], action_type: Optional[str]) -> None:
     if trigger_type is not None and trigger_type not in automation.TRIGGERS:
         raise HTTPException(status_code=400, detail=f"不支持的触发条件：{trigger_type}")
     if action_type is not None and action_type not in automation.ACTIONS:

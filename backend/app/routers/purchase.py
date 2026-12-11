@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List, Optional, Tuple
+
 from datetime import datetime
 import json
 
@@ -65,12 +68,12 @@ def _learn_aliases(db: Session, items, raw_supplier_name: str, supplier: Supplie
 def list_orders(
     keyword: str = Query(""),
     status: str = Query(""),
-    supplier_id: int | None = Query(None),
+    supplier_id: Optional[int] = Query(None),
     created_by: str = Query(""),
     start_date: str = Query("", description="下单日期起（YYYY-MM-DD，含当天）"),
     end_date: str = Query("", description="下单日期止（YYYY-MM-DD，含当天）"),
-    amount_min: float | None = Query(None, description="采购金额下限"),
-    amount_max: float | None = Query(None, description="采购金额上限"),
+    amount_min: Optional[float] = Query(None, description="采购金额下限"),
+    amount_max: Optional[float] = Query(None, description="采购金额上限"),
     sort: str = Query("", description="排序：created_desc/date_desc/date_asc/amount_desc/amount_asc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
@@ -122,7 +125,7 @@ def get_order(
     return serialize_purchase_order(_get_order(db, order_id, user))
 
 
-def _purchase_docx_data(order: PurchaseOrder) -> tuple[dict, list[dict]]:
+def _purchase_docx_data(order: PurchaseOrder) -> Tuple[dict, List[dict]]:
     supplier = order.supplier
     items = []
     total_quantity = 0
@@ -168,7 +171,7 @@ def _purchase_docx_data(order: PurchaseOrder) -> tuple[dict, list[dict]]:
 @router.get("/{order_id}/print.docx", summary="生成采购订单 Word 单据")
 def print_order_docx(
     order_id: int,
-    template_id: int | None = Query(None),
+    template_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("purchase:view")),
 ):
@@ -215,9 +218,11 @@ def create_order(
         created_by=user.username,
         status="draft",
     )
+    ids = [item.product_id for item in payload.items]
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(ids))).all()}
     total = 0.0
     for item in payload.items:
-        product = db.get(Product, item.product_id)
+        product = products.get(item.product_id)
         if not product:
             raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不存在")
         ensure_product_type(product, "raw_material", "采购订单")
@@ -300,8 +305,10 @@ def update_order(
         if not items:
             raise HTTPException(status_code=400, detail="采购明细不能为空")
         order.items.clear()  # delete-orphan 会删除被移除的明细行
+        product_ids = [item["product_id"] for item in items]
+        products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(product_ids))).all()}
         for item in items:
-            product = db.get(Product, item["product_id"])
+            product = products.get(item["product_id"])
             if not product:
                 raise HTTPException(status_code=400, detail=f"商品 {item['product_id']} 不存在")
             ensure_product_type(product, "raw_material", "采购订单")

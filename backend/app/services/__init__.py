@@ -4,4 +4,6 @@
 若在包初始化时导入 ai_service 会形成循环，因此它改为按需导入：
 调用方写 `from ..services import ai_service` 仍可正常工作（Python 会加载对应子模块）。
 """
+from __future__ import annotations
+
 from . import analytics  # noqa: F401

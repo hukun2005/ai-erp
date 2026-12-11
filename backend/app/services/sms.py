@@ -7,6 +7,9 @@
 未配置 SMS_PROVIDER 时，对账单自动降级为「口令」模式：
 业务员把 6 位口令单独发给客户，同样需要两个东西才能打开。
 """
+from __future__ import annotations
+from typing import Optional, Tuple
+
 import base64
 import hashlib
 import hmac
@@ -57,7 +60,7 @@ def _build_aliyun_params(phone: str, code: str) -> dict:
     return params
 
 
-def send_code(phone: str, code: str, provider: str | None = None) -> tuple[bool, str]:
+def send_code(phone: str, code: str, provider: Optional[str] = None) -> Tuple[bool, str]:
     """下发验证码，返回 (是否成功, 说明)。失败不抛异常，由调用方决定降级或报错。"""
     if not phone:
         return False, "缺少手机号，无法发送短信"

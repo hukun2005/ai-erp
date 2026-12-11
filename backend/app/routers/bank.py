@@ -1,4 +1,7 @@
 """银行流水导入与自动对账接口。"""
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import date, datetime
 from urllib.parse import quote
 
@@ -53,8 +56,8 @@ def _statement_payload(row: BankStatement) -> dict:
 
 @router.get("/statements", summary="银行流水列表", dependencies=[Depends(require_perm("bank:view"))])
 def list_statements(
-    status: str | None = Query(None),
-    keyword: str | None = Query(None),
+    status: Optional[str] = Query(None),
+    keyword: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -76,7 +79,7 @@ def list_statements(
 
 @router.get("/matches", summary="对账建议列表", dependencies=[Depends(require_perm("bank:view"))])
 def list_matches(
-    status: str | None = Query(None),
+    status: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     stmt = select(BankStatementMatch).order_by(BankStatementMatch.id.desc())
@@ -121,7 +124,7 @@ def import_statements(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    data: list[dict] = []
+    data: List[dict] = []
     for row in rows:
         try:
             data.append(

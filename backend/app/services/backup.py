@@ -4,6 +4,9 @@
 连同 uploads 目录一起打成 zip，便于整包归档、下载与异地保存；
 恢复则反向把备份库写回运行库并整体替换 uploads，之后 dispose 连接池。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 import shutil
 import sqlite3
 import tempfile
@@ -30,14 +33,14 @@ def _db_path() -> Path:
     return DATA_DIR / "erp.db"
 
 
-def last_backup_at() -> datetime | None:
+def last_backup_at() -> Optional[datetime]:
     files = sorted(backup_dir().glob("*.zip"), key=lambda p: p.stat().st_mtime)
     if not files:
         return None
     return datetime.fromtimestamp(files[-1].stat().st_mtime)
 
 
-def list_backups() -> list[dict]:
+def list_backups() -> List[dict]:
     rows = []
     for path in sorted(backup_dir().glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
         stat = path.stat()

@@ -1,4 +1,7 @@
 """审批规则配置接口：按单据类型与金额区间定义多级审批，支持会签/或签与委托代理。"""
+from __future__ import annotations
+from typing import Optional
+
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -201,7 +204,7 @@ def preview(
     doc_type: str = Query("sales"),
     amount: float = Query(0, ge=0),
     customer_level: str = Query("", description="可选：客户等级 A/B/C"),
-    warehouse_id: int | None = Query(None, description="可选：仓库 id"),
+    warehouse_id: Optional[int] = Query(None, description="可选：仓库 id"),
     created_by: str = Query("", description="可选：制单人用户名"),
     db: Session = Depends(get_db),
     _: User = Depends(require_perm("approval:manage")),

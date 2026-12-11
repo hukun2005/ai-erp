@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Any
+from typing import Any, List, Optional, Tuple
 
 from pypdf import PdfReader, PdfWriter
 from reportlab.graphics.barcode import code128
@@ -35,11 +35,11 @@ class PrintOptions:
     """一次打印请求的版式选项。"""
 
     paper: str = "A4"
-    width_mm: float | None = None
-    height_mm: float | None = None
+    width_mm: Optional[float] = None
+    height_mm: Optional[float] = None
     margin_mm: float = 14.0
     copies: int = 1
-    copy_labels: list[str] = field(default_factory=list)
+    copy_labels: List[str] = field(default_factory=list)
     watermark: str = ""
     offset_x_mm: float = 0.0
     offset_y_mm: float = 0.0
@@ -47,18 +47,18 @@ class PrintOptions:
     barcode: bool = True
     font_size: float = 9.0
 
-    def size(self) -> tuple[float, float]:
+    def size(self) -> Tuple[float, float]:
         if self.width_mm and self.height_mm:
             return (float(self.width_mm) * mm, float(self.height_mm) * mm)
         return PAPERS.get((self.paper or "A4").upper(), A4)
 
 
-def _wrap(text: Any, size: float, max_width: float) -> list[str]:
+def _wrap(text: Any, size: float, max_width: float) -> List[str]:
     """按字符宽度折行；中英文混排都能正确断行。"""
     value = "" if text is None else str(text)
     if not value:
         return [""]
-    lines: list[str] = []
+    lines: List[str] = []
     current = ""
     for char in value:
         if char == "\n":
@@ -82,7 +82,7 @@ def _money(value: Any) -> str:
         return str(value)
 
 
-def _resolve_template(template: dict | None) -> dict:
+def _resolve_template(template: Optional[dict]) -> dict:
     config = (template or {}).get("config") or {}
     return {
         "title": (template or {}).get("title") or "",
@@ -126,8 +126,8 @@ def _draw_barcode(c: canvas.Canvas, x: float, y: float, value: str) -> float:
 
 def render_document(
     spec: dict,
-    options: PrintOptions | None = None,
-    template: dict | None = None,
+    options: Optional[PrintOptions] = None,
+    template: Optional[dict] = None,
 ) -> bytes:
     """把单据数据渲染成 PDF 字节流。
 
@@ -215,7 +215,7 @@ def render_document(
         rows_used = (len(meta) + 1) // 2
         return y - rows_used * (size + 4) * mm / 1.2 - 3 * mm
 
-    def column_widths() -> list[float]:
+    def column_widths() -> List[float]:
         available = width - 2 * margin
         weights = [float(column.get("width") or 1) for column in shown]
         total = sum(weights) or len(weights)
@@ -358,7 +358,7 @@ def render_document(
     return buffer.getvalue()
 
 
-def merge_pdfs(documents: list[bytes]) -> bytes:
+def merge_pdfs(documents: List[bytes]) -> bytes:
     """把多张单据的 PDF 合并成一个文件，用于批量打印。"""
     writer = PdfWriter()
     for data in documents:

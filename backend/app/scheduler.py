@@ -7,6 +7,9 @@
 实现上刻意保持轻量：一个 asyncio 后台任务 + 每任务独立的数据库会话，
 不引入额外依赖，也不和业务请求共享事务。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 import asyncio
 import logging
 from contextlib import suppress
@@ -22,8 +25,8 @@ class Scheduler:
     """极简周期调度器：注册任务 → start() → stop()。"""
 
     def __init__(self) -> None:
-        self._jobs: list[dict] = []
-        self._task: asyncio.Task | None = None
+        self._jobs: List[dict] = []
+        self._task: Optional[asyncio.Task] = None
         self._stopping = False
 
     def every(self, name: str, minutes: int, handler) -> None:
@@ -40,7 +43,7 @@ class Scheduler:
         )
 
     @property
-    def jobs(self) -> list[str]:
+    def jobs(self) -> List[str]:
         return [job["name"] for job in self._jobs]
 
     def start(self) -> None:
@@ -104,6 +107,13 @@ def _stock_alert_scan(db) -> None:
     )
 
 
+def _expiry_alert_scan(db) -> None:
+    """定时巡检效期：把临期/过期批次交给效期预警服务（冷却去重由它负责）。"""
+    from .services import alerts
+
+    alerts.check_expiry_and_notify(db, username="系统巡检", scene="定时效期巡检")
+
+
 def _automation_scan(db) -> None:
     from .services import automation
 
@@ -146,6 +156,7 @@ def build_scheduler() -> Scheduler:
     """装配默认任务；周期都来自配置，部署时可改 .env 调整。"""
     scheduler = Scheduler()
     scheduler.every("库存定时巡检", settings.ALERT_SCAN_MINUTES, _stock_alert_scan)
+    scheduler.every("效期定时巡检", settings.EXPIRY_SCAN_MINUTES, _expiry_alert_scan)
     scheduler.every("自动化规则求值", settings.AUTOMATION_INTERVAL_MINUTES, _automation_scan)
     scheduler.every("审批超时巡检", max(settings.APPROVAL_SLA_SCAN_MINUTES, 5), _approval_sla_scan)
     if settings.BACKUP_AUTO_ENABLED:

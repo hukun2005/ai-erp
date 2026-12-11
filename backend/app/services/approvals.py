@@ -3,21 +3,31 @@
 审批动作逐条写入 ApprovalLog，订单本身只更新 status，
 这样既能展示完整审批轨迹，也不必改动既有订单表结构。
 """
+from __future__ import annotations
+from typing import List, Tuple
+
 from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..models import (
     ApprovalLog,
+    OutboundItem,
     OutboundOrder,
     Payment,
     PurchaseOrder,
+    PurchaseOrderItem,
     PurchaseRequisition,
+    PurchaseRequisitionItem,
     PurchaseReturn,
+    PurchaseReturnItem,
     SalesOrder,
+    SalesOrderItem,
     SalesReturn,
+    SalesReturnItem,
+    StocktakeItem,
     StocktakeOrder,
     SupplierPayment,
 )
@@ -68,7 +78,7 @@ def log_action(
     return entry
 
 
-def order_logs(db: Session, order_type: str, order_id: int) -> list[ApprovalLog]:
+def order_logs(db: Session, order_type: str, order_id: int) -> List[ApprovalLog]:
     return list(
         db.scalars(
             select(ApprovalLog)
@@ -107,23 +117,43 @@ def _entry(order_type, order, order_no, partner_name, amount, when, summary) -> 
     }
 
 
-def pending_orders(db: Session) -> list[dict]:
+def pending_orders(db: Session) -> List[dict]:
     """待审批列表：订单、出库、退货、收付款、采购申请与盘点差异，按提交时间倒序。"""
-    items: list[dict] = []
+    items: List[dict] = []
 
-    # 1) 订单：销售 / 采购
-    for order_type, model in (("sales", SalesOrder), ("purchase", PurchaseOrder)):
-        for order in db.scalars(
-            select(model).where(model.status == "pending").order_by(model.id.desc())
-        ).all():
-            partner = order.customer if order_type == "sales" else order.supplier
-            items.append(
-                _entry(
-                    order_type, order, order.order_no,
-                    partner.name if partner else "",
-                    order.total_amount, order.order_date, _items_summary(order.items),
-                )
+    # 1) 订单：销售 / 采购（预加载往来单位与明细，避免逐行懒加载 N+1）
+    for order in db.scalars(
+        select(SalesOrder)
+        .options(
+            selectinload(SalesOrder.customer),
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.product),
+        )
+        .where(SalesOrder.status == "pending")
+        .order_by(SalesOrder.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "sales", order, order.order_no,
+                order.customer.name if order.customer else "",
+                order.total_amount, order.order_date, _items_summary(order.items),
             )
+        )
+    for order in db.scalars(
+        select(PurchaseOrder)
+        .options(
+            selectinload(PurchaseOrder.supplier),
+            selectinload(PurchaseOrder.items).selectinload(PurchaseOrderItem.product),
+        )
+        .where(PurchaseOrder.status == "pending")
+        .order_by(PurchaseOrder.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "purchase", order, order.order_no,
+                order.supplier.name if order.supplier else "",
+                order.total_amount, order.order_date, _items_summary(order.items),
+            )
+        )
 
     # 2) 销售出库（待审批时才出库）
     for outbound in db.scalars(
@@ -138,38 +168,73 @@ def pending_orders(db: Session) -> list[dict]:
         )
 
     # 3) 退货：销售 / 采购
-    for order_type, model, partner_attr in (
-        ("sales_return", SalesReturn, "customer"),
-        ("purchase_return", PurchaseReturn, "supplier"),
-    ):
-        for ret in db.scalars(select(model).where(model.status == "pending").order_by(model.id.desc())).all():
-            partner = getattr(ret, partner_attr, None)
-            items.append(
-                _entry(
-                    order_type, ret, ret.return_no,
-                    partner.name if partner else "",
-                    ret.total_amount, ret.created_at, _items_summary(ret.items),
-                )
+    for ret in db.scalars(
+        select(SalesReturn)
+        .options(
+            selectinload(SalesReturn.customer),
+            selectinload(SalesReturn.items).selectinload(SalesReturnItem.product),
+        )
+        .where(SalesReturn.status == "pending")
+        .order_by(SalesReturn.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "sales_return", ret, ret.return_no,
+                ret.customer.name if ret.customer else "",
+                ret.total_amount, ret.created_at, _items_summary(ret.items),
             )
+        )
+    for ret in db.scalars(
+        select(PurchaseReturn)
+        .options(
+            selectinload(PurchaseReturn.supplier),
+            selectinload(PurchaseReturn.items).selectinload(PurchaseReturnItem.product),
+        )
+        .where(PurchaseReturn.status == "pending")
+        .order_by(PurchaseReturn.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "purchase_return", ret, ret.return_no,
+                ret.supplier.name if ret.supplier else "",
+                ret.total_amount, ret.created_at, _items_summary(ret.items),
+            )
+        )
 
     # 4) 收付款单
-    for order_type, model, partner_attr in (
-        ("payment", Payment, "customer"),
-        ("supplier_payment", SupplierPayment, "supplier"),
-    ):
-        for pay in db.scalars(select(model).where(model.status == "pending").order_by(model.id.desc())).all():
-            partner = getattr(pay, partner_attr, None)
-            items.append(
-                _entry(
-                    order_type, pay, pay.payment_no,
-                    partner.name if partner else "",
-                    pay.amount, pay.pay_date, pay.remark or "",
-                )
+    for pay in db.scalars(
+        select(Payment)
+        .options(selectinload(Payment.customer))
+        .where(Payment.status == "pending")
+        .order_by(Payment.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "payment", pay, pay.payment_no,
+                pay.customer.name if pay.customer else "",
+                pay.amount, pay.pay_date, pay.remark or "",
             )
+        )
+    for pay in db.scalars(
+        select(SupplierPayment)
+        .options(selectinload(SupplierPayment.supplier))
+        .where(SupplierPayment.status == "pending")
+        .order_by(SupplierPayment.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "supplier_payment", pay, pay.payment_no,
+                pay.supplier.name if pay.supplier else "",
+                pay.amount, pay.pay_date, pay.remark or "",
+            )
+        )
 
     # 5) 采购申请
     for req in db.scalars(
-        select(PurchaseRequisition).where(PurchaseRequisition.status == "pending").order_by(PurchaseRequisition.id.desc())
+        select(PurchaseRequisition)
+        .options(selectinload(PurchaseRequisition.items).selectinload(PurchaseRequisitionItem.product))
+        .where(PurchaseRequisition.status == "pending")
+        .order_by(PurchaseRequisition.id.desc())
     ).all():
         items.append(
             _entry(
@@ -181,7 +246,10 @@ def pending_orders(db: Session) -> list[dict]:
 
     # 6) 盘点差异
     for stocktake in db.scalars(
-        select(StocktakeOrder).where(StocktakeOrder.status == "pending").order_by(StocktakeOrder.id.desc())
+        select(StocktakeOrder)
+        .options(selectinload(StocktakeOrder.warehouse), selectinload(StocktakeOrder.items))
+        .where(StocktakeOrder.status == "pending")
+        .order_by(StocktakeOrder.id.desc())
     ).all():
         diffs = [item for item in stocktake.items if item.diff_qty]
         items.append(
@@ -197,7 +265,7 @@ def pending_orders(db: Session) -> list[dict]:
     return items
 
 
-def ensure_status(order, allowed: tuple[str, ...], action_label: str) -> None:
+def ensure_status(order, allowed: Tuple[str, ...], action_label: str) -> None:
     if order.status not in allowed:
         current = {"draft": "草稿", "pending": "待审批"}.get(order.status, order.status)
         raise HTTPException(status_code=400, detail=f"当前状态为「{current}」，无法{action_label}")

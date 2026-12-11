@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Dict, List, Optional
+
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -45,7 +48,7 @@ def replenishment(
 
 @router.get("/forecast", summary="销售预测")
 def forecast(
-    product_id: int | None = Query(None),
+    product_id: Optional[int] = Query(None),
     days: int = Query(14, ge=1, le=90),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:forecast")),
@@ -68,7 +71,7 @@ def chat(
 
 @router.post("/replenishment/create-purchase", summary="一键生成补货采购单")
 def create_purchase_from_suggestions(
-    payload: dict | None = None,
+    payload: Optional[dict] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:replenish")),
     _: User = Depends(require_perm("purchase:manage")),
@@ -81,7 +84,7 @@ def create_purchase_from_suggestions(
     if not suggestions:
         raise HTTPException(status_code=400, detail="没有可生成的补货建议（需商品已关联供应商）")
 
-    grouped: dict[int, list[dict]] = {}
+    grouped: Dict[int, List[dict]] = {}
     for s in suggestions:
         grouped.setdefault(s["supplier_id"], []).append(s)
 

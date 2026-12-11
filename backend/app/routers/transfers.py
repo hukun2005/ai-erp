@@ -1,12 +1,14 @@
 """库存调拨：多仓调拨单的创建、发出、到达确认与取消。"""
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
 from ..deps import require_perm
-from ..models import Product, StockBalance, StorageLocation, TransferOrder, User
+from ..models import Product, StockBalance, StorageLocation, TransferItem, TransferOrder, User
 from ..schemas import TransferActionIn, TransferIn
 from ..services import alerts, transfer
 
@@ -30,7 +32,11 @@ def list_transfers(
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
 ):
-    stmt = transfer.build_query(keyword, status)
+    stmt = transfer.build_query(keyword, status).options(
+        selectinload(TransferOrder.from_warehouse),
+        selectinload(TransferOrder.to_warehouse),
+        selectinload(TransferOrder.items).selectinload(TransferItem.product),
+    )
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by(TransferOrder.id.desc())

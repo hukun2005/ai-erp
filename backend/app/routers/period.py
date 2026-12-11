@@ -1,4 +1,6 @@
 """会计期间路由：期末结账、反结账与损益结转。"""
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session

@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Dict, Optional, Tuple
+
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -42,8 +45,8 @@ def _serialize(item: StocktakeItem) -> dict:
 def serialize_stocktake(
     stocktake: StocktakeOrder,
     with_items: bool = False,
-    diff_count: int | None = None,
-    diff_quantity: int | None = None,
+    diff_count: Optional[int] = None,
+    diff_quantity: Optional[int] = None,
 ) -> dict:
     if diff_count is None or diff_quantity is None:
         diffs = [item for item in stocktake.items if item.diff_qty]
@@ -134,7 +137,7 @@ def _get(db: Session, stocktake_id: int) -> StocktakeOrder:
 
 @router.get("", summary="盘点单列表")
 def list_stocktakes(
-    warehouse_id: int | None = Query(None),
+    warehouse_id: Optional[int] = Query(None),
     status: str = Query(""),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
@@ -151,7 +154,7 @@ def list_stocktakes(
         stmt.order_by(StocktakeOrder.id.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
     # 差异统计用一次聚合查询，避免每行懒加载全部明细（大单据场景）
-    diff_map: dict[int, tuple[int, int]] = {}
+    diff_map: Dict[int, Tuple[int, int]] = {}
     if rows:
         diff_rows = db.execute(
             select(

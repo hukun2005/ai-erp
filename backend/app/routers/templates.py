@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Optional
+
 from io import BytesIO
 from urllib.parse import quote
 
@@ -233,7 +236,7 @@ def remove_word_template(
     return _serialize(tpl)
 
 
-def _clear_default(db: Session, doc_type: str, exclude_id: int | None = None) -> None:
+def _clear_default(db: Session, doc_type: str, exclude_id: Optional[int] = None) -> None:
     rows = db.scalars(
         select(DocumentTemplate)
         .where(DocumentTemplate.doc_type == doc_type)

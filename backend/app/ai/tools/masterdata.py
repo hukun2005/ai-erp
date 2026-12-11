@@ -3,6 +3,8 @@
 与 queries.py 的分工：这里补的是「开单前查价、回访前查客户、跟单查采购进度」最常问到的
 三类对象。字段裁剪与数据范围仍由工具层统一施加，不信任模型传参。
 """
+from __future__ import annotations
+
 from datetime import datetime, timedelta
 from typing import Literal
 

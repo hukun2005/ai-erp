@@ -1,4 +1,7 @@
 """初始化演示数据：首次启动时自动写入。"""
+from __future__ import annotations
+from typing import Dict, List, Tuple
+
 import random
 from datetime import datetime, timedelta
 
@@ -56,7 +59,7 @@ def seed(db: Session) -> None:
         ("SKU-5001", "仓储货架 4层", "仓储设备", "组", 320.0, 599.0, 35, 10),
         ("SKU-5002", "手动液压搬运车", "仓储设备", "台", 680.0, 1280.0, 12, 5),
     ]
-    products: list[Product] = []
+    products: List[Product] = []
     for sku, name, category, unit, cost, sale, stock, safety in product_rows:
         p = Product(
             sku=sku, name=name, category=category, unit=unit, spec="标准款",
@@ -73,7 +76,7 @@ def seed(db: Session) -> None:
         ("RM-4001", "LED 灯珠 100W", "电子设备", "盒", 96.0, 0.0, 150, 30),
         ("RM-5001", "冷轧型钢 4层", "仓储设备", "根", 180.0, 0.0, 100, 20),
     ]
-    raw_products: list[Product] = []
+    raw_products: List[Product] = []
     for sku, name, category, unit, cost, sale, stock, safety in raw_rows:
         p = Product(
             sku=sku, name=name, category=category, unit=unit, spec="原料",
@@ -98,7 +101,7 @@ def seed(db: Session) -> None:
         ("蓝海电子", "孙经理", "13300133007", "B", 120000),
         ("远航仓储", "吴经理", "13200132008", "C", 60000),
     ]
-    customers: list[Customer] = []
+    customers: List[Customer] = []
     for index, (name, contact, phone, level, credit) in enumerate(customer_rows):
         c = Customer(
             name=name, contact=contact, phone=phone, level=level, credit_limit=credit,
@@ -117,7 +120,7 @@ def seed(db: Session) -> None:
         ("光远电子科技", "电子设备", "郑经理", "13100131004"),
         ("中仓仓储设备", "仓储设备", "王经理", "13100131005"),
     ]
-    suppliers: list[Supplier] = []
+    suppliers: List[Supplier] = []
     for name, category, contact, phone in supplier_rows:
         s = Supplier(name=name, supply_category=category, contact=contact, phone=phone,
                      email=f"{phone}@example.com", address="江苏省苏州市")
@@ -149,7 +152,7 @@ def seed(db: Session) -> None:
         ("EAST", "E-02", "E 区零散位"),
         ("RTN", "R-01", "退货暂存位"),
     ]
-    locations: dict[tuple[str, str], StorageLocation] = {}
+    locations: Dict[Tuple[str, str], StorageLocation] = {}
     for wh_code, code, name in location_rows:
         loc = StorageLocation(warehouse_id=warehouses[wh_code].id, code=code, name=name)
         db.add(loc)
@@ -160,7 +163,7 @@ def seed(db: Session) -> None:
     # ---- 近 30 天销售订单 ----
     statuses_pool = ["completed"] * 6 + ["confirmed"] * 3 + ["cancelled"]
     order_seq = 0
-    sold: dict[int, int] = {}
+    sold: Dict[int, int] = {}
     for day_offset in range(29, -1, -1):
         day = datetime.now() - timedelta(days=day_offset)
         # 周末订单少一点；今天固定留 2~3 单，保证看板有当日数据

@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List, Optional, Tuple
+
 from datetime import datetime
 import json
 
@@ -68,16 +71,20 @@ def _get(db: Session, inbound_id: int) -> InboundOrder:
     return row
 
 
-def _build_items(db: Session, items) -> tuple[list[InboundItem], float]:
+def _build_items(db: Session, items) -> Tuple[List[InboundItem], float]:
     if not items:
         raise HTTPException(status_code=400, detail="请至少添加一条入库明细")
-    rows: list[InboundItem] = []
+    ids = [item.product_id for item in items]
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(ids))).all()}
+    rows: List[InboundItem] = []
     total = 0.0
     for item in items:
-        product = db.get(Product, item.product_id)
+        product = products.get(item.product_id)
         if not product:
             raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不存在")
         ensure_product_type(product, "raw_material", "入库单")
+        if product.batch_managed and not (item.batch_no or "").strip():
+            raise HTTPException(status_code=400, detail=f"商品「{product.name}」已启用批次管理，入库必须填写批次号")
         amount = round(item.quantity * item.unit_price, 2)
         total += amount
         rows.append(
@@ -98,7 +105,7 @@ def _build_items(db: Session, items) -> tuple[list[InboundItem], float]:
 def list_inbounds(
     keyword: str = Query(""),
     status: str = Query(""),
-    supplier_id: int | None = Query(None),
+    supplier_id: Optional[int] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -140,7 +147,7 @@ def get_inbound(
     return _serialize(row)
 
 
-def _inbound_docx_data(row: InboundOrder) -> tuple[dict, list[dict]]:
+def _inbound_docx_data(row: InboundOrder) -> Tuple[dict, List[dict]]:
     supplier = row.supplier
     items = []
     total_quantity = 0
@@ -192,7 +199,7 @@ def _inbound_docx_data(row: InboundOrder) -> tuple[dict, list[dict]]:
 @router.get("/{inbound_id}/print.docx", summary="生成入库单 Word 单据")
 def print_inbound_docx(
     inbound_id: int,
-    template_id: int | None = Query(None),
+    template_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("inbound:view")),
 ):
@@ -214,8 +221,8 @@ def print_inbound_docx(
 @router.post("/recognize", summary="上传入库单照片并识别")
 async def recognize(
     request: Request,
-    files: list[UploadFile] | None = File(None, description="单据照片，可多页"),
-    file: UploadFile | None = File(None, description="兼容旧版的单张照片字段"),
+    files: Optional[List[UploadFile]] = File(None, description="单据照片，可多页"),
+    file: Optional[UploadFile] = File(None, description="兼容旧版的单张照片字段"),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("inbound:manage")),
 ):

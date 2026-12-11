@@ -1,5 +1,4 @@
 """AI 经营决策中心接口。
-
 权限分层（对应任务书第 3.2 / 12 章）：
 - 经营驾驶舱、健康评分、每日报告、现金流：finance:view；
 - 异常检测、决策记录：ai:insight；
@@ -8,6 +7,8 @@
 - 需求预测：ai:forecast。
 所有查询按当前用户 data_scope 过滤，前端菜单隐藏不代替这里的后端校验。
 """
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session

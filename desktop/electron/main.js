@@ -9,6 +9,7 @@ const path = require('node:path')
 
 app.setName('AI-ERP')
 
+const { request } = require('./request')
 const log = require('./logger')
 const configStore = require('./config')
 const backend = require('./backend')
@@ -413,8 +414,8 @@ function startHealthMonitor() {
   healthTimer = setInterval(async () => {
     if (!backend.isRunning() || !state.port) return
     try {
-      const response = await fetch(`http://127.0.0.1:${state.port}/api/health`, {
-        signal: AbortSignal.timeout(3000)
+      const response = await request(`http://127.0.0.1:${state.port}/api/health`, {
+        timeoutMs: 3000
       })
       if (response.ok) {
         healthFailures = 0
@@ -453,7 +454,7 @@ async function probeHealth(url, timeoutMs = 8000) {
   let error = ''
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(2500) })
+      const response = await request(`${url}/api/health`, { timeoutMs: 2500 })
       if (response.ok) return { ok: true, data: await response.json() }
       error = `服务器返回 HTTP ${response.status}`
     } catch (e) {

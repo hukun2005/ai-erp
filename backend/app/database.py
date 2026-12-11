@@ -1,4 +1,7 @@
-from sqlalchemy import create_engine, inspect, text
+from __future__ import annotations
+from typing import Set, Tuple
+
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import settings
@@ -8,9 +11,20 @@ connect_args = {"check_same_thread": False} if settings.DATABASE_URL.startswith(
 engine = create_engine(settings.DATABASE_URL, connect_args=connect_args, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
+# SQLite 并发写入：桌面端 scheduler 后台线程 + HTTP 请求会同时读写，默认配置容易报
+# "database is locked"。开启 WAL 允许读写并发，busy_timeout 让写锁冲突时短暂等待而不是直接失败。
+if settings.DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragma(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.close()
+
 # 台账与报表高频过滤的列。老库升级时 create_all 不会补索引，这里显式补，
 # 名称与 SQLAlchemy 的默认约定一致，新库已有同名索引时不会重复创建。
-LEDGER_INDEXES: tuple[tuple[str, tuple[str, ...]], ...] = (
+LEDGER_INDEXES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("sales_orders", ("status", "customer_id", "order_date", "created_by", "created_at")),
     ("purchase_orders", ("status", "supplier_id", "order_date", "created_by", "created_at")),
     ("sales_order_items", ("order_id", "product_id")),
@@ -96,7 +110,7 @@ def _migrate_stock_balance_batches(conn) -> None:
         )
 
 
-def _ensure_inventory_columns(conn, tables: set[str]) -> None:
+def _ensure_inventory_columns(conn, tables: Set[str]) -> None:
     """批次效期与盘点审批新增的列，老库升级时补齐。"""
     if "inbound_items" in tables:
         columns = {column["name"] for column in inspect(conn).get_columns("inbound_items")}
@@ -122,7 +136,7 @@ def _ensure_inventory_columns(conn, tables: set[str]) -> None:
                 conn.execute(text(f"ALTER TABLE stocktake_orders ADD COLUMN {name} {ddl}"))
 
 
-def _columns(conn, tables: set[str], table: str) -> set[str]:
+def _columns(conn, tables: Set[str], table: str) -> Set[str]:
     """取列名；表不存在时返回空集合（老库可能缺表，不能让迁移整段崩掉）。"""
     if table not in tables:
         return set()
@@ -164,6 +178,31 @@ def ensure_schema(target_engine=None) -> None:
         if "avg_cost" not in product_columns:
             conn.execute(text("ALTER TABLE products ADD COLUMN avg_cost FLOAT DEFAULT 0"))
             conn.execute(text("UPDATE products SET avg_cost = cost_price WHERE cost_price > 0"))
+        if "batch_managed" not in product_columns:
+            conn.execute(text("ALTER TABLE products ADD COLUMN batch_managed BOOLEAN DEFAULT 0"))
+        # 批次成本层单价：FIFO 成本结转需要；老库升级补列
+        balance_columns = _columns(conn, tables, "stock_balances")
+        if balance_columns and "unit_cost" not in balance_columns:
+            conn.execute(text("ALTER TABLE stock_balances ADD COLUMN unit_cost FLOAT DEFAULT 0"))
+        # 出库成本结转（COGS）：移动平均 / FIFO 出库时写入
+        outbound_item_columns = _columns(conn, tables, "outbound_items")
+        if outbound_item_columns:
+            for name in ("unit_cost", "cost_amount"):
+                if name not in outbound_item_columns:
+                    conn.execute(
+                        text(f"ALTER TABLE outbound_items ADD COLUMN {name} FLOAT DEFAULT 0")
+                    )
+        # 效期预警规则：老库升级补列
+        alert_rule_columns = _columns(conn, tables, "alert_rules")
+        if alert_rule_columns:
+            if "expiry_enabled" not in alert_rule_columns:
+                conn.execute(
+                    text("ALTER TABLE alert_rules ADD COLUMN expiry_enabled BOOLEAN DEFAULT 1")
+                )
+            if "expiry_warning_days" not in alert_rule_columns:
+                conn.execute(
+                    text("ALTER TABLE alert_rules ADD COLUMN expiry_warning_days INTEGER DEFAULT 30")
+                )
         # SQLite 的 UNIQUE 索引允许多个 NULL，老账号不占用手机号
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)"))
         # 单据模板新增 Word 模板文件字段：老库升级后也要能上传 .docx

@@ -4,6 +4,7 @@
 不写死具体审批人（人名/账号因公司而异），套用后再按需在界面上调整。
 """
 from __future__ import annotations
+from typing import List, Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..models import ApprovalRule
 
 # 每个模板：key / 名称 / 适用说明 / 规则列表
-TEMPLATES: list[dict] = [
+TEMPLATES: List[dict] = [
     {
         "key": "small",
         "name": "小微企业（单级审批）",
@@ -68,7 +69,7 @@ TEMPLATES: list[dict] = [
 TEMPLATE_MAP = {item["key"]: item for item in TEMPLATES}
 
 
-def get_template(key: str) -> dict | None:
+def get_template(key: str) -> Optional[dict]:
     return TEMPLATE_MAP.get(key)
 
 

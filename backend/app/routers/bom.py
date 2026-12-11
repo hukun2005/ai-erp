@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Set
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -55,7 +58,7 @@ def _get(db: Session, bom_id: int) -> BillOfMaterials:
 
 
 def _validate_items(db: Session, items, product_id: int) -> None:
-    seen: set[int] = set()
+    seen: Set[int] = set()
     for item in items:
         if item.product_id == product_id:
             raise HTTPException(status_code=400, detail="BOM 用料不能包含成品本身")

@@ -10,6 +10,9 @@ CREDIT_POLICY：
 - warn：允许出库，但在响应里带 credit_warning，由前端提示；
 - block：超额直接拦截，必须调整额度、回款或拿到特批后才能确认。
 """
+from __future__ import annotations
+from typing import Optional
+
 from sqlalchemy.orm import Session
 
 from ..models import Customer, SalesOrder
@@ -41,7 +44,7 @@ def summary(db: Session, customer: Customer) -> dict:
     }
 
 
-def check_order(db: Session, order: SalesOrder, policy: str | None = None) -> dict:
+def check_order(db: Session, order: SalesOrder, policy: Optional[str] = None) -> dict:
     """订单确认前的额度校验。
 
     返回 blocked（是否拦截）、warn（是否提示）与可直接展示的 message。

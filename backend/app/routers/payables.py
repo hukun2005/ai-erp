@@ -1,4 +1,7 @@
 """应付、付款与供应商对账单接口。"""
+from __future__ import annotations
+from typing import Optional
+
 import io
 from datetime import datetime
 from urllib.parse import quote
@@ -116,7 +119,7 @@ def match_supplier_payment(payload: SupplierPaymentMatchRequest, db: Session = D
 
 @router.get("/supplier-payments", summary="付款列表", dependencies=[Depends(require_perm("payable:view"))])
 def list_payments(
-    supplier_id: int | None = Query(None),
+    supplier_id: Optional[int] = Query(None),
     keyword: str = Query(""),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
@@ -332,7 +335,7 @@ def create_statement(
     dependencies=[Depends(require_perm("payable:view"))],
 )
 def list_statements(
-    supplier_id: int | None = Query(None),
+    supplier_id: Optional[int] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),

@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Dict
+
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -109,7 +112,7 @@ def category_distribution(
     user: User = Depends(require_perm("dashboard:view")),
 ):
     rows = analytics.product_sales(db, days, scope_owner(user))
-    agg: dict[str, float] = {}
+    agg: Dict[str, float] = {}
     for row in rows:
         agg[row["category"]] = agg.get(row["category"], 0) + row["revenue"]
     return [{"name": k, "value": round(v, 2)} for k, v in agg.items()]
