@@ -642,7 +642,12 @@ def delete_template(
     db.query(DocumentFieldMapping).filter(DocumentFieldMapping.template_id == template.id).delete()
     db.query(DocumentTemplateVersion).filter(DocumentTemplateVersion.template_id == template.id).delete()
     path = upload_path(template.source_file) if template.source_file else None
-    if path and path.is_file():
+    shared = db.scalar(
+        select(func.count()).select_from(DocumentTemplate)
+        .where(DocumentTemplate.source_file == template.source_file)
+        .where(DocumentTemplate.id != template.id)
+    )
+    if path and path.is_file() and not shared:
         path.unlink(missing_ok=True)
     db.delete(template)
     db.commit()
@@ -1027,7 +1032,7 @@ def print_records(
     generated_ids = {row.generated_document_id for row in rows}
     docs = {
         row.id: row for row in db.scalars(
-            select(GeneratedDocument).where(GeneratedDocument.id.in_(generated_ids))
+            select(GeneratedDocument).where(GeneratedDocument.id.in_(list(generated_ids)))
         ).all()
     } if generated_ids else {}
     result = []
