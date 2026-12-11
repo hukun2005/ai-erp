@@ -1,4 +1,6 @@
 """权限审计日志查询（仅管理员可见）。"""
+from __future__ import annotations
+
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, Query

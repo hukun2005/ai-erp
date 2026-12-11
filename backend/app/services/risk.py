@@ -3,6 +3,9 @@
 每一条风险都带一个可直接跳转的动作（页面 + 查询参数），
 目的是让人从「我要去哪个页面找问题」变成「点一下就去处理」。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -26,7 +29,7 @@ def _item(
     *,
     metric: float = 0.0,
     metric_label: str = "",
-    action: dict | None = None,
+    action: Optional[dict] = None,
 ) -> dict:
     return {
         "key": key,
@@ -39,7 +42,7 @@ def _item(
     }
 
 
-def _group(key: str, title: str, icon: str, items: list[dict]) -> dict:
+def _group(key: str, title: str, icon: str, items: List[dict]) -> dict:
     items = sorted(items, key=lambda row: (LEVEL_ORDER.get(row["level"], 9), -row["metric"]))
     return {
         "key": key,
@@ -56,7 +59,7 @@ def _can(user, *permissions: str) -> bool:
     return any(has_permission(getattr(user, "role", ""), perm) for perm in permissions)
 
 
-def _credit_group(db: Session, owner: str | None) -> dict:
+def _credit_group(db: Session, owner: Optional[str]) -> dict:
     """信用风险：超额或使用率 ≥ 80% 的客户。"""
     stmt = select(Customer).where(Customer.credit_limit > 0)
     if owner:
@@ -88,7 +91,7 @@ def _credit_group(db: Session, owner: str | None) -> dict:
     return _group("credit", "信用风险", "Wallet", items)
 
 
-def _stock_group(db: Session, owner: str | None) -> dict:
+def _stock_group(db: Session, owner: Optional[str]) -> dict:
     """库存风险：已缺货与低于安全线，附带可支撑天数。"""
     sold = {row["id"]: row["qty"] for row in analytics.product_sales(db, 30, owner)}
     products = db.scalars(
@@ -126,7 +129,7 @@ def _stock_group(db: Session, owner: str | None) -> dict:
     return _group("stock", "库存风险", "Box", items)
 
 
-def _slow_group(db: Session, owner: str | None) -> dict:
+def _slow_group(db: Session, owner: Optional[str]) -> dict:
     """滞销风险：30 天零出库但仍有库存，按占用资金排序。"""
     sold_ids = {row["id"] for row in analytics.product_sales(db, 30, owner)}
     products = db.scalars(
@@ -177,7 +180,7 @@ def _ar_group(db: Session) -> dict:
     return _group("receivable", "应收逾期", "Tickets", items)
 
 
-def _churn_group(db: Session, owner: str | None) -> dict:
+def _churn_group(db: Session, owner: Optional[str]) -> dict:
     """客户流失风险：超过阈値未下单，按历史贡献排序。"""
     items = []
     for row in analytics.customer_stats(db, 90, owner):

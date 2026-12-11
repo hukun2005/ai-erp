@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import sys
 from pathlib import Path
@@ -98,10 +100,14 @@ class Settings:
     # 盘点差异是否必须二次审批：1=有差异先挂起，等第二个人复核后调整库存
     STOCKTAKE_APPROVAL: str = os.getenv("STOCKTAKE_APPROVAL", "1").strip()
 
+    # 成本核算方式：moving_average=移动加权平均（默认），fifo=先进先出（按批次成本层结转 COGS）
+    COST_METHOD: str = os.getenv("COST_METHOD", "moving_average").strip().lower()
+
     # 进程内定时调度器：没有它，库存预警只在业务动作发生时触发，没人动库存就永远不预警
     SCHEDULER_ENABLED: bool = os.getenv("SCHEDULER_ENABLED", "1") not in ("0", "false", "False", "")
     SCHEDULER_TICK_SECONDS: int = int(os.getenv("SCHEDULER_TICK_SECONDS", "60"))
     ALERT_SCAN_MINUTES: int = int(os.getenv("ALERT_SCAN_MINUTES", "30"))
+    EXPIRY_SCAN_MINUTES: int = int(os.getenv("EXPIRY_SCAN_MINUTES", "60"))
     AUTOMATION_INTERVAL_MINUTES: int = int(os.getenv("AUTOMATION_INTERVAL_MINUTES", "10"))
     # 审批超时巡检周期（分钟）：扫描待审批单据，按超时规则提醒或升级
     APPROVAL_SLA_SCAN_MINUTES: int = int(os.getenv("APPROVAL_SLA_SCAN_MINUTES", "15"))
@@ -146,6 +152,11 @@ if settings.CREDIT_POLICY not in CREDIT_POLICIES:
 if settings.SALES_SHIPPING_MODE not in ("outbound", "direct"):
     raise ValueError(
         f"SALES_SHIPPING_MODE 只能是 outbound 或 direct，当前为「{settings.SALES_SHIPPING_MODE}」"
+    )
+
+if settings.COST_METHOD not in ("moving_average", "fifo"):
+    raise ValueError(
+        f"COST_METHOD 只能是 moving_average 或 fifo，当前为「{settings.COST_METHOD}」"
     )
 
 _LLM_LIMITS = {

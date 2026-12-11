@@ -11,6 +11,9 @@
 同时支持委托代理：delegatee 可代表 delegator（委托人）审批对应单据类型，
 权限模式下按委托人的角色判断，名单模式下按委托人是否在名单中判断。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional, Set, Tuple
+
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -59,7 +62,7 @@ def _conditions_of(rule: ApprovalRule) -> dict:
         return {}
 
 
-def evaluate_conditions(rule: ApprovalRule, ctx: dict | None) -> bool:
+def evaluate_conditions(rule: ApprovalRule, ctx: Optional[dict]) -> bool:
     """条件分支：规则 conditions 为空则恒命中；否则按 AND 语义逐项校验。
 
     支持的条件键（可组合，全部满足才命中）：
@@ -176,7 +179,7 @@ def context_for(db: Session, doc_type: str, order) -> dict:
     return ctx
 
 
-def matching_rules(db: Session, doc_type: str, amount: float, ctx: dict | None = None) -> list[ApprovalRule]:
+def matching_rules(db: Session, doc_type: str, amount: float, ctx: Optional[dict] = None) -> List[ApprovalRule]:
     """命中金额区间与条件分支的启用规则，按级别升序。金额区间为 [min, max)。"""
     rows = db.scalars(
         select(ApprovalRule)
@@ -194,27 +197,27 @@ def matching_rules(db: Session, doc_type: str, amount: float, ctx: dict | None =
     ]
 
 
-def levels_for(db: Session, doc_type: str, amount: float, ctx: dict | None = None) -> list[ApprovalRule]:
+def levels_for(db: Session, doc_type: str, amount: float, ctx: Optional[dict] = None) -> List[ApprovalRule]:
     """每一级取第一条命中的规则，按 level 排序。"""
-    picked: dict[int, ApprovalRule] = {}
+    picked: Dict[int, ApprovalRule] = {}
     for rule in matching_rules(db, doc_type, amount, ctx):
         picked.setdefault(int(rule.level or 1), rule)
     return [picked[level] for level in sorted(picked)]
 
 
-def required_levels(db: Session, doc_type: str, amount: float, ctx: dict | None = None) -> int:
+def required_levels(db: Session, doc_type: str, amount: float, ctx: Optional[dict] = None) -> int:
     """应走几级；没有规则命中时按单级处理。"""
     return max(len(levels_for(db, doc_type, amount, ctx)), 1)
 
 
-def level_rule(db: Session, doc_type: str, amount: float, level: int, ctx: dict | None = None) -> ApprovalRule | None:
+def level_rule(db: Session, doc_type: str, amount: float, level: int, ctx: Optional[dict] = None) -> Optional[ApprovalRule]:
     for rule in levels_for(db, doc_type, amount, ctx):
         if int(rule.level or 1) == level:
             return rule
     return None
 
 
-def split_approvers(rule: ApprovalRule | None) -> list[str]:
+def split_approvers(rule: Optional[ApprovalRule]) -> List[str]:
     """指定审批人名单（逗号分隔，去空白去重）。"""
     if not rule:
         return []
@@ -228,7 +231,7 @@ def _role_of(db: Session, username: str) -> str:
     return user.role if user else ""
 
 
-def resolve_principals(db: Session, doc_type: str, user) -> set[str]:
+def resolve_principals(db: Session, doc_type: str, user) -> Set[str]:
     """当前用户可代表的身份：本人 + 所有委派给他的委托人。"""
     principals = {user.username}
     rows = db.scalars(
@@ -259,7 +262,7 @@ def is_delegatee(db: Session, doc_type: str, username: str) -> bool:
     )
 
 
-def _approver_principal(db: Session, doc_type: str, user, approvers: list[str]) -> str | None:
+def _approver_principal(db: Session, doc_type: str, user, approvers: List[str]) -> Optional[str]:
     """为指定审批人名单解析出「实际代表谁」；不在名单且无委托则返回 None。"""
     if not approvers:
         return None
@@ -272,7 +275,7 @@ def _approver_principal(db: Session, doc_type: str, user, approvers: list[str]) 
     return None
 
 
-def _has_level_access(db: Session, doc_type: str, user, rule: ApprovalRule | None, permission: str) -> bool:
+def _has_level_access(db: Session, doc_type: str, user, rule: Optional[ApprovalRule], permission: str) -> bool:
     """能否审批本级：名单模式按名单/委托，权限模式按角色/委托。"""
     approvers = split_approvers(rule)
     if approvers:
@@ -285,7 +288,7 @@ def _has_level_access(db: Session, doc_type: str, user, rule: ApprovalRule | Non
     return False
 
 
-def approved_principals(db: Session, doc_type: str, order_id: int, level: int) -> set[str]:
+def approved_principals(db: Session, doc_type: str, order_id: int, level: int) -> Set[str]:
     """本级已有哪些 principal 审批通过（会签去重与进度用）。"""
     rows = db.scalars(
         select(ApprovalLog).where(
@@ -298,11 +301,11 @@ def approved_principals(db: Session, doc_type: str, order_id: int, level: int) -
     return {row.principal or row.operator for row in rows}
 
 
-def _level_label(rule: ApprovalRule | None, level: int) -> str:
+def _level_label(rule: Optional[ApprovalRule], level: int) -> str:
     return rule.level_name if rule and rule.level_name else f"第 {level} 级"
 
 
-def ensure_level_permission(db: Session, doc_type: str, order, user) -> tuple[int, ApprovalRule | None]:
+def ensure_level_permission(db: Session, doc_type: str, order, user) -> Tuple[int, Optional[ApprovalRule]]:
     """校验当前用户能否通过「下一级」审批，返回 (级别, 规则)。"""
     level = int(order.approval_approved or 0) + 1
     ctx = context_for(db, doc_type, order)
@@ -352,11 +355,10 @@ def perform_approval(db: Session, doc_type: str, order, user, comment: str = "")
     else:
         principal = user.username
 
-    # 会签去重：同一 principal 不能重复批同一级
-    if mode == "counter":
-        done = approved_principals(db, doc_type, order.id, level)
-        if principal in done:
-            raise HTTPException(status_code=400, detail=f"{principal} 已在本级审批通过，无需重复操作")
+    # 去重：同一 principal 不能重复批同一级（single / or / counter 均适用）
+    done = approved_principals(db, doc_type, order.id, level)
+    if principal in done:
+        raise HTTPException(status_code=400, detail=f"{principal} 已在本级审批通过，无需重复操作")
 
     approvals.log_action(db, doc_type, order.id, "approve", user, comment, level=level, principal=principal)
     # 立即 flush，让刚写入的审批在会签去重/完成判定里可见（会话 autoflush=False）
@@ -380,7 +382,7 @@ def perform_approval(db: Session, doc_type: str, order, user, comment: str = "")
     }
 
 
-def describe(db: Session, doc_type: str, amount: float, approved: int = 0, order_id: int | None = None, ctx: dict | None = None) -> dict:
+def describe(db: Session, doc_type: str, amount: float, approved: int = 0, order_id: Optional[int] = None, ctx: Optional[dict] = None) -> dict:
     """给前端展示的审批链：每级名称、所需权限/名单、审批模式、是否已通过。"""
     levels = levels_for(db, doc_type, amount, ctx)
     if not levels:

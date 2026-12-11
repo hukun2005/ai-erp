@@ -1,4 +1,6 @@
 """物料类型约束：统一原料/成品的业务校验与提示。"""
+from __future__ import annotations
+
 from fastapi import HTTPException
 
 from ..models import Product

@@ -1,4 +1,7 @@
 """总账路由：会计科目、记账凭证、三大财务报表。"""
+from __future__ import annotations
+from typing import Dict, List
+
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,7 +36,7 @@ class VoucherLineIn(BaseModel):
 class VoucherCreate(BaseModel):
     voucher_date: datetime
     summary: str = ""
-    lines: list[VoucherLineIn]
+    lines: List[VoucherLineIn]
 
 
 def _account_out(a: Account) -> dict:
@@ -44,7 +47,7 @@ def _account_out(a: Account) -> dict:
     }
 
 
-def _voucher_out(v: Voucher, lines: list[VoucherLine]) -> dict:
+def _voucher_out(v: Voucher, lines: List[VoucherLine]) -> dict:
     return {
         "id": v.id, "voucher_no": v.voucher_no, "period": v.period,
         "voucher_date": v.voucher_date.isoformat() if v.voucher_date else None,
@@ -91,7 +94,7 @@ def list_vouchers(period: str = Query(""), db: Session = Depends(get_db)):
         q = q.filter(Voucher.period == period)
     vouchers = q.order_by(Voucher.voucher_date.desc(), Voucher.id.desc()).all()
     ids = [v.id for v in vouchers]
-    lines_by_voucher: dict[int, list[VoucherLine]] = {}
+    lines_by_voucher: Dict[int, List[VoucherLine]] = {}
     if ids:
         for ln in db.query(VoucherLine).filter(VoucherLine.voucher_id.in_(ids)).order_by(VoucherLine.id).all():
             lines_by_voucher.setdefault(ln.voucher_id, []).append(ln)

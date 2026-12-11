@@ -1,7 +1,8 @@
 'use strict'
 
 // 把诊断包直接上传到技术支持服务器（PUT 二进制），客户不用自己找文件、发文件。
-// 不依赖 Electron，便于用 node 单独验证。
+// 通过 Node 内置 http/https 发请求（Electron 22 主进程没有全局 fetch，也没有 net.fetch）。
+const { request } = require('./request')
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -17,11 +18,11 @@ async function sendReport(zipPath, { url, token }, { timeoutMs = 120000 } = {}) 
   }
   if (token) headers['X-ERP-Token'] = token
 
-  const response = await fetch(url, {
+  const response = await request(url, {
     method: 'PUT',
     headers,
     body,
-    signal: AbortSignal.timeout(timeoutMs)
+    timeoutMs
   })
   if (!response.ok) {
     throw new Error(`服务器返回 HTTP ${response.status}`)

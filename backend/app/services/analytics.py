@@ -1,4 +1,7 @@
 """经营数据统计，供看板和 AI 服务复用。"""
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -9,7 +12,7 @@ from ..models import Customer, Product, PurchaseOrder, SalesOrder, SalesOrderIte
 VALID_SALES_STATUS = ("confirmed", "completed")
 
 
-def daily_sales(db: Session, days: int = 30, username: str | None = None) -> list[dict]:
+def daily_sales(db: Session, days: int = 30, username: Optional[str] = None) -> List[dict]:
     """按天统计销售额与订单数；username 非空时只统计该用户的订单（数据范围隔离）。"""
     start = (datetime.now() - timedelta(days=days - 1)).date()
     stmt = (
@@ -36,7 +39,7 @@ def daily_sales(db: Session, days: int = 30, username: str | None = None) -> lis
     return result
 
 
-def product_sales(db: Session, days: int = 30, username: str | None = None) -> list[dict]:
+def product_sales(db: Session, days: int = 30, username: Optional[str] = None) -> List[dict]:
     """按商品统计销量与销售额；username 非空时只统计该用户的订单。"""
     start = (datetime.now() - timedelta(days=days - 1)).date()
     stmt = (
@@ -79,7 +82,7 @@ def product_sales(db: Session, days: int = 30, username: str | None = None) -> l
     ]
 
 
-def low_stock_products(db: Session) -> list[Product]:
+def low_stock_products(db: Session) -> List[Product]:
     return list(
         db.scalars(
             select(Product)
@@ -95,7 +98,7 @@ def inventory_value(db: Session) -> float:
     return round(float(value or 0), 2)
 
 
-def customer_stats(db: Session, days: int = 30, username: str | None = None) -> list[dict]:
+def customer_stats(db: Session, days: int = 30, username: Optional[str] = None) -> List[dict]:
     """客户贡献度：近 N 天销售额、订单数、最近下单时间；username 非空时只看本人客户与订单。"""
     start = (datetime.now() - timedelta(days=days - 1)).date()
     stmt = (
@@ -138,7 +141,7 @@ def customer_stats(db: Session, days: int = 30, username: str | None = None) -> 
     return stats
 
 
-def pending_purchase(db: Session) -> list[dict]:
+def pending_purchase(db: Session) -> List[dict]:
     rows = db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "ordered")).all()
     return [
         {

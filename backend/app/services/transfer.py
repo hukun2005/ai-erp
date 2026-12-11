@@ -5,6 +5,9 @@
 - 到达确认：目标仓库位入库，流水记「调拨入库」，在途清零；
 - 取消：草稿直接作废；在途取消把已发出的数量退回源库位，流水记「调拨退回」。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional
+
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -32,7 +35,7 @@ def gen_no(db: Session) -> str:
     return f"TR{today}{count + 1:04d}"
 
 
-def _check_location(db: Session, location_id: int | None, warehouse: Warehouse, label: str) -> None:
+def _check_location(db: Session, location_id: Optional[int], warehouse: Warehouse, label: str) -> None:
     if location_id is None:
         return
     location = db.get(StorageLocation, location_id)
@@ -93,11 +96,11 @@ def create_order(
     return order
 
 
-def send(db: Session, order: TransferOrder, username: str) -> list[int]:
+def send(db: Session, order: TransferOrder, username: str) -> List[int]:
     """发出调拨：源仓逐库位扣减库存，返回涉及的商品 id 供自动预警检查。"""
     if order.status != "draft":
         raise HTTPException(status_code=400, detail="只有草稿状态的调拨单可以发出")
-    affected: list[int] = []
+    affected: List[int] = []
     for item in order.items:
         product = db.get(Product, item.product_id)
         if not product:
@@ -175,7 +178,7 @@ def cancel(db: Session, order: TransferOrder, username: str) -> None:
     db.refresh(order)
 
 
-def in_transit_map(db: Session) -> dict[int, int]:
+def in_transit_map(db: Session) -> Dict[int, int]:
     """各商品当前在途数量（未到达确认的调拨数量合计）。"""
     rows = db.execute(
         select(TransferItem.product_id, func.sum(TransferItem.quantity))
@@ -198,11 +201,11 @@ def stats(db: Session) -> dict:
     return {"in_transit_orders": int(orders), "in_transit_qty": int(qty)}
 
 
-def _location_names(db: Session) -> dict[int, str]:
+def _location_names(db: Session) -> Dict[int, str]:
     return {loc.id: loc.code for loc in db.scalars(select(StorageLocation)).all()}
 
 
-def serialize(order: TransferOrder, locations: dict[int, str] | None = None) -> dict:
+def serialize(order: TransferOrder, locations: Optional[Dict[int, str]] = None) -> dict:
     """输出调拨单结构，列表与详情共用。"""
     names = locations or {}
     return {

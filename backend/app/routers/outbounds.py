@@ -3,6 +3,9 @@
 出库单是销售订单与库存之间的交付凭证：确认出库才扣库存，
 支持分批发货、物流单号与签收登记。
 """
+from __future__ import annotations
+from typing import Optional
+
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -43,7 +46,7 @@ def _load(db: Session, outbound_id: int) -> OutboundOrder:
 def list_outbounds(
     keyword: str = Query(""),
     status: str = Query(""),
-    customer_id: int | None = Query(None),
+    customer_id: Optional[int] = Query(None),
     start_date: str = Query("", description="创建日期起（YYYY-MM-DD，含当天）"),
     end_date: str = Query("", description="创建日期止（YYYY-MM-DD，含当天）"),
     sort: str = Query("", description="created_desc / ship_desc / amount_desc"),

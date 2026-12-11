@@ -1,4 +1,7 @@
 """库存管理：仓管员盘点、手工出入库与库存流水。"""
+from __future__ import annotations
+from typing import Dict, List, Optional, Tuple
+
 import io
 import logging
 import re
@@ -16,7 +19,20 @@ from sqlalchemy.orm import Session
 from ..audit import record
 from ..database import get_db
 from ..deps import require_perm
-from ..models import Product, StockBalance, StockLog, StorageLocation, User, Warehouse
+from ..models import (
+    Customer,
+    InboundItem,
+    InboundOrder,
+    OutboundOrder,
+    Product,
+    SalesOrder,
+    StockBalance,
+    StockLog,
+    StorageLocation,
+    Supplier,
+    User,
+    Warehouse,
+)
 from ..schemas import StockAdjust, StockLogOut
 from ..services import alerts, reservation, transfer
 from ..services.importer import PRODUCT_TYPE_LABELS
@@ -225,7 +241,7 @@ def adjust_stock(
 
 
 def _distribution_stmt(
-    keyword: str, warehouse_id: int | None, db: Session, product_type: str = ""
+    keyword: str, warehouse_id: Optional[int], db: Session, product_type: str = ""
 ):
     """库存分布查询条件（列表与导出共用），返回 (stmt, 仓库对象或 None)。"""
     keyword = (keyword or "").strip()
@@ -259,7 +275,7 @@ def _distribution_stmt(
 @router.get("/distribution", summary="库存分布（按仓库/库位）", dependencies=[Depends(require_perm("inventory:view"))])
 def stock_distribution(
     keyword: str = Query(""),
-    warehouse_id: int | None = Query(None),
+    warehouse_id: Optional[int] = Query(None),
     product_type: str = Query(""),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
@@ -344,13 +360,102 @@ def expiring_batches(
     }
 
 
+@router.get("/batch-trace", summary="批次全程追溯", dependencies=[Depends(require_perm("inventory:view"))])
+def batch_trace(
+    batch_no: str = Query("", description="批次号"),
+    db: Session = Depends(get_db),
+):
+    """按批次号追溯「入库来源 → 当前库存 → 出库去向」全链路。"""
+    batch = (batch_no or "").strip()
+    if not batch:
+        raise HTTPException(status_code=400, detail="请输入批次号")
+
+    # 入库来源：InboundItem → InboundOrder → Supplier
+    inbound_rows = db.execute(
+        select(InboundItem, InboundOrder, Supplier)
+        .join(InboundOrder, InboundOrder.id == InboundItem.inbound_id)
+        .join(Supplier, Supplier.id == InboundOrder.supplier_id)
+        .where(InboundItem.batch_no == batch)
+        .order_by(InboundOrder.id)
+    ).all()
+    inbounds = [
+        {
+            "inbound_id": order.id,
+            "inbound_no": order.inbound_no,
+            "receipt_date": order.receipt_date,
+            "supplier_name": supplier.name if supplier else "",
+            "quantity": item.quantity,
+            "unit_price": item.unit_price,
+            "amount": item.amount,
+            "expiry_date": item.expiry_date,
+        }
+        for item, order, supplier in inbound_rows
+    ]
+
+    # 当前库存：StockBalance（按仓库/库位）
+    balance_rows = db.execute(
+        select(StockBalance, Warehouse, StorageLocation)
+        .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
+        .join(StorageLocation, StorageLocation.id == StockBalance.location_id)
+        .where(StockBalance.batch_no == batch)
+        .where(StockBalance.quantity > 0)
+        .order_by(StockBalance.id)
+    ).all()
+    balances = [
+        {
+            "balance_id": balance.id,
+            "product_id": balance.product_id,
+            "warehouse_name": warehouse.name,
+            "location_code": location.code,
+            "location_name": location.name,
+            "quantity": balance.quantity,
+            "expiry_date": balance.expiry_date,
+            "unit_cost": balance.unit_cost,
+        }
+        for balance, warehouse, location in balance_rows
+    ]
+
+    # 出库去向：StockLog(out) → OutboundOrder → SalesOrder → Customer（手工出库无单据时留空）
+    out_rows = db.execute(
+        select(StockLog, OutboundOrder, SalesOrder, Customer)
+        .outerjoin(OutboundOrder, OutboundOrder.outbound_no == StockLog.ref_no)
+        .outerjoin(SalesOrder, SalesOrder.id == OutboundOrder.sales_order_id)
+        .outerjoin(Customer, Customer.id == OutboundOrder.customer_id)
+        .where(StockLog.batch_no == batch)
+        .where(StockLog.change_type == "out")
+        .order_by(StockLog.id)
+    ).all()
+    outbounds = [
+        {
+            "stock_log_id": log.id,
+            "outbound_no": ob.outbound_no if ob else "",
+            "sales_order_no": so.order_no if so else "",
+            "customer_name": customer.name if customer else "",
+            "quantity": -int(log.change_qty),
+            "created_at": log.created_at,
+            "created_by": log.created_by,
+        }
+        for log, ob, so, customer in out_rows
+    ]
+
+    return {
+        "batch_no": batch,
+        "inbound": inbounds,
+        "inbound_total_quantity": sum(i["quantity"] for i in inbounds),
+        "stock": balances,
+        "stock_total_quantity": sum(s["quantity"] for s in balances),
+        "outbound": outbounds,
+        "outbound_total_quantity": sum(o["quantity"] for o in outbounds),
+    }
+
+
 @router.get("/logs", summary="库存变动流水", dependencies=[Depends(require_perm("inventory:view"))])
 def stock_logs(
     keyword: str = Query(""),
-    product_id: int | None = Query(None),
+    product_id: Optional[int] = Query(None),
     change_type: str = Query(""),
-    warehouse_id: int | None = Query(None),
-    location_id: int | None = Query(None),
+    warehouse_id: Optional[int] = Query(None),
+    location_id: Optional[int] = Query(None),
     product_type: str = Query(""),
     start_date: str = Query(""),
     end_date: str = Query(""),
@@ -407,7 +512,7 @@ def _serialize_log(log: StockLog, names: dict) -> StockLogOut:
 CHANGE_TYPE_NAMES = {"in": "入库", "out": "出库", "check": "盘点"}
 
 
-def _parse_date(value: str, label: str) -> date | None:
+def _parse_date(value: str, label: str) -> Optional[date]:
     value = (value or "").strip()
     if not value:
         return None
@@ -419,12 +524,12 @@ def _parse_date(value: str, label: str) -> date | None:
 
 def _validate_filters(
     keyword: str,
-    product_id: int | None,
+    product_id: Optional[int],
     change_type: str,
     start_date: str,
     end_date: str,
-    warehouse_id: int | None,
-    location_id: int | None,
+    warehouse_id: Optional[int],
+    location_id: Optional[int],
     db: Session,
     product_type: str = "",
 ) -> dict:
@@ -519,7 +624,7 @@ def _style_header(ws, row: int, cols: int):
         cell.border = BORDER
 
 
-def _style_body(ws, first_row: int, last_row: int, cols: int, text_cols: tuple[int, ...] = ()):
+def _style_body(ws, first_row: int, last_row: int, cols: int, text_cols: Tuple[int, ...] = ()):
     for row in range(first_row, last_row + 1):
         for col in range(1, cols + 1):
             cell = ws.cell(row=row, column=col)
@@ -529,7 +634,7 @@ def _style_body(ws, first_row: int, last_row: int, cols: int, text_cols: tuple[i
             )
 
 
-def _build_report(rows: list[StockLog], names: dict, period: str, username: str) -> bytes:
+def _build_report(rows: List[StockLog], names: dict, period: str, username: str) -> bytes:
     """生成 Excel 报表字节流；样式与内容集中在此，异常由调用方统一处理。"""
     wb = Workbook()
     ws = wb.active
@@ -594,7 +699,7 @@ def _build_report(rows: list[StockLog], names: dict, period: str, username: str)
     for idx, width in enumerate([14, 30, 10, 12, 12, 12, 12, 12], start=1):
         summary_ws.column_dimensions[get_column_letter(idx)].width = width
 
-    stats: dict[int, dict] = {}
+    stats: Dict[int, dict] = {}
     for log in rows:
         if not log.product:
             continue
@@ -639,7 +744,7 @@ def _build_report(rows: list[StockLog], names: dict, period: str, username: str)
     return buffer.getvalue()
 
 
-def _build_distribution_report(rows: list[StockBalance], scope: str, username: str) -> bytes:
+def _build_distribution_report(rows: List[StockBalance], scope: str, username: str) -> bytes:
     """生成库存分布 Excel（可按仓库筛选），样式与出入库报表保持一致。"""
     wb = Workbook()
     ws = wb.active
@@ -714,7 +819,7 @@ def _safe_filename_tag(value: str) -> str:
 def export_distribution(
     request: Request,
     keyword: str = Query(""),
-    warehouse_id: int | None = Query(None),
+    warehouse_id: Optional[int] = Query(None),
     product_type: str = Query(""),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("inventory:view")),
@@ -812,10 +917,10 @@ def export_distribution(
 def export_stock_logs(
     request: Request,
     keyword: str = Query(""),
-    product_id: int | None = Query(None),
+    product_id: Optional[int] = Query(None),
     change_type: str = Query(""),
-    warehouse_id: int | None = Query(None),
-    location_id: int | None = Query(None),
+    warehouse_id: Optional[int] = Query(None),
+    location_id: Optional[int] = Query(None),
     product_type: str = Query(""),
     start_date: str = Query(""),
     end_date: str = Query(""),
@@ -920,7 +1025,7 @@ def export_stock_logs(
     )
 
 
-def _build_stock_report(rows: list[Product], in_transit: dict, scope: str, username: str) -> bytes:
+def _build_stock_report(rows: List[Product], in_transit: dict, scope: str, username: str) -> bytes:
     """生成当前库存报表（含在途、安全库存与库存金额），样式与其它库存报表一致。"""
     wb = Workbook()
     ws = wb.active
@@ -1093,4 +1198,75 @@ def export_stock_list(
             "Content-Length": str(len(content)),
         },
     )
+
+
+@router.get("/stock/{product_id}", summary="商品库存详情", dependencies=[Depends(require_perm("inventory:view"))])
+def stock_detail(
+    product_id: int,
+    db: Session = Depends(get_db),
+):
+    """单个商品库存详情：基本信息 + 按仓库/库位/批次的库存分布。
+
+    出入库流水由 /inventory/logs?product_id= 分页提供，避免详情接口一次加载过多数据。
+    注意：本路由需注册在 /stock/export 之后，避免把「export」当作商品编号解析。
+    """
+    if product_id <= 0:
+        raise HTTPException(status_code=400, detail="商品编号不合法")
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="商品不存在")
+
+    in_transit = transfer.in_transit_map(db)
+    reserved = reservation.reserved_map(db, [product.id])
+
+    balances = db.scalars(
+        select(StockBalance)
+        .where(StockBalance.product_id == product_id)
+        .where(StockBalance.quantity > 0)
+        .order_by(StockBalance.warehouse_id, StockBalance.location_id, StockBalance.batch_no)
+    ).all()
+
+    return {
+        "basic": {
+            "id": product.id,
+            "sku": product.sku,
+            "barcode": product.barcode,
+            "name": product.name,
+            "category": product.category,
+            "product_type": product.product_type,
+            "unit": product.unit,
+            "spec": product.spec,
+            "cost_price": product.cost_price,
+            "avg_cost": product.avg_cost,
+            "sale_price": product.sale_price,
+            "stock_qty": product.stock_qty,
+            "reserved_qty": reserved.get(product.id, 0),
+            "available_qty": int(product.stock_qty or 0) - reserved.get(product.id, 0),
+            "in_transit_qty": in_transit.get(product.id, 0),
+            "safety_stock": product.safety_stock,
+            "stock_value": round(product.stock_qty * product.cost_price, 2),
+            "status": (
+                "缺货" if product.stock_qty <= 0
+                else ("预警" if product.stock_qty <= product.safety_stock else "正常")
+            ),
+            "is_active": product.is_active,
+            "created_at": product.created_at,
+            "updated_at": product.updated_at,
+        },
+        "distribution": [
+            {
+                "balance_id": b.id,
+                "warehouse_id": b.warehouse_id,
+                "warehouse_name": b.warehouse.name if b.warehouse else "",
+                "location_id": b.location_id,
+                "location_code": b.location.code if b.location else "",
+                "location_name": b.location.name if b.location else "",
+                "batch_no": b.batch_no,
+                "expiry_date": b.expiry_date,
+                "quantity": b.quantity,
+                "updated_at": b.updated_at,
+            }
+            for b in balances
+        ],
+    }
 

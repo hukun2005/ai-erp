@@ -5,6 +5,7 @@
 单据上用 source_type/source_no 指向盘点单，既方便追溯，也保证不会重复生成。
 """
 from __future__ import annotations
+from typing import List
 
 from datetime import datetime
 
@@ -18,7 +19,7 @@ SOURCE_TYPE = "stocktake"
 TYPE_TEXT = {"gain": "盘盈入库", "loss": "盘亏出库"}
 
 
-def existing(db: Session, stocktake_no: str) -> list[StockAdjustment]:
+def existing(db: Session, stocktake_no: str) -> List[StockAdjustment]:
     return list(
         db.scalars(
             select(StockAdjustment)
@@ -31,7 +32,7 @@ def existing(db: Session, stocktake_no: str) -> list[StockAdjustment]:
     )
 
 
-def generate(db: Session, stocktake: StocktakeOrder, username: str) -> list[StockAdjustment]:
+def generate(db: Session, stocktake: StocktakeOrder, username: str) -> List[StockAdjustment]:
     """按盘点差异生成盘盈/盘亏调整单（已过账、不再动库存）；重复调用返回已有单据。"""
     if stocktake.status != "completed":
         raise ValueError("只有已完成的盘点单可以生成调整单")
@@ -46,7 +47,7 @@ def generate(db: Session, stocktake: StocktakeOrder, username: str) -> list[Stoc
     gains = [item for item in diffs if item.diff_qty > 0]
     losses = [item for item in diffs if item.diff_qty < 0]
     reason = f"由盘点单 {stocktake.stocktake_no} 生成；库存已在盘点审批时调整，本单为追溯凭证"
-    created: list[StockAdjustment] = []
+    created: List[StockAdjustment] = []
     for adjust_type, rows in (("gain", gains), ("loss", losses)):
         if not rows:
             continue

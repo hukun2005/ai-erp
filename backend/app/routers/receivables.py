@@ -2,6 +2,9 @@
 
 对账链路：录收款 → 核销到订单 → 生成对账单快照 → 把链接和口令发给对方确认。
 """
+from __future__ import annotations
+from typing import Optional
+
 import io
 from datetime import datetime
 from urllib.parse import quote
@@ -99,7 +102,7 @@ def match_payment(payload: PaymentMatchRequest, db: Session = Depends(get_db)):
 
 @router.get("/payments", summary="收款列表", dependencies=[Depends(require_perm("finance:view"))])
 def list_payments(
-    customer_id: int | None = Query(None),
+    customer_id: Optional[int] = Query(None),
     keyword: str = Query(""),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
@@ -320,7 +323,7 @@ def create_statement(
 
 @router.get("/statements", summary="对账单列表", dependencies=[Depends(require_perm("finance:view"))])
 def list_statements(
-    customer_id: int | None = Query(None),
+    customer_id: Optional[int] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),

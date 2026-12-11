@@ -5,6 +5,9 @@
 - 页面只渲染生成时冻结的快照，不读实时数据，改动已发出的版本不会「对完又变」；
 - 每次查看、确认、异议都写留痕（时间、IP、UA、验证码校验结果），可导出举证。
 """
+from __future__ import annotations
+from typing import Dict
+
 import time
 from datetime import datetime
 from html import escape
@@ -22,7 +25,7 @@ router = APIRouter(prefix="/api/public", tags=["对账单（公开）"])
 
 # 发送验证码的冷却时间（秒），避免被反复触发产生短信费
 _SEND_COOLDOWN = 60
-_last_send: dict[str, float] = {}
+_last_send: Dict[str, float] = {}
 
 STYLE = """
   :root { color-scheme: light; }

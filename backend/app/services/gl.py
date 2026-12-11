@@ -7,6 +7,7 @@
 （全额计入收入/存货/往来）生成凭证，后续可接入应交税费科目拆分。
 """
 from __future__ import annotations
+from typing import Dict, List, Optional, Set, Tuple
 
 from datetime import datetime
 
@@ -27,7 +28,7 @@ from ..models import (
 )
 
 # 中国小企业会计准则 一级科目表：(编码, 名称, 类别, 正常余额方向)
-CHART_OF_ACCOUNTS: list[tuple[str, str, str, str]] = [
+CHART_OF_ACCOUNTS: List[Tuple[str, str, str, str]] = [
     ("1001", "库存现金", "资产", "dr"),
     ("1002", "银行存款", "资产", "dr"),
     ("1012", "其他货币资金", "资产", "dr"),
@@ -85,7 +86,7 @@ def seed_accounts(db: Session) -> int:
     return db.query(Account).count()
 
 
-def _month(dt: datetime | None) -> str:
+def _month(dt: Optional[datetime]) -> str:
     return dt.strftime("%Y-%m") if dt else ""
 
 
@@ -93,7 +94,7 @@ def _period_of(date_str: str, default: str) -> str:
     return date_str or default
 
 
-def _next_no(db: Session, period: str, used: set[str]) -> str:
+def _next_no(db: Session, period: str, used: Set[str]) -> str:
     seq = 1
     while True:
         no = f"记-{period}-{seq:04d}"
@@ -103,8 +104,8 @@ def _next_no(db: Session, period: str, used: set[str]) -> str:
 
 
 def _add_voucher(db: Session, period: str, date: datetime, summary: str,
-                 source_type: str, source_no: str, lines: list[dict],
-                 created_by: str, used: set[str]) -> Voucher:
+                 source_type: str, source_no: str, lines: List[dict],
+                 created_by: str, used: Set[str]) -> Voucher:
     """lines: [{account_code, summary, debit, credit}]；自动补累计借贷相等。"""
     total_debit = round(sum(float(l["debit"]) for l in lines), 2)
     total_credit = round(sum(float(l["credit"]) for l in lines), 2)
@@ -140,7 +141,7 @@ def _add_voucher(db: Session, period: str, date: datetime, summary: str,
     return v
 
 
-def _account_map(db: Session) -> dict[str, Account]:
+def _account_map(db: Session) -> Dict[str, Account]:
     return {a.code: a for a in db.query(Account).all()}
 
 
@@ -156,7 +157,7 @@ def ensure_period_open(db: Session, period: str) -> None:
         raise ValueError(f"期间 {period} 已结账，请先反结账再修改凭证")
 
 
-def _split_tax(gross: float, rate: float) -> tuple[float, float]:
+def _split_tax(gross: float, rate: float) -> Tuple[float, float]:
     """价税分离：gross 为价税合计，rate 为税率(%)，返回 (不含税金额, 税额)。"""
     rate = float(rate or 0)
     if rate <= 0 or float(gross or 0) <= 0:
@@ -165,7 +166,7 @@ def _split_tax(gross: float, rate: float) -> tuple[float, float]:
     return net, round(float(gross) - net, 2)
 
 
-def carry_forward_voucher(db: Session, period: str, created_by: str) -> Voucher | None:
+def carry_forward_voucher(db: Session, period: str, created_by: str) -> Optional[Voucher]:
     """结转损益：把期间内损益类科目余额转入本年利润（3103）。
 
     只处理有余额的损益科目；无损益发生时不生成凭证。
@@ -174,7 +175,7 @@ def carry_forward_voucher(db: Session, period: str, created_by: str) -> Voucher 
     ensure_period_open(db, period)
     accts = _account_map(db)
     bal = _account_balances(db, period)
-    lines: list[dict] = []
+    lines: List[dict] = []
     for code, a in accts.items():
         if a.category != "损益":
             continue
@@ -203,7 +204,7 @@ def carry_forward_voucher(db: Session, period: str, created_by: str) -> Voucher 
     return v
 
 
-def _account_balances_year(db: Session, year: str) -> dict[str, tuple[float, float]]:
+def _account_balances_year(db: Session, year: str) -> Dict[str, Tuple[float, float]]:
     """同 _account_balances，但按整年（period LIKE 'YYYY-%'）聚合，且排除结转凭证。"""
     q = (
         db.query(
@@ -217,13 +218,13 @@ def _account_balances_year(db: Session, year: str) -> dict[str, tuple[float, flo
         .filter(Voucher.period.like(f"{year}-%"))
         .group_by(VoucherLine.account_code)
     )
-    result: dict[str, tuple[float, float]] = {}
+    result: Dict[str, Tuple[float, float]] = {}
     for code, d, c in q.all():
         result[code] = (round(float(d), 2), round(float(c), 2))
     return result
 
 
-def carry_forward_year(db: Session, year: str, created_by: str) -> Voucher | None:
+def carry_forward_year(db: Session, year: str, created_by: str) -> Optional[Voucher]:
     """年度结转：把本年利润（损益净额）转入利润分配/未分配利润（3104）。
 
     仅每年 12 月结账时调用一次，把全年损益结平到未分配利润；
@@ -400,7 +401,7 @@ def generate_vouchers(db: Session, period: str, created_by: str = "系统") -> d
     return {"period": period, "generated": count}
 
 
-def _account_balances(db: Session, period: str = "") -> dict[str, tuple[float, float]]:
+def _account_balances(db: Session, period: str = "") -> Dict[str, Tuple[float, float]]:
     """返回 {account_code: (借记合计, 贷记合计)}，period 为空表示全部累计。
 
     结账生成的「结转损益」凭证不计入：否则关账后利润表会被清零，
@@ -419,13 +420,13 @@ def _account_balances(db: Session, period: str = "") -> dict[str, tuple[float, f
     if period:
         q = q.filter(Voucher.period == period)
     q = q.group_by(VoucherLine.account_code)
-    result: dict[str, tuple[float, float]] = {}
+    result: Dict[str, Tuple[float, float]] = {}
     for code, d, c in q.all():
         result[code] = (round(float(d), 2), round(float(c), 2))
     return result
 
 
-def _net(balance: tuple[float, float], direction: str) -> float:
+def _net(balance: Tuple[float, float], direction: str) -> float:
     d, c = balance
     return round((d - c) if direction == "dr" else (c - d), 2)
 

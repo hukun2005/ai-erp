@@ -33,6 +33,8 @@ const alertRule = ref({
   condition_label: '低于安全库存',
   cooldown_minutes: 120,
   include_replenishment: true,
+  expiry_enabled: true,
+  expiry_warning_days: 30,
   pending_count: 0,
   last_triggered_at: '',
   updated_by: '',
@@ -43,6 +45,8 @@ const ruleForm = reactive({
   condition: 'below_safety',
   cooldown_minutes: 120,
   include_replenishment: true,
+  expiry_enabled: true,
+  expiry_warning_days: 30,
 })
 const ruleSaving = ref(false)
 
@@ -91,6 +95,8 @@ async function loadStatus() {
       condition: r.condition || 'below_safety',
       cooldown_minutes: r.cooldown_minutes || 120,
       include_replenishment: !!r.include_replenishment,
+      expiry_enabled: r.expiry_enabled !== undefined ? !!r.expiry_enabled : true,
+      expiry_warning_days: r.expiry_warning_days || 30,
     })
   } finally {
     loading.value = false
@@ -181,6 +187,10 @@ async function saveAlertRule() {
     ElMessage.warning('冷却时间需在 1~1440 分钟之间')
     return
   }
+  if (ruleForm.expiry_warning_days < 1 || ruleForm.expiry_warning_days > 365) {
+    ElMessage.warning('效期提前天数需在 1~365 天之间')
+    return
+  }
   if (ruleForm.enabled && !canSend.value) {
     ElMessage.warning('请先在「飞书机器人接入」中保存并启用 Webhook，否则无法自动推送')
     return
@@ -192,6 +202,8 @@ async function saveAlertRule() {
       condition: ruleForm.condition,
       cooldown_minutes: ruleForm.cooldown_minutes,
       include_replenishment: ruleForm.include_replenishment,
+      expiry_enabled: ruleForm.expiry_enabled,
+      expiry_warning_days: ruleForm.expiry_warning_days,
     })
     ElMessage.success('自动预警规则已保存')
     await loadStatus()
@@ -337,6 +349,14 @@ onMounted(loadStatus)
         </el-form-item>
         <el-form-item label="补货建议">
           <el-switch v-model="ruleForm.include_replenishment" active-text="附带合计补货缺口" inactive-text="不附带" />
+        </el-form-item>
+        <el-form-item label="效期预警">
+          <el-switch v-model="ruleForm.expiry_enabled" active-text="启用" inactive-text="停用" />
+          <span class="field-tip">定时扫描临期/过期批次并推送，需先完成飞书接入</span>
+        </el-form-item>
+        <el-form-item label="提前天数">
+          <el-input-number v-model="ruleForm.expiry_warning_days" :min="1" :max="365" :step="1" />
+          <span class="field-tip">效期还剩多少天内开始预警</span>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="ruleSaving" @click="saveAlertRule">保存规则</el-button>

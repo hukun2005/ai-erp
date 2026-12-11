@@ -5,6 +5,7 @@
 动辄数 MB，直接 base64 上传既慢又容易触发模型侧的图片大小限制。
 """
 from __future__ import annotations
+from typing import Dict, List, Optional, Tuple
 
 import base64
 import io
@@ -45,7 +46,7 @@ class DocSpec:
     header_hint: str
 
 
-DOC_SPECS: dict[str, DocSpec] = {
+DOC_SPECS: Dict[str, DocSpec] = {
     "inbound": DocSpec(
         key="inbound",
         label="采购入库单/送货单",
@@ -121,7 +122,7 @@ class PageResult:
 
 
 def recognize_images(
-    db: Session, images: list[tuple[bytes, str]], doc_type: str = "inbound"
+    db: Session, images: List[Tuple[bytes, str]], doc_type: str = "inbound"
 ) -> dict:
     """识别一张或多张单据照片，返回带候选匹配的草稿。
 
@@ -146,7 +147,7 @@ def recognize_images(
 
     started = time.time()
     prompt = build_prompt(spec)
-    pages: list[PageResult] = []
+    pages: List[PageResult] = []
     for index, (data, filename) in enumerate(images, start=1):
         prepared, mime, width, height = _prepare_image(data)
         page_started = time.time()
@@ -184,8 +185,8 @@ def recognize_images(
     partner_id = best_partner["id"] if best_partner else None
     partner_name = best_partner["name"] if best_partner else raw_partner
 
-    warnings: list[str] = []
-    items: list[dict] = []
+    warnings: List[str] = []
+    items: List[dict] = []
     for page in pages:
         page_items = page.data.get("items") or []
         if not isinstance(page_items, list):
@@ -280,7 +281,7 @@ def recognize_inbound(db: Session, image_bytes: bytes, filename: str) -> dict:
     return recognize_images(db, [(image_bytes, filename)], "inbound")
 
 
-def _first_text(pages: list[PageResult], key: str) -> str:
+def _first_text(pages: List[PageResult], key: str) -> str:
     for page in pages:
         value = page.data.get(key)
         if isinstance(value, str) and value.strip():
@@ -290,7 +291,7 @@ def _first_text(pages: list[PageResult], key: str) -> str:
     return ""
 
 
-def _document_total(pages: list[PageResult]) -> float:
+def _document_total(pages: List[PageResult]) -> float:
     """合计一般写在最后一页；取最后一个非零值，避免只读到首页小计。"""
     total = 0.0
     for page in pages:
@@ -303,9 +304,9 @@ def _document_total(pages: list[PageResult]) -> float:
 def _normalize_item(
     line_no: int,
     raw: dict,
-    catalog: list[matching.ProductRow],
-    aliases: dict[str, int],
-) -> dict | None:
+    catalog: List[matching.ProductRow],
+    aliases: Dict[str, int],
+) -> Optional[dict]:
     """把模型返回的一行明细整理成可入库的字段，并给出商品候选。"""
     name = str(raw.get("name") or "").strip()
     sku = str(raw.get("sku") or "").strip()
@@ -358,7 +359,7 @@ def _normalize_item(
     }
 
 
-def _prepare_image(data: bytes) -> tuple[bytes, str, int, int]:
+def _prepare_image(data: bytes) -> Tuple[bytes, str, int, int]:
     """按 EXIF 转正、限制最长边并重编码为 JPEG，返回 (字节, MIME, 宽, 高)。"""
     if not data:
         raise HTTPException(status_code=400, detail="图片内容为空")
@@ -464,7 +465,7 @@ def _status_detail(status_code: int, text: str) -> str:
     return f"视觉模型调用失败（HTTP {status_code}）：{snippet}"
 
 
-def _join_text(texts: list[str]) -> str:
+def _join_text(texts: List[str]) -> str:
     parts = []
     for index, text in enumerate(texts, start=1):
         body = str(text or "").strip()
@@ -473,7 +474,7 @@ def _join_text(texts: list[str]) -> str:
     return "\n\n".join(parts)[:4000]
 
 
-def _parse_json(text: str) -> dict | None:
+def _parse_json(text: str) -> Optional[dict]:
     """从模型输出里取出 JSON：容忍代码块、前后废话、中文引号与尾逗号。"""
     cleaned = str(text or "").strip()
     if not cleaned:
@@ -547,7 +548,7 @@ def _normalize_date(value: str) -> str:
 
 # ---- 旧接口兼容：测试与历史调用使用这两个函数 ----
 
-def _match_product(db: Session, sku: str, name: str) -> Product | None:
+def _match_product(db: Session, sku: str, name: str) -> Optional[Product]:
     """按 SKU/名称匹配商品，返回最相似的一个（用于旧调用）。"""
     catalog = matching.load_catalog(db)
     candidates = matching.suggest_products(
@@ -558,7 +559,7 @@ def _match_product(db: Session, sku: str, name: str) -> Product | None:
     return db.get(Product, candidates[0]["product_id"])
 
 
-def _match_supplier(db: Session, name: str) -> Supplier | None:
+def _match_supplier(db: Session, name: str) -> Optional[Supplier]:
     """按名称匹配供应商，返回最相似的一个（用于旧调用）。"""
     rows = matching.load_partners(db, "supplier")
     candidates = matching.suggest_partners(
@@ -569,7 +570,7 @@ def _match_supplier(db: Session, name: str) -> Supplier | None:
     return db.get(Supplier, candidates[0]["id"])
 
 
-def _match_customer(db: Session, name: str) -> Customer | None:
+def _match_customer(db: Session, name: str) -> Optional[Customer]:
     """按名称匹配客户，返回最相似的一个（用于旧调用）。"""
     rows = matching.load_partners(db, "customer")
     candidates = matching.suggest_partners(

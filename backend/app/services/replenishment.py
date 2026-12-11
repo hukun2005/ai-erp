@@ -6,6 +6,9 @@
 这个模块独立于 ai_service，避免「工具层 → ai_service → 工具层」的循环导入，
 同时保证规则引擎、`/api/ai/replenishment` 接口和 AI 工具拿到的是同一份结果。
 """
+from __future__ import annotations
+from typing import List
+
 import math
 
 from sqlalchemy import func, select
@@ -15,7 +18,7 @@ from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier
 from . import analytics
 
 
-def get_replenishment(db: Session, lead_time: int = 15) -> list[dict]:
+def get_replenishment(db: Session, lead_time: int = 15) -> List[dict]:
     """按近 30 天日均销量测算每个商品的建议补货量与建议供应商。
 
     lead_time 为采购周期（天）：可支撑天数低于该周期、或库存跌破安全线时才建议补货。

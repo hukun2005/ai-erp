@@ -5,6 +5,9 @@
    `opening_balances`，由应收应付账龄与对账单期初读取；
 2. 期末导出按期间过滤，一个 Excel 多 Sheet 交付，行列顺序固定，方便会计归档。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional, Set, Tuple
+
 import os
 import tempfile
 from datetime import date, datetime
@@ -181,8 +184,8 @@ def import_products(db: Session, content: bytes, user: User, dry_run: bool = Fal
     existing = set(db.scalars(select(Product.sku)).all())
     created = 0
     skipped = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
+    errors: List[dict] = []
+    seen: Set[str] = set()
 
     for row in rows:
         line = row["_row"]
@@ -247,8 +250,8 @@ def import_customers(db: Session, content: bytes, user: User, dry_run: bool = Fa
     created = 0
     updated = 0
     skipped = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
+    errors: List[dict] = []
+    seen: Set[str] = set()
 
     for row in rows:
         line = row["_row"]
@@ -320,8 +323,8 @@ def import_suppliers(db: Session, content: bytes, user: User, dry_run: bool = Fa
     created = 0
     updated = 0
     skipped = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
+    errors: List[dict] = []
+    seen: Set[str] = set()
 
     for row in rows:
         line = row["_row"]
@@ -381,7 +384,7 @@ def import_suppliers(db: Session, content: bytes, user: User, dry_run: bool = Fa
 # ---------------- 期末导出 ----------------
 
 
-def _write(wb: Workbook, title: str, columns: list[str], rows, widths: list[int]) -> int:
+def _write(wb: Workbook, title: str, columns: List[str], rows, widths: List[int]) -> int:
     """向 write_only 工作簿写一个 Sheet；rows 传入可迭代对象即可逐行落盘。"""
     sheet = wb.create_sheet(title)
     sheet.append(columns)
@@ -396,11 +399,11 @@ def _write(wb: Workbook, title: str, columns: list[str], rows, widths: list[int]
     return count
 
 
-def _dt(value: datetime | None) -> str:
+def _dt(value: Optional[datetime]) -> str:
     return value.strftime("%Y-%m-%d %H:%M") if value else ""
 
 
-def _money(value: float | None) -> float:
+def _money(value: Optional[float]) -> float:
     return round(float(value or 0), 2)
 
 
@@ -411,7 +414,7 @@ def build_export(db: Session, start: datetime, end_exclusive: datetime) -> str:
     把整个工作簿对象塞进内存。
     """
     wb = Workbook(write_only=True)
-    counts: dict[str, int] = {}
+    counts: Dict[str, int] = {}
 
     products = db.scalars(select(Product).order_by(Product.sku)).all()
     counts["商品"] = _write(
@@ -870,7 +873,7 @@ def overview(db: Session) -> dict:
     }
 
 
-def template_for(dataset: str) -> tuple[list[str], list[list], str]:
+def template_for(dataset: str) -> Tuple[List[str], List[list], str]:
     templates = {
         "products": (PRODUCT_COLUMNS, PRODUCT_SAMPLE, "商品导入"),
         "customers": (CUSTOMER_COLUMNS, CUSTOMER_SAMPLE, "客户导入"),
@@ -881,7 +884,7 @@ def template_for(dataset: str) -> tuple[list[str], list[list], str]:
     return templates[dataset]
 
 
-def build_error_report_bytes(dataset: str, errors: list[dict]) -> bytes:
+def build_error_report_bytes(dataset: str, errors: List[dict]) -> bytes:
     """把导入前校验的错误行导出为 xlsx：行号 + 原始数据 + 原因。"""
     columns, _, _ = template_for(dataset)
     return build_error_report(errors, columns)

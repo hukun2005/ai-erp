@@ -3,6 +3,9 @@
 以采购订单为枢纽，汇总：采购数量/金额/税额、入库数量/金额、进项发票金额/税额，
 逐单比对数量、单价、税额、金额差异并预警；缺入库单/进项发票也作为差异标出。
 """
+from __future__ import annotations
+from typing import List, Tuple
+
 from sqlalchemy.orm import Session
 
 from ..models import InboundOrder, Invoice, PurchaseOrder
@@ -11,7 +14,7 @@ PO_STATUS = ("received", "ordered")  # 需要三单匹配的在途/已入库采�
 INBOUND_OK = ("confirmed",)
 
 
-def _split_tax(gross: float, rate: float) -> tuple[float, float]:
+def _split_tax(gross: float, rate: float) -> Tuple[float, float]:
     rate = float(rate or 0)
     gross = float(gross or 0)
     if rate <= 0 or gross <= 0:
@@ -28,7 +31,7 @@ def _avg_price(items) -> float:
 
 
 def three_way_match(db: Session) -> dict:
-    rows: list[dict] = []
+    rows: List[dict] = []
     pos = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(PO_STATUS)).order_by(PurchaseOrder.id.desc()).all()
 
     for po in pos:
@@ -59,7 +62,7 @@ def three_way_match(db: Session) -> dict:
         inv_amount = round(sum(float(i.total_amount or 0) for i in invoices), 2)
         inv_tax = round(sum(float(i.tax_amount or 0) for i in invoices), 2)
 
-        diffs: list[dict] = []
+        diffs: List[dict] = []
 
         if inbounds and inb_qty != po_qty:
             diffs.append({"field": "数量", "detail": f"采购 {po_qty} / 入库 {inb_qty}（差 {inb_qty - po_qty}）"})

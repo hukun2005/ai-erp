@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import List, Optional, Set
+
 from datetime import datetime
 from urllib.parse import quote
 
@@ -94,7 +97,7 @@ def scan_product(
     return data
 
 
-def _ensure_barcode_free(db: Session, barcode: str, exclude_id: int | None = None) -> None:
+def _ensure_barcode_free(db: Session, barcode: str, exclude_id: Optional[int] = None) -> None:
     """条码用于扫码录单，重复会导致扫出两个商品，建档/改档时挡住。"""
     text = (barcode or "").strip()
     if not text:
@@ -232,8 +235,8 @@ def import_products(
     existing = set(db.scalars(select(Product.sku)).all())
     created = 0
     skipped = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
+    errors: List[dict] = []
+    seen: Set[str] = set()
 
     for row in rows:
         line = row["_row"]

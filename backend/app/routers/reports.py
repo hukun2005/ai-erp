@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Tuple
+
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -24,7 +27,7 @@ from .production import serialize_order
 router = APIRouter(prefix="/api/reports", tags=["报表中心"])
 
 
-def _range(start: str, end: str) -> tuple[datetime, datetime, str, str]:
+def _range(start: str, end: str) -> Tuple[datetime, datetime, str, str]:
     today = datetime.now().date()
     if not end:
         end = today.strftime("%Y-%m-%d")

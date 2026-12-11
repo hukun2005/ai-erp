@@ -1,11 +1,23 @@
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
 from ..deps import require_perm
-from ..models import Customer, PurchaseOrder, PurchaseReturn, SalesOrder, SalesReturn, Supplier, User
+from ..models import (
+    Customer,
+    PurchaseOrder,
+    PurchaseReturn,
+    PurchaseReturnItem,
+    SalesOrder,
+    SalesReturn,
+    SalesReturnItem,
+    Supplier,
+    User,
+)
 from ..schemas import PurchaseReturnCreate, SalesReturnCreate, StatusUpdate
 from ..scoping import apply_owner_scope, ensure_owner
 from ..services import approval_flow, approvals
@@ -39,7 +51,16 @@ def list_sales_returns(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("return:view")),
 ):
-    stmt = select(SalesReturn).join(Customer)
+    stmt = (
+        select(SalesReturn)
+        .options(
+            selectinload(SalesReturn.customer),
+            selectinload(SalesReturn.order),
+            selectinload(SalesReturn.warehouse),
+            selectinload(SalesReturn.items).selectinload(SalesReturnItem.product),
+        )
+        .join(Customer)
+    )
     stmt = apply_owner_scope(stmt, SalesReturn.created_by, user)
     if keyword:
         like = f"%{keyword}%"
@@ -208,7 +229,16 @@ def list_purchase_returns(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("return:view")),
 ):
-    stmt = select(PurchaseReturn).join(Supplier)
+    stmt = (
+        select(PurchaseReturn)
+        .options(
+            selectinload(PurchaseReturn.supplier),
+            selectinload(PurchaseReturn.order),
+            selectinload(PurchaseReturn.warehouse),
+            selectinload(PurchaseReturn.items).selectinload(PurchaseReturnItem.product),
+        )
+        .join(Supplier)
+    )
     stmt = apply_owner_scope(stmt, PurchaseReturn.created_by, user)
     if keyword:
         like = f"%{keyword}%"

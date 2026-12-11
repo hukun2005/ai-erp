@@ -9,6 +9,9 @@
 
 未上传模板（或模板文件丢失）时，使用本模块内置的默认版式，保证打印始终可用。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 import re
 from copy import deepcopy
 from io import BytesIO
@@ -38,7 +41,7 @@ def money(value) -> str:
     return f"{float(value or 0):,.2f}"
 
 
-def pick_word_template(db: Session, doc_type: str, template_id: int | None = None) -> DocumentTemplate | None:
+def pick_word_template(db: Session, doc_type: str, template_id: Optional[int] = None) -> Optional[DocumentTemplate]:
     """优先用指定模板；否则用该类单据默认且已上传 Word 文件的模板。"""
     if template_id:
         tpl = db.get(DocumentTemplate, template_id)
@@ -64,9 +67,9 @@ def docx_response(data: bytes, filename: str) -> StreamingResponse:
 def build_docx_download(
     db: Session,
     doc_type: str,
-    template_id: int | None,
+    template_id: Optional[int],
     values: dict,
-    items: list[dict],
+    items: List[dict],
     default_builder,
     default_title: str,
     doc_no: str,

@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
@@ -84,7 +86,14 @@ def list_quotes(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("quote:view")),
 ):
-    stmt = select(Quotation).join(Customer, Customer.id == Quotation.customer_id)
+    stmt = (
+        select(Quotation)
+        .options(
+            selectinload(Quotation.customer),
+            selectinload(Quotation.items).selectinload(QuotationItem.product),
+        )
+        .join(Customer, Customer.id == Quotation.customer_id)
+    )
     stmt = apply_owner_scope(stmt, Quotation.created_by, user)
     if keyword:
         like = f"%{keyword}%"

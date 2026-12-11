@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -6,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
-from ..deps import require_perm
+from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrder, PurchaseOrderItem, PurchaseRequisition, PurchaseRequisitionItem, User
+from ..permissions import has_permission
 from ..schemas import RequisitionAction, RequisitionConvert, RequisitionCreate, RequisitionUpdate
 from ..services import approval_flow, approvals
 from ..utils import gen_order_no
@@ -56,12 +59,17 @@ def _get(db: Session, req_id: int) -> PurchaseRequisition:
 
 def _apply_items(db: Session, req: PurchaseRequisition, items) -> None:
     req.items.clear()
+    product_ids = [
+        entry.get("product_id") if isinstance(entry, dict) else entry.product_id
+        for entry in items
+    ]
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(product_ids))).all()}
     for entry in items:
         product_id = entry.get("product_id") if isinstance(entry, dict) else entry.product_id
         quantity = entry.get("quantity") if isinstance(entry, dict) else entry.quantity
         est_price = entry.get("est_price") if isinstance(entry, dict) else entry.est_price
         remark = entry.get("remark", "") if isinstance(entry, dict) else entry.remark
-        product = db.get(Product, product_id)
+        product = products.get(product_id)
         if not product:
             raise HTTPException(status_code=400, detail=f"商品 {product_id} 不存在")
         req.items.append(
@@ -165,14 +173,17 @@ def change_status(
     req_id: int,
     payload: RequisitionAction,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("requisition:view")),
+    user: User = Depends(get_current_user),
 ):
     req = _get(db, req_id)
     action = payload.action
+    # 提交 / 取消属于申请人的管理动作；审批 / 驳回由 perform_approval / ensure_level_permission 内部校验
+    if action in ("submit", "cancel") and not has_permission(user.role, "requisition:manage"):
+        raise HTTPException(status_code=403, detail="当前角色无此操作权限（requisition:manage）")
     req.total_amount = _total(req)  # approval_flow 按金额匹配审批规则
     if action == "submit":
-        if req.status != "draft":
-            raise HTTPException(status_code=400, detail="只有草稿申请可以提交")
+        if req.status not in ("draft", "rejected"):
+            raise HTTPException(status_code=400, detail="只有草稿或已驳回的申请可以提交")
         req.approval_required = approval_flow.required_levels(
             db, "requisition", req.total_amount, approval_flow.context_for(db, "requisition", req)
         )
@@ -226,8 +237,6 @@ def _total(req: PurchaseRequisition) -> float:
 
 
 def _can_approve(user: User) -> bool:
-    from ..permissions import has_permission
-
     return has_permission(user.role, "purchase:approve") or has_permission(user.role, "requisition:manage")
 
 

@@ -3,6 +3,9 @@
 安全顺序固定为「工具存在 → 角色有权限 → 参数合法 → 执行」：
 无权限的请求在参数校验之前就被拒绝，避免该接口被当成数据结构探测工具。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional
+
 import logging
 
 from pydantic import ValidationError
@@ -13,7 +16,7 @@ from .base import Tool, ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
 
-TOOLS: dict[str, Tool] = {}
+TOOLS: Dict[str, Tool] = {}
 
 
 def register(tool: Tool) -> Tool:
@@ -24,7 +27,7 @@ def register(tool: Tool) -> Tool:
     return tool
 
 
-def available_tools(role: str) -> list[Tool]:
+def available_tools(role: str) -> List[Tool]:
     """返回该角色可用的工具，供前端提示与模型 tool 列表使用。"""
     return [tool for tool in TOOLS.values() if has_permission(role, tool.required_perm)]
 
@@ -50,7 +53,7 @@ def _row_count(data) -> int:
     return 1
 
 
-def execute(name: str, raw_args: dict | None, ctx: ToolContext) -> ToolResult:
+def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult:
     """执行一个工具并写审计日志。
 
     工具内部抛出的异常不会向上传播：对话链路不应因为一次查询失败而中断，

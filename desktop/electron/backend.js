@@ -7,6 +7,7 @@ const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
 
+const { request } = require('./request')
 const log = require('./logger')
 const { dataDir } = require('./config')
 
@@ -131,8 +132,8 @@ async function waitForHealth(port, timeoutMs = 90000) {
       throw new Error(`后端进程已退出（code=${child.exitCode}）`)
     }
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
-        signal: AbortSignal.timeout(2500)
+      const response = await request(`http://127.0.0.1:${port}/api/health`, {
+        timeoutMs: 2500
       })
       if (response.ok) {
         const health = await response.json()

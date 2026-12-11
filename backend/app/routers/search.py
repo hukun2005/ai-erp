@@ -3,6 +3,9 @@
 只返回当前角色有权查看的类别，并按数据范围过滤，
 搜索结果里的 path/query 可以直接被前端拿去跳转，不需要前端再猜路由。
 """
+from __future__ import annotations
+from typing import List
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -49,9 +52,9 @@ def global_search(
     like = f"%{keyword}%"
     role = user.role
     owner = user.username if own_scope(role) else None
-    groups: list[dict] = []
+    groups: List[dict] = []
 
-    def add(key: str, title: str, icon: str, items: list[dict]) -> None:
+    def add(key: str, title: str, icon: str, items: List[dict]) -> None:
         if items:
             groups.append({"key": key, "title": title, "icon": icon, "items": items})
 

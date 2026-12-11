@@ -1,9 +1,12 @@
+from __future__ import annotations
+from typing import List, Optional, Tuple
+
 import math
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
@@ -120,7 +123,7 @@ def _get(db: Session, order_id: int) -> ProductionOrder:
     return order
 
 
-def _active_bom(db: Session, product_id: int) -> BillOfMaterials | None:
+def _active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
     return db.scalar(
         select(BillOfMaterials)
         .where(BillOfMaterials.product_id == product_id)
@@ -147,7 +150,18 @@ def list_orders(
     db: Session = Depends(get_db),
     _: User = Depends(require_perm("production:view")),
 ):
-    stmt = select(ProductionOrder).join(Product, Product.id == ProductionOrder.product_id)
+    stmt = (
+        select(ProductionOrder)
+        .options(
+            selectinload(ProductionOrder.product),
+            selectinload(ProductionOrder.bom),
+            selectinload(ProductionOrder.warehouse),
+            selectinload(ProductionOrder.materials).selectinload(ProductionMaterial.product),
+            selectinload(ProductionOrder.processes),
+            selectinload(ProductionOrder.expenses),
+        )
+        .join(Product, Product.id == ProductionOrder.product_id)
+    )
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(ProductionOrder.order_no.like(like), Product.name.like(like)))
@@ -339,7 +353,7 @@ def issue_materials(
         raise HTTPException(status_code=400, detail="领料仓库不存在")
 
     targets = {item.product_id: item for item in order.materials}
-    requests: list[tuple[ProductionMaterial, int]] = []
+    requests: List[Tuple[ProductionMaterial, int]] = []
     if payload.items:
         for entry in payload.items:
             material = targets.get(entry.product_id)

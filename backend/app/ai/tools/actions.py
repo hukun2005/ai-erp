@@ -4,6 +4,9 @@
 走已有的 POST /api/sales-orders 接口完成。这样即使模型被诱导，
 也不可能凭空生成一张订单。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -17,14 +20,14 @@ from .registry import register
 class ProposalItem(BaseModel):
     product: str = Field(..., min_length=1, max_length=50, description="商品名称或 SKU，支持模糊匹配")
     quantity: int = Field(..., ge=1, le=100000, description="数量")
-    unit_price: float | None = Field(
+    unit_price: Optional[float] = Field(
         None, ge=0, description="指定单价；留空则取该客户最近成交价，再退回商品售价"
     )
 
 
 class ProposeSalesOrderParams(BaseModel):
     customer: str = Field(..., min_length=1, max_length=50, description="客户名称关键字")
-    items: list[ProposalItem] = Field(..., min_length=1, max_length=50, description="订单明细")
+    items: List[ProposalItem] = Field(..., min_length=1, max_length=50, description="订单明细")
     remark: str = Field("", max_length=200, description="备注，例如交期要求")
 
 
@@ -40,7 +43,7 @@ def _resolve_customer(db, keyword: str, user):
     return None
 
 
-def _resolve_product(db, keyword: str) -> Product | None:
+def _resolve_product(db, keyword: str) -> Optional[Product]:
     """SKU 精确优先，再按名称模糊匹配。"""
     product = db.scalar(select(Product).where(Product.sku == keyword))
     if product:
@@ -50,7 +53,7 @@ def _resolve_product(db, keyword: str) -> Product | None:
     ).first()
 
 
-def _last_deal_price(db, customer_id: int, product_id: int, user) -> float | None:
+def _last_deal_price(db, customer_id: int, product_id: int, user) -> Optional[float]:
     """该客户最近一次的成交单价，用于「按上次价格开单」。"""
     stmt = (
         select(SalesOrderItem.unit_price)
@@ -80,9 +83,9 @@ def _propose_sales_order(ctx: ToolContext, params: ProposeSalesOrderParams) -> d
         .where(SalesOrder.status == "confirmed")
     ) or 0
 
-    rows: list[dict] = []
-    draft_items: list[dict] = []
-    warnings: list[str] = []
+    rows: List[dict] = []
+    draft_items: List[dict] = []
+    warnings: List[str] = []
     total = 0.0
 
     for raw in params.items:

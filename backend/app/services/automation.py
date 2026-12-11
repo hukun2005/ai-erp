@@ -7,6 +7,9 @@
 触发条件与动作都登记在下面的注册表里，前端据此动态渲染表单；
 新增一类规则只要加一个求值函数和一个执行函数，不用改表结构。
 """
+from __future__ import annotations
+from typing import Dict, List
+
 import logging
 import math
 from datetime import datetime
@@ -60,7 +63,7 @@ def _product_hit(product: Product) -> dict:
     }
 
 
-def _eval_stock_below_safety(db: Session, config: dict) -> list[dict]:
+def _eval_stock_below_safety(db: Session, config: dict) -> List[dict]:
     rows = db.scalars(
         select(Product)
         .where(Product.is_active == True)  # noqa: E712
@@ -70,7 +73,7 @@ def _eval_stock_below_safety(db: Session, config: dict) -> list[dict]:
     return [_product_hit(p) for p in rows]
 
 
-def _eval_stock_out(db: Session, config: dict) -> list[dict]:
+def _eval_stock_out(db: Session, config: dict) -> List[dict]:
     rows = db.scalars(
         select(Product)
         .where(Product.is_active == True)  # noqa: E712
@@ -80,7 +83,7 @@ def _eval_stock_out(db: Session, config: dict) -> list[dict]:
     return [_product_hit(p) for p in rows]
 
 
-def _eval_receivable_overdue(db: Session, config: dict) -> list[dict]:
+def _eval_receivable_overdue(db: Session, config: dict) -> List[dict]:
     days = _int_config(config, "days", 30, 1, 365)
     items = []
     for row in receivables.customer_receivables(db):
@@ -100,7 +103,7 @@ def _eval_receivable_overdue(db: Session, config: dict) -> list[dict]:
     return items
 
 
-def _eval_customer_inactive(db: Session, config: dict) -> list[dict]:
+def _eval_customer_inactive(db: Session, config: dict) -> List[dict]:
     days = _int_config(config, "days", 45, 1, 365)
     items = []
     for row in analytics.customer_stats(db, 90):
@@ -123,19 +126,19 @@ def _eval_customer_inactive(db: Session, config: dict) -> list[dict]:
 
 
 # ---------------- 动作 ----------------
-def _last_supplier_map(db: Session) -> dict[int, int]:
+def _last_supplier_map(db: Session) -> Dict[int, int]:
     rows = db.execute(
         select(PurchaseOrderItem.product_id, PurchaseOrder.supplier_id)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.order_id)
         .order_by(PurchaseOrder.id.desc())
     ).all()
-    result: dict[int, int] = {}
+    result: Dict[int, int] = {}
     for product_id, supplier_id in rows:
         result.setdefault(int(product_id), int(supplier_id))
     return result
 
 
-def _plan_purchase(db: Session, hits: list[dict], config: dict) -> dict:
+def _plan_purchase(db: Session, hits: List[dict], config: dict) -> dict:
     """把命中商品折算成「按供应商分组」的补货计划，不写库。"""
     product_ids = [int(hit["id"]) for hit in hits if hit.get("type") == "product"]
     if not product_ids:
@@ -156,8 +159,8 @@ def _plan_purchase(db: Session, hits: list[dict], config: dict) -> dict:
     suppliers = {s.id: s for s in db.scalars(select(Supplier)).all()}
     by_category = {s.supply_category: s.id for s in suppliers.values() if s.supply_category}
 
-    groups: dict[int, list[dict]] = {}
-    skipped: list[str] = []
+    groups: Dict[int, List[dict]] = {}
+    skipped: List[str] = []
     for product_id in product_ids:
         product = products.get(product_id)
         if product is None:
@@ -191,7 +194,7 @@ def _plan_purchase(db: Session, hits: list[dict], config: dict) -> dict:
     }
 
 
-def _preview_purchase(db: Session, rule: AutomationRule, hits: list[dict]) -> dict:
+def _preview_purchase(db: Session, rule: AutomationRule, hits: List[dict]) -> dict:
     plan = _plan_purchase(db, hits, rule.action_config or {})
     suppliers = {s.id: s.name for s in db.scalars(select(Supplier)).all()}
     return {
@@ -210,7 +213,7 @@ def _preview_purchase(db: Session, rule: AutomationRule, hits: list[dict]) -> di
 
 
 def _act_create_purchase_draft(
-    db: Session, rule: AutomationRule, hits: list[dict], config: dict, operator: str
+    db: Session, rule: AutomationRule, hits: List[dict], config: dict, operator: str
 ) -> dict:
     plan = _plan_purchase(db, hits, config)
     if not plan["groups"]:
@@ -251,7 +254,7 @@ def _act_create_purchase_draft(
 
 
 def _act_notify_feishu(
-    db: Session, rule: AutomationRule, hits: list[dict], config: dict, operator: str
+    db: Session, rule: AutomationRule, hits: List[dict], config: dict, operator: str
 ) -> dict:
     cfg = notify_config.effective(db)
     if not notify_config.ready(cfg):
@@ -273,7 +276,7 @@ def _act_notify_feishu(
 
 
 # ---------------- 注册表 ----------------
-TRIGGERS: dict[str, dict] = {
+TRIGGERS: Dict[str, dict] = {
     "stock_below_safety": {
         "label": "库存低于安全线",
         "description": "在售商品的当前库存 ≤ 安全库存，按缺口从大到小排序",
@@ -304,7 +307,7 @@ TRIGGERS: dict[str, dict] = {
     },
 }
 
-ACTIONS: dict[str, dict] = {
+ACTIONS: Dict[str, dict] = {
     "create_purchase_draft": {
         "label": "生成采购草稿",
         "description": "按供应商聚合生成草稿采购单，已在未完成采购单里的商品自动跳过",
@@ -351,7 +354,7 @@ def _record(
     rule: AutomationRule,
     status: str,
     summary: str,
-    hits: list[dict],
+    hits: List[dict],
     payload: dict,
     dry_run: bool,
 ) -> dict:
@@ -442,7 +445,7 @@ def run_rule(db: Session, rule: AutomationRule, *, dry_run: bool = False, operat
     return _record(db, rule, status, summary, hits, payload, False)
 
 
-def run_due(db: Session, operator: str = "系统") -> list[dict]:
+def run_due(db: Session, operator: str = "系统") -> List[dict]:
     """调度器入口：按冷却时间挑出到期规则并执行。"""
     rules = db.scalars(
         select(AutomationRule).where(AutomationRule.enabled == True).order_by(AutomationRule.id)  # noqa: E712

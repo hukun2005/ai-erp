@@ -3,6 +3,9 @@
 销售单、采购单等台账页面的筛选口径必须一致：日期按「自然日闭区间」比较，
 金额按区间比较，排序只允许白名单字段——避免前端任意传字段导致全表扫描。
 """
+from __future__ import annotations
+from typing import List, Optional
+
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
@@ -20,7 +23,7 @@ SORT_OPTIONS = {
 DEFAULT_SORT = "created_desc"
 
 
-def parse_day(value: str, label: str) -> datetime | None:
+def parse_day(value: str, label: str) -> Optional[datetime]:
     """把 YYYY-MM-DD（也接受带时间的 ISO）解析成当天 00:00。"""
     text = (value or "").strip()
     if not text:
@@ -49,8 +52,8 @@ def apply_common_filters(
     *,
     start_date: str = "",
     end_date: str = "",
-    amount_min: float | None = None,
-    amount_max: float | None = None,
+    amount_min: Optional[float] = None,
+    amount_max: Optional[float] = None,
     created_by: str = "",
 ) -> Select:
     """按单据日期区间、金额区间与制单人过滤；所有条件可叠加。"""
@@ -83,6 +86,6 @@ def apply_sort(stmt: Select, model, sort: str) -> Select:
     return stmt.order_by(builder(model), model.id.desc())
 
 
-def options_payload() -> list[dict]:
+def options_payload() -> List[dict]:
     """给前端下拉框用的排序选项。"""
     return [{"value": key, "label": label} for key, (label, _) in SORT_OPTIONS.items()]

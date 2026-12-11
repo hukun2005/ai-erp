@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,10 +35,10 @@ class UserOut(ORMBase):
     full_name: str
     role: str
     role_name: str = ""
-    permissions: list[str] = []
+    permissions: List[str] = []
     data_scope: str = "all"
     data_scope_name: str = "全部数据"
-    ai_prompts: list[str] = []
+    ai_prompts: List[str] = []
 
 
 class UserCreate(BaseModel):
@@ -168,7 +170,7 @@ class TransferIn(BaseModel):
     from_warehouse_id: int
     to_warehouse_id: int
     remark: str = ""
-    items: list[TransferItemIn] = Field(min_length=1, max_length=50)
+    items: List[TransferItemIn] = Field(min_length=1, max_length=50)
 
 
 class TransferActionIn(BaseModel):
@@ -190,6 +192,7 @@ class ProductBase(BaseModel):
     stock_qty: int = 0
     safety_stock: int = 0
     is_active: bool = True
+    batch_managed: bool = False
 
 
 class ProductCreate(ProductBase):
@@ -220,6 +223,7 @@ class ProductUpdate(BaseModel):
     stock_qty: Optional[int] = None
     safety_stock: Optional[int] = None
     is_active: Optional[bool] = None
+    batch_managed: Optional[bool] = None
 
 
 class ProductOut(ORMBase):
@@ -237,7 +241,19 @@ class ProductOut(ORMBase):
     stock_qty: int
     safety_stock: int
     is_active: bool
+    batch_managed: bool = False
     created_at: datetime
+
+
+class SystemSettingIn(BaseModel):
+    cost_method: Literal["moving_average", "fifo"] = "moving_average"
+
+
+class SystemSettingOut(BaseModel):
+    cost_method: str
+    cost_method_label: str
+    updated_by: str = ""
+    updated_at: Optional[datetime] = None
 
 
 # ---------- 客户 ----------
@@ -345,11 +361,11 @@ class SalesOrderCreate(BaseModel):
     remark: str = ""
     photo_path: str = ""
     photo_name: str = ""
-    photo_paths: list[PhotoPage] = []
+    photo_paths: List[PhotoPage] = []
     ocr_status: str = "manual"
     ocr_raw: str = ""
     raw_customer_name: str = ""
-    items: list[OrderItemIn]
+    items: List[OrderItemIn]
 
 
 class SalesOrderUpdate(BaseModel):
@@ -362,11 +378,11 @@ class SalesOrderUpdate(BaseModel):
     remark: Optional[str] = None
     photo_path: Optional[str] = None
     photo_name: Optional[str] = None
-    photo_paths: Optional[list[PhotoPage]] = None
+    photo_paths: Optional[List[PhotoPage]] = None
     ocr_status: Optional[str] = None
     ocr_raw: Optional[str] = None
     raw_customer_name: Optional[str] = None
-    items: Optional[list[OrderItemIn]] = None
+    items: Optional[List[OrderItemIn]] = None
 
 
 class SalesOrderOut(ORMBase):
@@ -382,11 +398,11 @@ class SalesOrderOut(ORMBase):
     remark: str
     photo_path: str = ""
     photo_name: str = ""
-    photo_paths: list[PhotoPage] = []
+    photo_paths: List[PhotoPage] = []
     ocr_status: str = ""
     ocr_raw: str = ""
     created_by: str
-    items: list[OrderItemOut] = []
+    items: List[OrderItemOut] = []
 
 
 class StatusUpdate(BaseModel):
@@ -404,11 +420,11 @@ class PurchaseOrderCreate(BaseModel):
     remark: str = ""
     photo_path: str = ""
     photo_name: str = ""
-    photo_paths: list[PhotoPage] = []
+    photo_paths: List[PhotoPage] = []
     ocr_status: str = "manual"
     ocr_raw: str = ""
     raw_supplier_name: str = ""
-    items: list[OrderItemIn]
+    items: List[OrderItemIn]
 
 
 class PurchaseOrderOut(ORMBase):
@@ -423,11 +439,11 @@ class PurchaseOrderOut(ORMBase):
     remark: str
     photo_path: str = ""
     photo_name: str = ""
-    photo_paths: list[PhotoPage] = []
+    photo_paths: List[PhotoPage] = []
     ocr_status: str = ""
     ocr_raw: str = ""
     created_by: str
-    items: list[OrderItemOut] = []
+    items: List[OrderItemOut] = []
 
 
 class PurchaseOrderUpdate(BaseModel):
@@ -439,11 +455,11 @@ class PurchaseOrderUpdate(BaseModel):
     remark: Optional[str] = None
     photo_path: Optional[str] = None
     photo_name: Optional[str] = None
-    photo_paths: Optional[list[PhotoPage]] = None
+    photo_paths: Optional[List[PhotoPage]] = None
     ocr_status: Optional[str] = None
     ocr_raw: Optional[str] = None
     raw_supplier_name: Optional[str] = None
-    items: Optional[list[OrderItemIn]] = None
+    items: Optional[List[OrderItemIn]] = None
 
 
 # ---------- AI ----------
@@ -454,14 +470,14 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str
-    history: list[ChatMessage] = []
+    history: List[ChatMessage] = []
 
 
 class ChatResponse(BaseModel):
     answer: str
     source: str = "rule"  # rule / llm
-    data: list[dict] = []
-    tools_used: list[str] = []  # 本次回答调用的工具名，用于展示数据来源
+    data: List[dict] = []
+    tools_used: List[str] = []  # 本次回答调用的工具名，用于展示数据来源
     draft: Optional[dict] = None  # 开单预览：前端据此渲染「确认建单」卡片，AI 不自动提交
 
 
@@ -482,7 +498,7 @@ class PaymentCreate(BaseModel):
     reference: str = ""  # 银行流水号/回单号，便于对方查账
     remark: str = ""
     # 留空则按「先进先出」自动核销到未结清订单
-    allocations: list[PaymentAllocationIn] = []
+    allocations: List[PaymentAllocationIn] = []
 
 
 class PaymentOut(BaseModel):
@@ -497,7 +513,7 @@ class PaymentOut(BaseModel):
     remark: str
     status: str
     created_by: str
-    allocations: list[dict] = []
+    allocations: List[dict] = []
 
 
 class StatementCreate(BaseModel):
@@ -518,14 +534,14 @@ class SalesReturnCreate(BaseModel):
     reason: str = ""
     warehouse_id: Optional[int] = None  # 不传则落到退货仓/默认仓
     location_id: Optional[int] = None
-    items: list[ReturnItemIn]
+    items: List[ReturnItemIn]
 
 
 class PurchaseReturnCreate(BaseModel):
     order_id: int
     reason: str = ""
     warehouse_id: Optional[int] = None  # 退货出库仓；不传则默认仓
-    items: list[ReturnItemIn]
+    items: List[ReturnItemIn]
 
 
 class ReturnItemOut(ORMBase):
@@ -553,7 +569,7 @@ class ReturnOrderOut(BaseModel):
     created_by: str
     created_at: datetime
     confirmed_at: Optional[datetime] = None
-    items: list[ReturnItemOut] = []
+    items: List[ReturnItemOut] = []
 
 
 # ---------- 审批 ----------
@@ -592,7 +608,7 @@ class StocktakeItemUpdate(BaseModel):
 
 
 class StocktakeSave(BaseModel):
-    items: list[StocktakeItemUpdate]
+    items: List[StocktakeItemUpdate]
 
 
 class StocktakeAction(BaseModel):
@@ -625,7 +641,7 @@ class StocktakeOut(BaseModel):
     completed_at: Optional[datetime] = None
     diff_count: int = 0
     diff_quantity: int = 0
-    items: list[StocktakeItemOut] = []
+    items: List[StocktakeItemOut] = []
 
 
 # ---------- 应付与供应商对账 ----------
@@ -642,7 +658,7 @@ class SupplierPaymentCreate(BaseModel):
     reference: str = ""
     remark: str = ""
     # 留空则按「先进先出」自动核销到未结清入库单
-    allocations: list[SupplierPaymentAllocationIn] = []
+    allocations: List[SupplierPaymentAllocationIn] = []
 
 
 class SupplierPaymentOut(BaseModel):
@@ -658,7 +674,7 @@ class SupplierPaymentOut(BaseModel):
     status: str
     void_reason: str = ""
     created_by: str
-    allocations: list[dict] = []
+    allocations: List[dict] = []
 
 
 class SupplierStatementCreate(BaseModel):
@@ -723,11 +739,11 @@ class InboundCreate(BaseModel):
     remark: str = ""
     photo_path: str = ""
     photo_name: str = ""
-    photo_paths: list[PhotoPage] = []
+    photo_paths: List[PhotoPage] = []
     ocr_status: str = "manual"
     ocr_raw: str = ""
     raw_supplier_name: str = ""
-    items: list[InboundItemIn]
+    items: List[InboundItemIn]
 
 
 class InboundAction(BaseModel):
@@ -764,14 +780,14 @@ class InboundOut(ORMBase):
     remark: str
     photo_path: str = ""
     photo_name: str = ""
-    photo_paths: list[PhotoPage] = []
+    photo_paths: List[PhotoPage] = []
     ocr_status: str = ""
     ocr_raw: str = ""
     created_by: str
     created_at: datetime
     confirmed_at: Optional[datetime] = None
     cancelled_at: Optional[datetime] = None
-    items: list[InboundItemOut] = []
+    items: List[InboundItemOut] = []
 
 
 class RecognizeOut(BaseModel):
@@ -783,7 +799,7 @@ class RecognizeOut(BaseModel):
     supplier_id: Optional[int] = None
     receipt_date: str = ""
     total_amount: float = 0.0
-    items: list[dict] = []
+    items: List[dict] = []
 
 # ---------- 智能核销 ----------
 class PaymentMatchRequest(BaseModel):
@@ -818,7 +834,7 @@ class BomIn(BaseModel):
     base_qty: float = Field(default=1.0, gt=0)
     status: str = "active"
     remark: str = ""
-    items: list[BomItemIn] = Field(min_length=1, max_length=100)
+    items: List[BomItemIn] = Field(min_length=1, max_length=100)
 
 
 # ---------- 生产订单 ----------
@@ -843,7 +859,7 @@ class MaterialIssueItem(BaseModel):
 
 
 class MaterialIssue(BaseModel):
-    items: list[MaterialIssueItem] = []  # 留空则按未领数量整单领料
+    items: List[MaterialIssueItem] = []  # 留空则按未领数量整单领料
     warehouse_id: Optional[int] = None  # 领料仓，不传则默认仓
     remark: str = ""
 
@@ -871,7 +887,7 @@ class QuotationCreate(BaseModel):
     valid_until: Optional[datetime] = None
     discount_amount: float = 0.0
     remark: str = ""
-    items: list[QuotationItemIn] = Field(min_length=1, max_length=100)
+    items: List[QuotationItemIn] = Field(min_length=1, max_length=100)
 
 
 class QuotationUpdate(BaseModel):
@@ -879,7 +895,7 @@ class QuotationUpdate(BaseModel):
     valid_until: Optional[datetime] = None
     discount_amount: Optional[float] = None
     remark: Optional[str] = None
-    items: Optional[list[QuotationItemIn]] = None
+    items: Optional[List[QuotationItemIn]] = None
 
 
 class QuotationStatus(BaseModel):
@@ -897,13 +913,13 @@ class RequisitionItemIn(BaseModel):
 class RequisitionCreate(BaseModel):
     needed_date: Optional[datetime] = None
     remark: str = ""
-    items: list[RequisitionItemIn] = Field(min_length=1, max_length=100)
+    items: List[RequisitionItemIn] = Field(min_length=1, max_length=100)
 
 
 class RequisitionUpdate(BaseModel):
     needed_date: Optional[datetime] = None
     remark: Optional[str] = None
-    items: Optional[list[RequisitionItemIn]] = None
+    items: Optional[List[RequisitionItemIn]] = None
 
 
 class RequisitionAction(BaseModel):
@@ -926,7 +942,7 @@ class AdjustmentCreate(BaseModel):
     adjust_type: Literal["gain", "loss", "cost"]
     warehouse_id: int
     reason: str = ""
-    items: list[AdjustmentItemIn] = Field(min_length=1, max_length=100)
+    items: List[AdjustmentItemIn] = Field(min_length=1, max_length=100)
 
 
 class AdjustmentAction(BaseModel):
@@ -1014,7 +1030,7 @@ class OutboundItemIn(BaseModel):
 class OutboundCreate(BaseModel):
     sales_order_id: int
     # 为空表示按订单剩余未发数量整单发货
-    items: list[OutboundItemIn] = []
+    items: List[OutboundItemIn] = []
     warehouse_id: Optional[int] = None
     logistics_company: str = ""
     logistics_no: str = ""
@@ -1052,7 +1068,7 @@ class ApprovalRuleIn(BaseModel):
 
 class ApprovalSlaIn(BaseModel):
     remind_hours: int = Field(24, ge=1, le=720)
-    escalate_hours: int | None = Field(None, ge=1, le=720)  # 空=不升级
+    escalate_hours: Optional[int] = Field(None, ge=1, le=720)  # 空=不升级
     enabled: bool = True
 
 
@@ -1065,7 +1081,7 @@ class ApprovalDelegationIn(BaseModel):
 
 class CreditConfigIn(BaseModel):
     # 形如 {"*": "warn", "A": "block"}；键为 * 表示全局默认
-    policies: dict[str, str] = {}
+    policies: Dict[str, str] = {}
 
 
 class CreditOverrideCreate(BaseModel):
@@ -1080,7 +1096,7 @@ class CreditOverrideAction(BaseModel):
 
 class PrintBatchIn(BaseModel):
     doc_type: str
-    ids: list[int] = []
+    ids: List[int] = []
     template_id: Optional[int] = None
     copies: int = 1
     watermark: str = ""
@@ -1089,5 +1105,5 @@ class PrintBatchIn(BaseModel):
     height_mm: Optional[float] = None
     offset_x_mm: float = 0.0
     offset_y_mm: float = 0.0
-    copy_labels: list[str] = []
+    copy_labels: List[str] = []
     barcode: bool = True

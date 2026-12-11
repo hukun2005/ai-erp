@@ -6,6 +6,9 @@
 发送通道由 services.sms 负责：默认 console（写日志、不真实下发），
 配置了 REGISTER_SMS_PROVIDER=aliyun 且填好 AccessKey 后自动切换为真实短信。
 """
+from __future__ import annotations
+from typing import Dict, Tuple
+
 import re
 import secrets
 import time
@@ -27,7 +30,7 @@ USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,50}$")
 COOLDOWN_SECONDS = 60
 
 # 进程内冷却时间桶：桌面版单进程运行，够用且不引入额外依赖
-_last_send: dict[str, float] = {}
+_last_send: Dict[str, float] = {}
 
 
 class PhoneError(ValueError):
@@ -65,7 +68,7 @@ def phone_in_use(db: Session, phone: str) -> bool:
     return db.scalar(select(User).where(User.phone == phone)) is not None
 
 
-def issue(db: Session, phone: str, scene: str) -> tuple[bool, str, str]:
+def issue(db: Session, phone: str, scene: str) -> Tuple[bool, str, str]:
     """下发验证码，返回 (是否成功, 提示, 演练模式下的明文验证码)。"""
     key = f"{scene}:{phone}"
     now = time.time()
@@ -103,7 +106,7 @@ def issue(db: Session, phone: str, scene: str) -> tuple[bool, str, str]:
     return True, f"验证码已发送，{settings.SMS_CODE_TTL_MINUTES} 分钟内有效", dev_code
 
 
-def verify(db: Session, phone: str, scene: str, code: str, consume: bool = True) -> tuple[bool, str]:
+def verify(db: Session, phone: str, scene: str, code: str, consume: bool = True) -> Tuple[bool, str]:
     """校验验证码；consume=True 时消费掉，防止一码多用。"""
     record = db.scalar(
         select(PhoneVerificationCode)

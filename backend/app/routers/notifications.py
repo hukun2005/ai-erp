@@ -3,19 +3,21 @@
 接入方式：管理员在「飞书通知」页面填写群机器人 Webhook（可选签名密钥）并保存，
 配置存于数据库、保存即生效，客户无需修改代码或重启服务。
 """
+from __future__ import annotations
+
 import logging
 from datetime import date, datetime, time
-from typing import Literal
+from typing import Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
 from ..deps import require_perm
-from ..models import FeishuConfig, Product, PurchaseOrder, SalesOrder, SalesOrderItem, User
+from ..models import AlertLog, FeishuConfig, Product, PurchaseOrder, SalesOrder, SalesOrderItem, User
 from ..services import alerts, feishu, notify_config
 from ..services.feishu import FeishuError
 
@@ -23,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notifications", tags=["飞书通知"])
 
-KIND_META: dict[str, dict] = {
+KIND_META: Dict[str, dict] = {
     "stock_alert": {
         "name": "库存预警",
         "desc": "缺货与低于安全库存的商品，用于催办补货决策",
@@ -50,7 +52,7 @@ class NotifySend(BaseModel):
 class FeishuConfigIn(BaseModel):
     webhook_url: str
     # None 表示保持原有密钥不变；"" 表示清除密钥；非空则更新
-    secret: str | None = None
+    secret: Optional[str] = None
     enabled: bool = True
 
 
@@ -59,11 +61,13 @@ class AlertRuleIn(BaseModel):
     condition: Literal["below_safety", "out_of_stock"] = "below_safety"
     cooldown_minutes: int = 120
     include_replenishment: bool = True
+    expiry_enabled: bool = True
+    expiry_warning_days: int = 30
 
 
 class FeishuTestIn(BaseModel):
-    webhook_url: str | None = None
-    secret: str | None = None
+    webhook_url: Optional[str] = None
+    secret: Optional[str] = None
 
 
 _saved_config = notify_config.saved
@@ -91,7 +95,7 @@ def _money(value: float) -> str:
     return f"¥{value:,.2f}"
 
 
-def _build_stock_alert(db: Session) -> tuple[str, list[str]]:
+def _build_stock_alert(db: Session) -> Tuple[str, List[str]]:
     products = db.scalars(select(Product).where(Product.is_active == True)).all()  # noqa: E712
     out_of_stock = sorted(
         [p for p in products if p.stock_qty <= 0], key=lambda p: p.safety_stock, reverse=True
@@ -125,7 +129,7 @@ def _build_stock_alert(db: Session) -> tuple[str, list[str]]:
     return summary, lines
 
 
-def _build_pending(db: Session) -> tuple[str, list[str]]:
+def _build_pending(db: Session) -> Tuple[str, List[str]]:
     sales = db.scalars(select(SalesOrder).where(SalesOrder.status == "draft")).all()
     purchases = db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "ordered")).all()
     to_ship = db.scalars(select(SalesOrder).where(SalesOrder.status == "confirmed")).all()
@@ -157,7 +161,7 @@ def _build_pending(db: Session) -> tuple[str, list[str]]:
     return summary, lines
 
 
-def _build_daily(db: Session) -> tuple[str, list[str]]:
+def _build_daily(db: Session) -> Tuple[str, List[str]]:
     today = date.today()
     start = datetime.combine(today, time.min)
     orders = db.scalars(
@@ -315,6 +319,8 @@ def _alert_rule_payload(db: Session) -> dict:
         "condition_label": alerts.CONDITION_LABELS.get(rule.condition, rule.condition),
         "cooldown_minutes": rule.cooldown_minutes,
         "include_replenishment": bool(rule.include_replenishment),
+        "expiry_enabled": bool(rule.expiry_enabled),
+        "expiry_warning_days": rule.expiry_warning_days,
         "last_triggered_at": rule.last_triggered_at.isoformat(timespec="seconds")
         if rule.last_triggered_at
         else "",
@@ -342,6 +348,8 @@ def save_alert_rule(
 ):
     if not 1 <= payload.cooldown_minutes <= 1440:
         raise HTTPException(status_code=400, detail="冷却时间需在 1~1440 分钟之间")
+    if not 1 <= payload.expiry_warning_days <= 365:
+        raise HTTPException(status_code=400, detail="效期提前天数需在 1~365 天之间")
     rule = alerts.update_rule(
         db,
         enabled=payload.enabled,
@@ -349,6 +357,8 @@ def save_alert_rule(
         cooldown_minutes=payload.cooldown_minutes,
         include_replenishment=payload.include_replenishment,
         username=user.username,
+        expiry_enabled=payload.expiry_enabled,
+        expiry_warning_days=payload.expiry_warning_days,
     )
     record(
         username=user.username,
@@ -363,6 +373,57 @@ def save_alert_rule(
         request=request,
     )
     return {"ok": True, "message": "自动预警规则已保存", **_alert_rule_payload(db)}
+
+
+@router.get("/alert-logs", summary="库存预警历史")
+def list_alert_logs(
+    keyword: str = Query(""),
+    condition: str = Query(""),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("inventory:view")),
+):
+    stmt = select(AlertLog)
+    if condition in ("below_safety", "out_of_stock", "expiring", "expired"):
+        stmt = stmt.where(AlertLog.condition == condition)
+    keyword = (keyword or "").strip()
+    if keyword:
+        like = f"%{keyword}%"
+        stmt = stmt.where(
+            or_(
+                AlertLog.product_names.like(like),
+                AlertLog.scene.like(like),
+                AlertLog.message.like(like),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(AlertLog.triggered_at.desc(), AlertLog.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "triggered_at": row.triggered_at.isoformat(timespec="seconds") if row.triggered_at else "",
+                "condition": row.condition,
+                "condition_label": alerts.CONDITION_LABELS.get(row.condition, row.condition),
+                "scene": row.scene,
+                "product_count": row.product_count,
+                "product_names": row.product_names,
+                "inbox_count": row.inbox_count,
+                "feishu_sent": bool(row.feishu_sent),
+                "message": row.message,
+                "triggered_by": row.triggered_by,
+            }
+            for row in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @router.get("/preview", summary="预览飞书通知内容")
@@ -383,7 +444,7 @@ def preview(
 @router.post("/config/test", summary="用当前填写（未保存）的配置发送测试消息")
 def test_config(
     request: Request,
-    payload: FeishuTestIn | None = None,
+    payload: Optional[FeishuTestIn] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("notify:manage")),
 ):

@@ -8,6 +8,9 @@
 没有收款单时，「应收」只能按订单一侧计账，对方一句「我早付了」就对不下去，
 所以核销是这一整套的地基。
 """
+from __future__ import annotations
+from typing import Dict, List, Optional, Tuple
+
 import json
 import secrets
 from datetime import datetime, timedelta
@@ -38,7 +41,7 @@ TOKEN_MAX_USES = 20
 
 
 # ---------------- 应收 ----------------
-def allocated_by_customer(db: Session) -> dict[int, float]:
+def allocated_by_customer(db: Session) -> Dict[int, float]:
     """客户维度已核销金额；作废收款不计入。"""
     rows = db.execute(
         select(SalesOrder.customer_id, func.sum(PaymentAllocation.amount))
@@ -50,7 +53,7 @@ def allocated_by_customer(db: Session) -> dict[int, float]:
     return {int(cid): round(float(amount or 0), 2) for cid, amount in rows}
 
 
-def allocated_by_order(db: Session, customer_id: int | None = None) -> dict[int, float]:
+def allocated_by_order(db: Session, customer_id: Optional[int] = None) -> Dict[int, float]:
     """订单维度已核销金额，用于计算单张订单的未结余额。"""
     stmt = (
         select(PaymentAllocation.order_id, func.sum(PaymentAllocation.amount))
@@ -65,7 +68,7 @@ def allocated_by_order(db: Session, customer_id: int | None = None) -> dict[int,
     return {int(oid): round(float(amount or 0), 2) for oid, amount in db.execute(stmt).all()}
 
 
-def customer_receivables(db: Session) -> list[dict]:
+def customer_receivables(db: Session) -> List[dict]:
     """客户维度应收账龄：只返回还有余额的客户。"""
     rows = db.execute(
         select(
@@ -165,7 +168,7 @@ def receivable_total(db: Session) -> float:
     return round(float(orders) - float(returned) - float(paid) + float(opening), 2)
 
 
-def open_orders(db: Session, customer_id: int) -> list[dict]:
+def open_orders(db: Session, customer_id: int) -> List[dict]:
     """客户未结清订单，按时间正序，供核销时按先进先出手动选择。"""
     allocated = allocated_by_order(db, customer_id)
     returned = sales_returned_amount_by_order(db)
@@ -197,7 +200,7 @@ def open_orders(db: Session, customer_id: int) -> list[dict]:
 
 
 # ---------------- 核销 ----------------
-def allocate(db: Session, payment: Payment, allocations: list[dict] | None) -> None:
+def allocate(db: Session, payment: Payment, allocations: Optional[List[dict]]) -> None:
     """把收款核销到订单。
 
     未指定明细时按先进先出自动分摊；指定时逐条校验金额不超过订单余额。
@@ -269,7 +272,7 @@ def build_statement(db: Session, customer_id: int, period_start: str, period_end
         .where(OpeningBalance.partner_id == customer_id)
     )
     opening_extra = 0.0
-    opening_entries: list[dict] = []
+    opening_entries: List[dict] = []
     if opening_record and opening_record.amount > 0:
         if opening_record.balance_date < start:
             opening_extra = round(float(opening_record.amount), 2)
@@ -315,7 +318,7 @@ def build_statement(db: Session, customer_id: int, period_start: str, period_end
         .order_by(Payment.pay_date, Payment.id)
     ).all()
 
-    entries: list[dict] = []
+    entries: List[dict] = []
     for order in orders:
         entries.append(
             {
@@ -438,7 +441,7 @@ def _hash(value: str) -> str:
 
 def issue_share_token(
     db: Session, statement: StatementSnapshot, phone: str = "", days: int = TOKEN_TTL_DAYS
-) -> tuple[str, str]:
+) -> Tuple[str, str]:
     """签发分享凭证，返回明文（链接 token、确认口令）；库里只存哈希。"""
     token = secrets.token_urlsafe(24)
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -456,7 +459,7 @@ def issue_share_token(
     return token, code
 
 
-def resolve_share(db: Session, token: str) -> tuple[ShareToken | None, str]:
+def resolve_share(db: Session, token: str) -> Tuple[Optional[ShareToken], str]:
     """只校验链接本身（存在 / 未撤销 / 未过期 / 次数未用尽），不校验验证码。"""
     record = db.scalar(select(ShareToken).where(ShareToken.token_hash == _hash(token)))
     if not record:
@@ -472,7 +475,7 @@ def resolve_share(db: Session, token: str) -> tuple[ShareToken | None, str]:
 
 def verify_share(
     db: Session, token: str, code: str, consume: bool = False
-) -> tuple[ShareToken | None, str]:
+) -> Tuple[Optional[ShareToken], str]:
     """校验链接与验证码，返回 (凭证, 失败原因)。
 
     配置了短信时校验短信码（确认动作才消费）；否则校验业务员单独下发的固定口令。
@@ -491,7 +494,7 @@ def verify_share(
     return record, ""
 
 
-def issue_sms_code(db: Session, share: ShareToken, phone: str) -> tuple[str, str]:
+def issue_sms_code(db: Session, share: ShareToken, phone: str) -> Tuple[str, str]:
     """生成并下发短信验证码，返回 (验证码, 发送说明)。
 
     旧码立即作废，避免一条链接上同时存在多个可用码。
@@ -544,7 +547,7 @@ def check_sms_code(db: Session, share: ShareToken, code: str, consume: bool = Tr
 
 def record_event(
     db: Session,
-    statement_id: int | None,
+    statement_id: Optional[int],
     event_type: str,
     *,
     phone: str = "",

@@ -1,4 +1,7 @@
 """上传文件落盘：按业务目录/年月分桶，返回可直接访问的 URL。"""
+from __future__ import annotations
+from typing import Optional, Tuple
+
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -11,7 +14,7 @@ ALLOWED_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 ALLOWED_WORD_EXT = {".docx"}
 
 
-def save_image_bytes(data: bytes, filename: str, folder: str = "inbound") -> tuple[str, str]:
+def save_image_bytes(data: bytes, filename: str, folder: str = "inbound") -> Tuple[str, str]:
     """保存图片字节，返回 (相对访问路径, 原始文件名)。"""
     ext = Path(filename or "").suffix.lower()
     if ext not in ALLOWED_IMAGE_EXT:
@@ -29,7 +32,7 @@ def save_image_bytes(data: bytes, filename: str, folder: str = "inbound") -> tup
     return f"/uploads/{folder}/{now.strftime('%Y%m')}/{name}", filename or name
 
 
-def save_docx_bytes(data: bytes, filename: str, folder: str = "word_templates") -> tuple[str, str]:
+def save_docx_bytes(data: bytes, filename: str, folder: str = "word_templates") -> Tuple[str, str]:
     """保存客户上传的 Word 模板，返回 (相对访问路径, 原始文件名)。"""
     ext = Path(filename or "").suffix.lower()
     if ext not in ALLOWED_WORD_EXT:
@@ -47,12 +50,12 @@ def save_docx_bytes(data: bytes, filename: str, folder: str = "word_templates") 
     return f"/uploads/{folder}/{now.strftime('%Y%m')}/{name}", filename or name
 
 
-def upload_path(url: str) -> Path | None:
+def upload_path(url: str) -> Optional[Path]:
     """把 /uploads/... 访问路径还原成本地文件路径，越界路径直接拒绝。"""
     prefix = "/uploads/"
     if not url or not url.startswith(prefix):
         return None
     path = (settings.UPLOAD_DIR / url[len(prefix):]).resolve()
-    if not path.is_relative_to(settings.UPLOAD_DIR.resolve()):
+    if settings.UPLOAD_DIR.resolve() not in path.parents:
         return None
     return path

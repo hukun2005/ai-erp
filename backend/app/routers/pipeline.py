@@ -1,4 +1,6 @@
 """报价 → 订单 → 出库 → 开票 → 收款 全链路状态看板。"""
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 

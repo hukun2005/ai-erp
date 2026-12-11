@@ -1,4 +1,6 @@
 """风险雷达接口：一次请求拿到当前账号可见的全部风险条目。"""
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 

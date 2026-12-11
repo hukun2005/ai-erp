@@ -2,6 +2,8 @@
 
 任何登录用户都能读自己的消息，因此统一用 get_current_user，不做权限过滤。
 """
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session

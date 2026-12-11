@@ -1,4 +1,7 @@
 """仓库与库位主数据管理（仅管理员维护，仓管可读下拉选项）。"""
+from __future__ import annotations
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -23,7 +26,7 @@ def _serialize_location(location: StorageLocation, quantity: int = 0) -> dict:
     }
 
 
-def _stock_map(db: Session, warehouse_id: int | None = None) -> dict:
+def _stock_map(db: Session, warehouse_id: Optional[int] = None) -> dict:
     stmt = select(StockBalance.location_id, func.sum(StockBalance.quantity))
     if warehouse_id:
         stmt = stmt.where(StockBalance.warehouse_id == warehouse_id)

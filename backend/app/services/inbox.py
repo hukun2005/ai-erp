@@ -3,6 +3,9 @@
 写 notifications 表，按用户维度落库；与飞书通知并存互不影响。
 目标用户定位：按角色 → 权限反查活跃用户（admin 持有 "*"，has_permission 恒为真）。
 """
+from __future__ import annotations
+from typing import List, Set
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,12 +19,12 @@ CATEGORY_LABELS = {
 }
 
 
-def roles_with_permission(permission: str) -> list[str]:
+def roles_with_permission(permission: str) -> List[str]:
     """拥有某权限的所有角色（含 admin）。"""
     return [role for role in ROLE_DEFINITIONS if has_permission(role, permission)]
 
 
-def _active_users(db: Session, roles: list[str]) -> list[User]:
+def _active_users(db: Session, roles: List[str]) -> List[User]:
     if not roles:
         return []
     return list(
@@ -31,18 +34,18 @@ def _active_users(db: Session, roles: list[str]) -> list[User]:
     )
 
 
-def users_by_permission(db: Session, permission: str) -> list[User]:
+def users_by_permission(db: Session, permission: str) -> List[User]:
     """按权限反查目标用户（用于「谁审批谁收到」「谁管库存谁收到」）。"""
     return _active_users(db, roles_with_permission(permission))
 
 
-def users_by_role(db: Session, role: str) -> list[User]:
+def users_by_role(db: Session, role: str) -> List[User]:
     return _active_users(db, [role])
 
 
 def push(
     db: Session,
-    users: list[User],
+    users: List[User],
     *,
     category: str,
     title: str,
@@ -51,7 +54,7 @@ def push(
     ref_id: int = 0,
 ) -> int:
     """给一组用户各写一条站内消息；返回实际写入条数。调用方负责 commit。"""
-    seen: set[int] = set()
+    seen: Set[int] = set()
     count = 0
     for user in users:
         if user is None or user.id in seen:

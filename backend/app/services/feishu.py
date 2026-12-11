@@ -4,6 +4,9 @@
 调用时通过参数传入，因此接入飞书不需要修改代码或重启服务；settings 中的
 FEISHU_WEBHOOK_URL 仅作为未保存页面配置时的兜底。
 """
+from __future__ import annotations
+from typing import List
+
 import base64
 import hashlib
 import hmac
@@ -58,9 +61,9 @@ def _sign(timestamp: str, secret: str) -> str:
     return base64.b64encode(hmac.new(key, message, hashlib.sha256).digest()).decode("utf-8")
 
 
-def build_card(title: str, template: str, lines: list[str], footer: str = "") -> dict:
+def build_card(title: str, template: str, lines: List[str], footer: str = "") -> dict:
     """组装飞书交互卡片：标题 + 富文本正文 + 页脚说明。"""
-    elements: list[dict] = []
+    elements: List[dict] = []
     if lines:
         elements.append({"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(lines)}})
     if footer:

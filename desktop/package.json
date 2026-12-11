@@ -1,6 +1,6 @@
 {
   "name": "ai-erp-desktop",
-  "version": "1.0.9",
+  "version": "1.0.11",
   "description": "AI-ERP 智能管理系统桌面版",
   "private": true,
   "main": "electron/main.js",
@@ -17,7 +17,7 @@
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
+    "electron": "22.3.27",
     "electron-builder": "^25.1.8"
   },
   "build": {
@@ -42,7 +42,7 @@
         ]
       },
       {
-        "from": "../ai-erp-user-manual-v1.4-20261106.pdf",
+        "from": "../ai-erp-user-manual-v1.6-20261114.pdf",
         "to": "docs/ai-erp-user-manual.pdf"
       }
     ],
