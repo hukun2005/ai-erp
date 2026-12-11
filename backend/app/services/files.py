@@ -10,8 +10,27 @@ from fastapi import HTTPException
 
 from ..config import settings
 
-ALLOWED_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+ALLOWED_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 ALLOWED_WORD_EXT = {".docx"}
+ALLOWED_TEMPLATE_EXT = {
+    ".docx", ".xlsx", ".xls", ".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff",
+}
+
+
+def save_template_bytes(data: bytes, filename: str, folder: str = "document_templates") -> Tuple[str, str]:
+    """保存智能单据中心的原始模板文件。"""
+    ext = Path(filename or "").suffix.lower()
+    if ext not in ALLOWED_TEMPLATE_EXT:
+        raise HTTPException(status_code=400, detail="不支持该模板文件格式")
+    if not data:
+        raise HTTPException(status_code=400, detail="文件内容为空")
+
+    now = datetime.now()
+    target_dir = settings.UPLOAD_DIR / folder / now.strftime("%Y%m")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid4().hex}{ext}"
+    (target_dir / name).write_bytes(data)
+    return f"/uploads/{folder}/{now.strftime('%Y%m')}/{name}", filename or name
 
 
 def save_image_bytes(data: bytes, filename: str, folder: str = "inbound") -> Tuple[str, str]:

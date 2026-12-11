@@ -295,6 +295,66 @@ export const templateApi = {
     http.get('/templates/word-sample', { params: { doc_type: docType }, responseType: 'blob' }),
 }
 
+export const documentCenterApi = {
+  meta: () => http.get('/document-center/meta'),
+  businessTypes: () => http.get('/document-center/business-types'),
+  fieldCatalog: (docType = '') => http.get('/document-center/field-catalog', { params: { doc_type: docType } }),
+  templates: (params) => http.get('/document-center/templates', { params }),
+  template: (id) => http.get(`/document-center/templates/${id}`),
+  updateTemplate: (id, data) => http.put(`/document-center/templates/${id}`, data),
+  uploadTemplates: (files, fields = {}) => {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    Object.entries(fields).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') form.append(key, value)
+    })
+    return http.post('/document-center/templates/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
+    })
+  },
+  reanalyze: (id, file = null) => {
+    const form = new FormData()
+    if (file) form.append('file', file)
+    return http.post(`/document-center/templates/${id}/reanalyze`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
+    })
+  },
+  saveMappings: (id, data) => http.put(`/document-center/templates/${id}/mappings`, data),
+  duplicate: (id) => http.post(`/document-center/templates/${id}/duplicate`),
+  setDefault: (id) => http.post(`/document-center/templates/${id}/default`),
+  removeTemplate: (id, force = false) => http.delete(`/document-center/templates/${id}`, { params: { force } }),
+  versions: (id) => http.get(`/document-center/templates/${id}/versions`),
+  restoreVersion: (id, version) => http.post(`/document-center/templates/${id}/versions/${version}/restore`),
+  downloadTemplate: (id) => http.get(`/document-center/templates/${id}/file`, { responseType: 'blob' }),
+  previewTemplate: (id, data) =>
+    http.post(`/document-center/templates/${id}/preview`, data, { responseType: 'blob', timeout: 120000 }),
+  businessRecords: (params) => http.get('/document-center/business-records', { params }),
+  businessRecord: (docType, id) => http.get(`/document-center/business-records/${docType}/${id}`),
+  generate: (data) => http.post('/document-center/generate', data, { timeout: 180000 }),
+  previewGenerated: (data) =>
+    http.post('/document-center/generate/preview', data, { responseType: 'blob', timeout: 180000 }),
+  generated: (params) => http.get('/document-center/generated', { params }),
+  generatedDetail: (id) => http.get(`/document-center/generated/${id}`),
+  downloadGenerated: (id) => http.get(`/document-center/generated/${id}/file`, { responseType: 'blob', timeout: 120000 }),
+  recordPrint: (id, data) => http.post(`/document-center/generated/${id}/print`, data),
+  batchPrint: (data) => http.post('/document-center/generated/batch-print', data, { timeout: 180000 }),
+  printRecords: (params) => http.get('/document-center/print-records', { params }),
+  recognize: (file, docType = '') => {
+    const form = new FormData()
+    form.append('file', file)
+    if (docType) form.append('doc_type', docType)
+    return http.post('/document-center/recognize', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    })
+  },
+  recognitions: (params) => http.get('/document-center/recognitions', { params }),
+  recognition: (id) => http.get(`/document-center/recognitions/${id}`),
+  retryRecognition: (id) => http.post(`/document-center/recognitions/${id}/retry`),
+}
+
 export const inboundApi = {
   list: (params) => http.get('/inbounds', { params }),
   detail: (id) => http.get(`/inbounds/${id}`),

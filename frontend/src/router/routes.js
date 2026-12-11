@@ -487,6 +487,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'document-center',
+    name: 'document-center',
+    component: () => import('../views/DocumentCenter.vue'),
+    meta: {
+      title: '智能单据中心',
+      icon: 'MagicStick',
+      perm: 'document:view',
+      group: '系统',
+      desc: '模板识别、自动填充、生成与打印',
+    },
+  },
+  {
     path: 'templates',
     name: 'templates',
     component: () => import('../views/Template.vue'),
