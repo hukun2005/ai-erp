@@ -263,6 +263,31 @@ def ensure_schema(target_engine=None) -> None:
                 conn.execute(
                     text(f"ALTER TABLE document_templates ADD COLUMN {name} VARCHAR(200) DEFAULT ''")
                 )
+        # 智能单据中心：模板格式、范围、解析结果与版本；老库升级补齐
+        if "document_templates" in tables:
+            for name, ddl in (
+                ("source_format", "VARCHAR(10) DEFAULT ''"),
+                ("source_file", "VARCHAR(300) DEFAULT ''"),
+                ("source_filename", "VARCHAR(200) DEFAULT ''"),
+                ("file_hash", "VARCHAR(64) DEFAULT ''"),
+                ("template_version", "INTEGER DEFAULT 1"),
+                ("scope_type", "VARCHAR(20) DEFAULT 'global'"),
+                ("scope_id", "INTEGER"),
+                ("layout", "JSON DEFAULT '{}'"),
+                ("analysis", "JSON DEFAULT '{}'"),
+                ("usage_count", "INTEGER DEFAULT 0"),
+                ("updated_by", "VARCHAR(50) DEFAULT ''"),
+            ):
+                if name not in template_columns:
+                    conn.execute(
+                        text(f"ALTER TABLE document_templates ADD COLUMN {name} {ddl}")
+                    )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_document_templates_scope "
+                    "ON document_templates (scope_type, scope_id)"
+                )
+            )
         # 发票新增审核标记：老库升级后默认未审核（缺表时跳过，create_all 会补表）
         invoice_columns = _columns(conn, tables, "invoices")
         for name, ddl in (
