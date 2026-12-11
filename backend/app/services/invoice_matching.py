@@ -3,6 +3,8 @@
 以采购订单为枢纽，汇总：采购数量/金额/税额、入库数量/金额、进项发票金额/税额，
 逐单比对数量、单价、税额、金额差异并预警；缺入库单/进项发票也作为差异标出。
 """
+from __future__ import annotations
+
 from sqlalchemy.orm import Session
 
 from ..models import InboundOrder, Invoice, PurchaseOrder

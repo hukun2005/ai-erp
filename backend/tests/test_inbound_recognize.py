@@ -22,6 +22,12 @@ from app.models import Product
 from app.services import vision
 
 
+def _strip_uploads(path: str) -> str:
+    """去掉 /uploads/ 前缀（Python 3.8 没有 str.removeprefix）。"""
+    prefix = "/uploads/"
+    return path[len(prefix):] if path.startswith(prefix) else path
+
+
 # ---------- 视觉模型替身 ----------
 
 class FakeResponse:
@@ -240,7 +246,7 @@ def test_recognize_matches_master_data(api, monkeypatch):
 
     # 照片落盘与访问路径
     assert data["photo_path"].startswith("/uploads/inbound/")
-    saved = api.upload_dir / data["photo_path"].removeprefix("/uploads/")
+    saved = api.upload_dir / _strip_uploads(data["photo_path"])
     assert saved.is_file()
     assert data["ocr_status"] == "recognized"
     assert data["raw_text"]
@@ -303,7 +309,7 @@ def test_recognized_photo_flows_to_inbound(api, monkeypatch):
     assert order["status"] == "draft"
     assert order["photo_path"] == rec["photo_path"]
     assert order["total_amount"] == 200.0
-    assert (api.upload_dir / order["photo_path"].removeprefix("/uploads/")).is_file()
+    assert (api.upload_dir / _strip_uploads(order["photo_path"])).is_file()
 
     def stock():
         db = api.session()
