@@ -1,0 +1,17 @@
+{
+  "electronVersion": "22.3.27",
+  "win": {
+    "artifactName": "AI-ERP-${version}-win7-x64.${ext}"
+  },
+  "nsis": {
+    "artifactName": "AI-ERP-Setup-Win7-x64.${ext}",
+    "include": "installer/win7.nsh"
+  },
+  "publish": [
+    {
+      "provider": "generic",
+      "channel": "win7",
+      "url": "https://updates.example.com/ai-erp/win7/"
+    }
+  ]
+}
