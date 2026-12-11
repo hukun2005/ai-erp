@@ -63,3 +63,6 @@ frontend/playwright/.cache/
 
 # electron-builder 临时配置（desktop/scripts/build-flavor.mjs 生成）
 desktop/.electron-builder.*.json
+
+# 升级前备份标记（运行时生成）
+backend/.schema-version
