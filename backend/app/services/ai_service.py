@@ -366,7 +366,7 @@ def _rule_answer(db: Session, message: str, perms: Set[str], role: str, owner: O
             for p in low[:8]:
                 lines.append(f"· {p.name}（{p.sku}）库存 {p.stock_qty}{p.unit}，安全库存 {p.safety_stock}{p.unit}")
             return {"answer": "\n".join(lines) + "\n如需补货量测算，请使用采购角色的 AI 补货建议。", "data": []}
-        suggestions = get_replenishment(db)[:5]
+        suggestions = get_replenishment(db, owner=owner)[:5]
         lines = [f"检测到 {len(low)} 个商品库存低于安全线，建议补货Top5："]
         for i, s in enumerate(suggestions, 1):
             lines.append(

@@ -40,8 +40,27 @@ SEGMENT_LABELS = {
 }
 
 
-def _order_stats(db: Session) -> dict[int, dict]:
-    rows = db.execute(
+def _allowed_customer_ids(db: Session, owner: str | None) -> set[int] | None:
+    """own 范围返回本人负责的客户 ID 集合；all 范围返回 None 表示不限制。
+
+    「客户归属决定交易可见性」：客户在谁的负责范围内，其订单、回款、退货、
+    应收与商品结构都只对该负责人可见，避免只过滤客户主表却泄露全公司交易。
+    """
+    if not owner:
+        return None
+    return set(db.scalars(select(Customer.id).where(Customer.owner == owner)).all())
+
+
+def _scope_receivables(items: list[dict], customer_ids: set[int] | None) -> list[dict]:
+    if customer_ids is None:
+        return items
+    return [item for item in items if int(item["customer_id"]) in customer_ids]
+
+
+def _order_stats(db: Session, customer_ids: set[int] | None = None) -> dict[int, dict]:
+    if customer_ids is not None and not customer_ids:
+        return {}
+    stmt = (
         select(
             SalesOrder.customer_id,
             func.count(SalesOrder.id),
@@ -51,7 +70,10 @@ def _order_stats(db: Session) -> dict[int, dict]:
         )
         .where(SalesOrder.status.in_(analytics.VALID_SALES_STATUS))
         .group_by(SalesOrder.customer_id)
-    ).all()
+    )
+    if customer_ids is not None:
+        stmt = stmt.where(SalesOrder.customer_id.in_(customer_ids))
+    rows = db.execute(stmt).all()
     return {
         int(cid): {
             "orders": int(count or 0),
@@ -63,8 +85,10 @@ def _order_stats(db: Session) -> dict[int, dict]:
     }
 
 
-def _payment_stats(db: Session) -> dict[int, dict]:
-    rows = db.execute(
+def _payment_stats(db: Session, customer_ids: set[int] | None = None) -> dict[int, dict]:
+    if customer_ids is not None and not customer_ids:
+        return {}
+    stmt = (
         select(
             SalesOrder.customer_id,
             Payment.pay_date,
@@ -74,7 +98,10 @@ def _payment_stats(db: Session) -> dict[int, dict]:
         .join(Payment, Payment.id == PaymentAllocation.payment_id)
         .join(SalesOrder, SalesOrder.id == PaymentAllocation.order_id)
         .where(Payment.status == "posted")
-    ).all()
+    )
+    if customer_ids is not None:
+        stmt = stmt.where(SalesOrder.customer_id.in_(customer_ids))
+    rows = db.execute(stmt).all()
     result: dict[int, dict] = {}
     for cid, pay_date, order_date, amount in rows:
         item = result.setdefault(int(cid), {"paid": 0.0, "days": []})
@@ -90,16 +117,27 @@ def _payment_stats(db: Session) -> dict[int, dict]:
     return result
 
 
-def _return_stats(db: Session) -> dict[int, float]:
-    rows = db.execute(
+def _return_stats(db: Session, customer_ids: set[int] | None = None) -> dict[int, float]:
+    if customer_ids is not None and not customer_ids:
+        return {}
+    stmt = (
         select(SalesReturn.customer_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
         .where(SalesReturn.status == "confirmed")
         .group_by(SalesReturn.customer_id)
-    ).all()
+    )
+    if customer_ids is not None:
+        stmt = stmt.where(SalesReturn.customer_id.in_(customer_ids))
+    rows = db.execute(stmt).all()
     return {int(cid): fc.money(amount or 0) for cid, amount in rows}
 
 
-def _product_stats(db: Session, customer_id: int | None = None) -> dict[int, list[dict]]:
+def _product_stats(
+    db: Session,
+    customer_id: int | None = None,
+    customer_ids: set[int] | None = None,
+) -> dict[int, list[dict]]:
+    if customer_ids is not None and not customer_ids:
+        return {}
     stmt = (
         select(
             SalesOrder.customer_id,
@@ -116,6 +154,8 @@ def _product_stats(db: Session, customer_id: int | None = None) -> dict[int, lis
     )
     if customer_id:
         stmt = stmt.where(SalesOrder.customer_id == customer_id)
+    if customer_ids is not None:
+        stmt = stmt.where(SalesOrder.customer_id.in_(customer_ids))
     stmt = stmt.group_by(SalesOrder.customer_id, SalesOrderItem.product_id, Product.name, Product.sku)
     rows = db.execute(stmt).all()
     result: dict[int, list[dict]] = {}
@@ -144,12 +184,14 @@ def _cycle_days(stats: dict) -> float | None:
     return round(span / (stats["orders"] - 1), 1)
 
 
-def _recent_amounts(db: Session) -> dict[int, float]:
+def _recent_amounts(db: Session, customer_ids: set[int] | None = None) -> dict[int, float]:
     """近 30 天交易额环比增长率：用于识别「潜力客户」。"""
+    if customer_ids is not None and not customer_ids:
+        return {}
     today = date.today()
     last_start = today - timedelta(days=29)
     prev_start, prev_end = today - timedelta(days=59), today - timedelta(days=30)
-    rows = db.execute(
+    stmt = (
         select(
             SalesOrder.customer_id,
             func.sum(
@@ -174,7 +216,10 @@ def _recent_amounts(db: Session) -> dict[int, float]:
         )
         .where(SalesOrder.status.in_(analytics.VALID_SALES_STATUS))
         .group_by(SalesOrder.customer_id)
-    ).all()
+    )
+    if customer_ids is not None:
+        stmt = stmt.where(SalesOrder.customer_id.in_(customer_ids))
+    rows = db.execute(stmt).all()
     return {
         int(cid): fc.growth_percent(float(last or 0), float(prev or 0))
         for cid, last, prev in rows
@@ -224,12 +269,16 @@ def _customers(db: Session, owner: str | None) -> list[Customer]:
 def segments(db: Session, today: date | None = None, owner: str | None = None) -> dict:
     today = today or date.today()
     customers = _customers(db, owner)
-    stats_map = _order_stats(db)
-    payment_map = _payment_stats(db)
-    return_map = _return_stats(db)
-    ar_map = {item["customer_id"]: item for item in ar_service.customer_receivables(db)}
-    product_map = _product_stats(db)
-    growth_map = _recent_amounts(db)
+    customer_ids = _allowed_customer_ids(db, owner)
+    stats_map = _order_stats(db, customer_ids)
+    payment_map = _payment_stats(db, customer_ids)
+    return_map = _return_stats(db, customer_ids)
+    ar_map = {
+        item["customer_id"]: item
+        for item in _scope_receivables(ar_service.customer_receivables(db), customer_ids)
+    }
+    product_map = _product_stats(db, customer_ids=customer_ids)
+    growth_map = _recent_amounts(db, customer_ids)
 
     groups: dict[str, list[dict]] = {key: [] for key in SEGMENT_LABELS}
     for customer in customers:
@@ -286,8 +335,9 @@ def segments(db: Session, today: date | None = None, owner: str | None = None) -
 
 def churn_risks(db: Session, today: date | None = None, owner: str | None = None) -> list[dict]:
     today = today or date.today()
-    stats_map = _order_stats(db)
-    product_map = _product_stats(db)
+    customer_ids = _allowed_customer_ids(db, owner)
+    stats_map = _order_stats(db, customer_ids)
+    product_map = _product_stats(db, customer_ids=customer_ids)
     risks: list[dict] = []
     for customer in _customers(db, owner):
         stats = stats_map.get(customer.id)
@@ -333,9 +383,10 @@ def opportunities(
 ) -> list[dict]:
     """销售机会：复购、补货、交叉销售与促销候选，全部带交易依据。"""
     today = today or date.today()
-    stats_map = _order_stats(db)
-    product_map = _product_stats(db)
-    rows = db.execute(
+    customer_ids = _allowed_customer_ids(db, owner)
+    stats_map = _order_stats(db, customer_ids)
+    product_map = _product_stats(db, customer_ids=customer_ids)
+    seller_stmt = (
         select(SalesOrderItem.product_id, Product.name, func.sum(SalesOrderItem.quantity))
         .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
         .join(Product, Product.id == SalesOrderItem.product_id)
@@ -343,7 +394,10 @@ def opportunities(
         .group_by(SalesOrderItem.product_id, Product.name)
         .order_by(func.sum(SalesOrderItem.quantity).desc())
         .limit(10)
-    ).all()
+    )
+    if customer_ids is not None:
+        seller_stmt = seller_stmt.where(SalesOrder.customer_id.in_(customer_ids))
+    rows = db.execute(seller_stmt).all()
     best_sellers = [
         {"product_id": int(pid), "name": name, "quantity": int(qty or 0)} for pid, name, qty in rows
     ]
@@ -380,7 +434,7 @@ def opportunities(
                     "type": "cross_sell",
                     "product_id": item["product_id"],
                     "product": item["name"],
-                    "basis": f"该商品近 90 天全公司销量 {item['quantity']}，客户尚未采购",
+                    "basis": f"该商品近期销量 {item['quantity']}（同一数据范围），客户尚未采购",
                 }
             )
         if offers:
@@ -440,19 +494,24 @@ def profile(
         raise ValueError("客户不存在")
     if owner and (customer.owner or "") != owner:
         raise PermissionError("数据范围限制：只能查看本人负责的客户")
-    stats_map = _order_stats(db)
+    customer_ids = _allowed_customer_ids(db, owner)
+    stats_map = _order_stats(db, customer_ids)
     stats = stats_map.get(
         customer_id, {"orders": 0, "amount": 0.0, "first_order": None, "last_order": None}
     )
-    payment = _payment_stats(db).get(customer_id, {"paid": 0.0, "avg_days": None})
-    returned = _return_stats(db).get(customer_id, 0.0)
+    payment = _payment_stats(db, customer_ids).get(customer_id, {"paid": 0.0, "avg_days": None})
+    returned = _return_stats(db, customer_ids).get(customer_id, 0.0)
     receivable = next(
-        (item for item in ar_service.customer_receivables(db) if item["customer_id"] == customer_id),
+        (
+            item
+            for item in _scope_receivables(ar_service.customer_receivables(db), customer_ids)
+            if item["customer_id"] == customer_id
+        ),
         None,
     )
-    products = _product_stats(db, customer_id).get(customer_id, [])
+    products = _product_stats(db, customer_id, customer_ids).get(customer_id, [])
     segment, reasons = _classify(
-        stats, receivable, returned, today, _recent_amounts(db).get(customer_id)
+        stats, receivable, returned, today, _recent_amounts(db, customer_ids).get(customer_id)
     )
     last_order = stats["last_order"]
     last_date = last_order.date() if isinstance(last_order, datetime) else last_order

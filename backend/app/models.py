@@ -1658,6 +1658,8 @@ class PredictionSnapshot(Base):
     target_type: Mapped[str] = mapped_column(String(20), default="product", index=True)
     target_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
     model: Mapped[str] = mapped_column(String(40), default="")
+    # 预测时的数据范围：空=全部数据；非空=仅该用户名负责的数据，读取时按此隔离
+    owner: Mapped[str] = mapped_column(String(50), default="", index=True)
     horizon_days: Mapped[int] = mapped_column(Integer, default=30)
     period_start: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     period_end: Mapped[datetime] = mapped_column(DateTime, default=now)
@@ -1666,4 +1668,6 @@ class PredictionSnapshot(Base):
     error: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
     data_days: Mapped[int] = mapped_column(Integer, default=0)
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    # 预测明细（JSON）：现金流分层金额、情景假设等，便于事后复盘而不用重算
+    detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

@@ -17,7 +17,7 @@ class ReplenishmentParams(BaseModel):
 
 
 def _replenishment_plan(ctx: ToolContext, params: ReplenishmentParams) -> dict:
-    suggestions = get_replenishment(ctx.db, params.lead_time)[: params.limit]
+    suggestions = get_replenishment(ctx.db, params.lead_time, ctx.owner)[: params.limit]
     return {
         "lead_time": params.lead_time,
         "count": len(suggestions),

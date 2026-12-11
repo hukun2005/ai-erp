@@ -115,34 +115,66 @@ def _score_response(hours: list[float]) -> tuple[float, str, dict]:
     return score, "ok", {"samples": len(hours), "avg_response_hours": round(avg, 1)}
 
 
-def score_suppliers(db: Session, today: date | None = None) -> list[dict]:
+def _visible_supplier_ids(db: Session, owner: str | None) -> set[int] | None:
+    """own 范围下供应商可见性由本人采购单反推；all 范围返回 None 不限制。
+
+    供应商主表没有负责人字段，采购员只能看到自己下过单的供应商，
+    评分/价格/履约统计也必须只基于本人采购单，避免看到其他采购员的采购价。
+    """
+    if not owner:
+        return None
+    rows = db.scalars(
+        select(PurchaseOrder.supplier_id).where(PurchaseOrder.created_by == owner).distinct()
+    ).all()
+    return {int(sid) for sid in rows}
+
+
+def score_suppliers(
+    db: Session, today: date | None = None, owner: str | None = None
+) -> list[dict]:
     today = today or date.today()
-    suppliers = db.scalars(select(Supplier)).all()
+    supplier_ids = _visible_supplier_ids(db, owner)
+    if supplier_ids is not None and not supplier_ids:
+        return []
+    supplier_stmt = select(Supplier)
+    if supplier_ids is not None:
+        supplier_stmt = supplier_stmt.where(Supplier.id.in_(supplier_ids))
+    suppliers = db.scalars(supplier_stmt).all()
     if not suppliers:
         return []
 
+    def scoped(stmt):
+        return stmt if owner is None else stmt.where(PurchaseOrder.created_by == owner)
+
     received_rows = db.execute(
-        select(PurchaseOrder.supplier_id, func.sum(PurchaseOrder.total_amount), func.count(PurchaseOrder.id))
-        .where(PurchaseOrder.status == "received")
-        .group_by(PurchaseOrder.supplier_id)
+        scoped(
+            select(PurchaseOrder.supplier_id, func.sum(PurchaseOrder.total_amount), func.count(PurchaseOrder.id))
+            .where(PurchaseOrder.status == "received")
+            .group_by(PurchaseOrder.supplier_id)
+        )
     ).all()
     received_map = {int(sid): (float(amount or 0), int(count or 0)) for sid, amount, count in received_rows}
 
     ordered_rows = db.execute(
-        select(PurchaseOrder.supplier_id, func.count(PurchaseOrder.id))
-        .where(PurchaseOrder.status != "cancelled")
-        .group_by(PurchaseOrder.supplier_id)
+        scoped(
+            select(PurchaseOrder.supplier_id, func.count(PurchaseOrder.id))
+            .where(PurchaseOrder.status != "cancelled")
+            .group_by(PurchaseOrder.supplier_id)
+        )
     ).all()
     ordered_map = {int(sid): int(count or 0) for sid, count in ordered_rows}
 
-    return_rows = db.execute(
+    return_stmt = (
         select(PurchaseReturn.supplier_id, func.sum(PurchaseReturn.total_amount))
         .where(PurchaseReturn.status == "confirmed")
         .group_by(PurchaseReturn.supplier_id)
-    ).all()
+    )
+    if owner is not None:
+        return_stmt = return_stmt.where(PurchaseReturn.created_by == owner)
+    return_rows = db.execute(return_stmt).all()
     return_map = {int(sid): float(amount or 0) for sid, amount in return_rows}
 
-    price_rows = db.execute(
+    price_stmt = (
         select(
             PurchaseOrder.supplier_id,
             PurchaseOrder.order_date,
@@ -152,16 +184,22 @@ def score_suppliers(db: Session, today: date | None = None) -> list[dict]:
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.order_id)
         .where(PurchaseOrder.status.in_(("received", "ordered")))
         .order_by(PurchaseOrder.order_date)
-    ).all()
+    )
+    if owner is not None:
+        price_stmt = price_stmt.where(PurchaseOrder.created_by == owner)
+    price_rows = db.execute(price_stmt).all()
     price_by_supplier: dict[int, list[tuple[datetime, float, int]]] = {}
     for sid, order_date, unit_price, quantity in price_rows:
         price_by_supplier.setdefault(int(sid), []).append((order_date, float(unit_price or 0), int(quantity or 0)))
 
-    lead_rows = db.execute(
+    lead_stmt = (
         select(InboundOrder.supplier_id, InboundOrder.receipt_date, PurchaseOrder.order_date)
         .join(PurchaseOrder, PurchaseOrder.id == InboundOrder.purchase_order_id)
         .where(InboundOrder.status == "confirmed")
-    ).all()
+    )
+    if owner is not None:
+        lead_stmt = lead_stmt.where(PurchaseOrder.created_by == owner)
+    lead_rows = db.execute(lead_stmt).all()
     lead_by_supplier: dict[int, list[int]] = {}
     for sid, receipt_date, order_date in lead_rows:
         if not receipt_date or not order_date:
@@ -170,14 +208,17 @@ def score_suppliers(db: Session, today: date | None = None) -> list[dict]:
         if days >= 0:
             lead_by_supplier.setdefault(int(sid), []).append(days)
 
-    quote_rows = db.execute(
+    quote_stmt = (
         select(
             PurchaseInquiryQuote.supplier_id,
             PurchaseInquiryQuote.created_at,
             PurchaseInquiry.created_at,
         )
         .join(PurchaseInquiry, PurchaseInquiry.id == PurchaseInquiryQuote.inquiry_id)
-    ).all()
+    )
+    if owner is not None:
+        quote_stmt = quote_stmt.where(PurchaseInquiry.created_by == owner)
+    quote_rows = db.execute(quote_stmt).all()
     response_by_supplier: dict[int, list[float]] = {}
     for sid, quote_at, inquiry_at in quote_rows:
         if not quote_at or not inquiry_at:
@@ -251,9 +292,9 @@ def _supplier_suggestion(overall: float | None, dims: list[dict]) -> str:
     return f"{labels}偏弱，建议要求整改或引入备选供应商"
 
 
-def price_trends(db: Session, product_id: int) -> dict:
+def price_trends(db: Session, product_id: int, owner: str | None = None) -> dict:
     """单个商品的历史采购价格：按供应商对比，并给出涨跌提示。"""
-    rows = db.execute(
+    stmt = (
         select(
             PurchaseOrder.supplier_id,
             Supplier.name,
@@ -265,7 +306,10 @@ def price_trends(db: Session, product_id: int) -> dict:
         .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .where(PurchaseOrderItem.product_id == product_id, PurchaseOrder.status != "cancelled")
         .order_by(PurchaseOrder.order_date)
-    ).all()
+    )
+    if owner is not None:
+        stmt = stmt.where(PurchaseOrder.created_by == owner)
+    rows = db.execute(stmt).all()
     product = db.get(Product, product_id)
     by_supplier: dict[int, dict] = {}
     for sid, name, order_date, unit_price, quantity in rows:
@@ -308,12 +352,12 @@ def price_trends(db: Session, product_id: int) -> dict:
     }
 
 
-def purchase_suggestions(db: Session, lead_time: int = 15) -> list[dict]:
+def purchase_suggestions(db: Session, lead_time: int = 15, owner: str | None = None) -> list[dict]:
     """在补货建议上叠加供应商评分，给出推荐供应商与备选。"""
-    suggestions = get_replenishment(db, lead_time)
+    suggestions = get_replenishment(db, lead_time, owner)
     if not suggestions:
         return []
-    scores = {item["supplier_id"]: item for item in score_suppliers(db)}
+    scores = {item["supplier_id"]: item for item in score_suppliers(db, owner=owner)}
     for suggestion in suggestions:
         supplier = scores.get(suggestion.get("supplier_id") or 0)
         suggestion["supplier_score"] = supplier["score"] if supplier else None

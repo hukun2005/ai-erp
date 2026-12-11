@@ -43,7 +43,7 @@ def replenishment(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:replenish")),
 ):
-    return ai_service.get_replenishment(db, lead_time)
+    return ai_service.get_replenishment(db, lead_time, scope_owner(user))
 
 
 @router.get("/forecast", summary="销售预测")
@@ -77,7 +77,7 @@ def create_purchase_from_suggestions(
     _: User = Depends(require_perm("purchase:manage")),
 ):
     product_ids = (payload or {}).get("product_ids")
-    suggestions = ai_service.get_replenishment(db)
+    suggestions = ai_service.get_replenishment(db, owner=scope_owner(user))
     if product_ids:
         suggestions = [s for s in suggestions if s["product_id"] in product_ids]
     suggestions = [s for s in suggestions if s["supplier_id"]]

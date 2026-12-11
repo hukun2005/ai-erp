@@ -21,8 +21,10 @@ MODEL_VERSION = "wma7_30_trend_weekday_v1"
 MIN_DATA_DAYS = 7
 
 
-def _daily_sales(db: Session, product_id: int, start: date, end: date) -> dict[date, int]:
-    rows = db.execute(
+def _daily_sales(
+    db: Session, product_id: int, start: date, end: date, owner: str | None = None
+) -> dict[date, int]:
+    stmt = (
         select(func.date(SalesOrder.order_date), func.sum(SalesOrderItem.quantity))
         .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
         .where(
@@ -32,7 +34,10 @@ def _daily_sales(db: Session, product_id: int, start: date, end: date) -> dict[d
             func.date(SalesOrder.order_date) <= end.isoformat(),
         )
         .group_by(func.date(SalesOrder.order_date))
-    ).all()
+    )
+    if owner:
+        stmt = stmt.where(SalesOrder.created_by == owner)
+    rows = db.execute(stmt).all()
     result: dict[date, int] = {}
     for day, qty in rows:
         parsed = day if isinstance(day, date) else datetime.strptime(str(day)[:10], "%Y-%m-%d").date()
@@ -71,7 +76,11 @@ def _weekday_factors(series: dict[date, int], today: date) -> tuple[dict[int, fl
 
 
 def forecast_product(
-    db: Session, product_id: int, horizon_days: int = 30, today: date | None = None
+    db: Session,
+    product_id: int,
+    horizon_days: int = 30,
+    today: date | None = None,
+    owner: str | None = None,
 ) -> dict:
     today = today or date.today()
     horizon_days = max(1, min(int(horizon_days), 180))
@@ -80,7 +89,7 @@ def forecast_product(
         raise ValueError("商品不存在")
 
     start = today - timedelta(days=179)
-    series = _daily_sales(db, product_id, start, today)
+    series = _daily_sales(db, product_id, start, today, owner)
     data_days = len(series)
     total_180 = sum(series.values())
     last7 = sum(series.get(today - timedelta(days=i), 0) for i in range(7))
@@ -163,12 +172,16 @@ def forecast_product(
 
 
 def forecast_all(
-    db: Session, horizon_days: int = 30, today: date | None = None, limit: int = 50
+    db: Session,
+    horizon_days: int = 30,
+    today: date | None = None,
+    limit: int = 50,
+    owner: str | None = None,
 ) -> dict:
     products = db.scalars(select(Product).where(Product.is_active == True)).all()  # noqa: E712
     items = []
     for product in products:
-        items.append(forecast_product(db, product.id, horizon_days, today))
+        items.append(forecast_product(db, product.id, horizon_days, today, owner))
     items.sort(key=lambda item: item["predicted_quantity"], reverse=True)
     return {
         "horizon_days": horizon_days,
@@ -183,15 +196,20 @@ def forecast_all(
 
 
 def record_snapshot(
-    db: Session, product_id: int, horizon_days: int = 30, today: date | None = None
+    db: Session,
+    product_id: int,
+    horizon_days: int = 30,
+    today: date | None = None,
+    owner: str | None = None,
 ) -> PredictionSnapshot:
     today = today or date.today()
-    result = forecast_product(db, product_id, horizon_days, today)
+    result = forecast_product(db, product_id, horizon_days, today, owner)
     snapshot = PredictionSnapshot(
         kind="demand",
         target_type="product",
         target_id=product_id,
         model=result["model"],
+        owner=owner or "",
         horizon_days=horizon_days,
         period_start=datetime.combine(today + timedelta(days=1), datetime.min.time()),
         period_end=datetime.combine(today + timedelta(days=horizon_days), datetime.min.time()),
@@ -205,19 +223,24 @@ def record_snapshot(
     return snapshot
 
 
-def evaluate(db: Session, today: date | None = None) -> dict:
-    """回填已到期预测的真实值，并统计准确率（1 − MAPE）。"""
+def evaluate(db: Session, today: date | None = None, owner: str | None = None) -> dict:
+    """回填已到期预测的真实值，并统计准确率（1 − MAPE）。
+
+    owner 非空时只处理并统计该数据范围的快照，避免一个人的预测误差
+    通过「准确率」接口泄露另一部分业务的数据表现。
+    """
     today = today or date.today()
-    pending = db.scalars(
-        select(PredictionSnapshot).where(
-            PredictionSnapshot.actual == None,  # noqa: E711
-            PredictionSnapshot.period_end <= datetime.combine(today, datetime.max.time()),
-        )
-    ).all()
+    pending_stmt = select(PredictionSnapshot).where(
+        PredictionSnapshot.actual == None,  # noqa: E711
+        PredictionSnapshot.period_end <= datetime.combine(today, datetime.max.time()),
+    )
+    if owner:
+        pending_stmt = pending_stmt.where(PredictionSnapshot.owner == owner)
+    pending = db.scalars(pending_stmt).all()
     for snapshot in pending:
         start = snapshot.period_start.date()
         end = snapshot.period_end.date()
-        actual = db.scalar(
+        actual_stmt = (
             select(func.coalesce(func.sum(SalesOrderItem.quantity), 0))
             .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
             .where(
@@ -226,15 +249,19 @@ def evaluate(db: Session, today: date | None = None) -> dict:
                 func.date(SalesOrder.order_date) >= start.isoformat(),
                 func.date(SalesOrder.order_date) <= end.isoformat(),
             )
-        ) or 0
+        )
+        if snapshot.owner:
+            actual_stmt = actual_stmt.where(SalesOrder.created_by == snapshot.owner)
+        actual = db.scalar(actual_stmt) or 0
         snapshot.actual = float(actual)
         denominator = max(float(actual), snapshot.predicted, 1.0)
         snapshot.error = round(abs(snapshot.predicted - float(actual)) / denominator, 4)
     db.commit()
 
-    closed = db.scalars(
-        select(PredictionSnapshot).where(PredictionSnapshot.actual != None)  # noqa: E711
-    ).all()
+    closed_stmt = select(PredictionSnapshot).where(PredictionSnapshot.actual != None)  # noqa: E711
+    if owner:
+        closed_stmt = closed_stmt.where(PredictionSnapshot.owner == owner)
+    closed = db.scalars(closed_stmt).all()
     if not closed:
         return {"samples": 0, "accuracy": None, "note": "还没有到期的预测，暂时无法评估准确率"}
     mape = sum(snapshot.error or 0 for snapshot in closed) / len(closed)

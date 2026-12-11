@@ -18,12 +18,15 @@ from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier
 from . import analytics
 
 
-def get_replenishment(db: Session, lead_time: int = 15) -> List[dict]:
+def get_replenishment(
+    db: Session, lead_time: int = 15, owner: str | None = None
+) -> List[dict]:
     """按近 30 天日均销量测算每个商品的建议补货量与建议供应商。
 
     lead_time 为采购周期（天）：可支撑天数低于该周期、或库存跌破安全线时才建议补货。
+    owner 非空时销量只统计本人负责的订单，避免 own 范围用户通过补货测算拿到全公司销量。
     """
-    products = analytics.product_sales(db, 30)
+    products = analytics.product_sales(db, 30, owner)
     sold_map = {p["id"]: p["qty"] for p in products}
     all_products = db.scalars(select(Product).where(Product.is_active == True)).all()  # noqa: E712
 
