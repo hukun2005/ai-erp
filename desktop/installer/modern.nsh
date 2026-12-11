@@ -1,13 +1,12 @@
-; AI-ERP Windows 10 / 11 主版本安装包的系统检测
+﻿; AI-ERP Windows 10 / 11 主版本安装包的系统检测
 ;
 ; 安装前检查：
 ;   1. 只支持 64 位系统
 ;   2. Windows 7 / 8 / 8.1 不允许安装（Electron 45 已不支持），引导使用兼容版
 ;   3. 已安装 Windows 7 兼容版时提示将替换为主版本（用户数据保留）
-;   4. 已安装更高版本时提示不要降级
+; 同运行环境的降级由应用内自动更新（allowDowngrade=false）拦截。
 !include "LogicLib.nsh"
 !include "x64.nsh"
-!include "FileFunc.nsh"
 
 !macro customInit
   ${IfNot} ${RunningX64}
@@ -36,15 +35,6 @@
   ${If} $R2 == "win7"
     MessageBox MB_YESNO|MB_ICONINFORMATION "检测到已安装 AI-ERP Windows 7 兼容版。$\r$\n$\r$\n安装主版本会替换程序文件，用户数据（数据库、上传文件、日志）保持不变。是否继续？" IDYES +2
     Abort
-  ${EndIf}
-
-  ReadRegStr $R3 HKCU "Software\AI-ERP" "Version"
-  ${If} $R3 != ""
-    ${VersionCompare} "${VERSION}" "$R3" $R4
-    ${If} $R4 == 2
-      MessageBox MB_YESNO|MB_ICONEXCLAMATION "当前已安装更高版本 $R3，本安装包为 ${VERSION}。$\r$\n$\r$\n降级不会删除用户数据，但可能不兼容新版数据结构。是否继续？" IDYES +2
-      Abort
-    ${EndIf}
   ${EndIf}
 !macroend
 
