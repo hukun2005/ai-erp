@@ -241,6 +241,8 @@ export const decisionApi = {
   cashflow: (days = 30) => http.get('/decision/cashflow', { params: { days } }),
   cashflowRisks: () => http.get('/decision/cashflow/risks'),
   cashflowSuggestions: () => http.get('/decision/cashflow/suggestions'),
+  cashflowSnapshot: (days = 30) => http.post('/decision/cashflow/snapshot', null, { params: { horizon: days } }),
+  cashflowEvaluation: () => http.get('/decision/cashflow/evaluation'),
   supplierScores: () => http.get('/decision/suppliers/scores'),
   priceTrends: (productId) => http.get('/decision/suppliers/price-trends', { params: { product_id: productId } }),
   purchaseSuggestions: (leadTime = 15) =>

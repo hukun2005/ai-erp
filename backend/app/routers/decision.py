@@ -115,6 +115,33 @@ def cashflow_suggestions(
     return {"items": cashflow.suggestions(db, owner=scope_owner(user)), "note": "AI 只生成建议，不会付款、转账或修改银行数据"}
 
 
+@router.post("/cashflow/snapshot", summary="保存一次现金流预测用于后续准确率评估")
+def cashflow_snapshot(
+    horizon: int = Query(30),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("finance:view")),
+):
+    if horizon not in (7, 30, 90):
+        raise HTTPException(status_code=400, detail="预测周期只支持 7 / 30 / 90 天")
+    snapshot = cashflow.record_forecast(db, horizon, owner=scope_owner(user))
+    return {
+        "id": snapshot.id,
+        "horizon_days": snapshot.horizon_days,
+        "predicted": snapshot.predicted,
+        "confidence": snapshot.confidence,
+        "period_end": snapshot.period_end.isoformat(timespec="seconds"),
+        "model": snapshot.model,
+    }
+
+
+@router.get("/cashflow/evaluation", summary="现金流预测准确率评估")
+def cashflow_evaluation(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("finance:view")),
+):
+    return cashflow.evaluate_forecasts(db, owner=scope_owner(user))
+
+
 @router.get("/suppliers/scores", summary="供应商智能评分")
 def supplier_scores(
     db: Session = Depends(get_db),

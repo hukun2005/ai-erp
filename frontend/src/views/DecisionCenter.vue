@@ -13,9 +13,11 @@ const range = ref('30d')
 const overview = ref({ metrics: {}, health: { dimensions: [] }, anomalies: [], anomaly_summary: {} })
 const report = ref({ sections: [], priorities: [] })
 const cashDays = ref(30)
-const cashflow = ref({ buckets: [], summary: {}, inflows: [], outflows: [] })
+const cashScenario = ref('base')
+const cashflow = ref({ buckets: [], summary: {}, inflows: [], outflows: [], scenarios: {}, certainty: {} })
 const cashRisks = ref([])
 const cashSuggestions = ref([])
+const cashEvaluation = ref(null)
 const decisions = ref([])
 const effectiveness = ref(null)
 
@@ -64,6 +66,13 @@ const anomalySummary = computed(() => overview.value.anomaly_summary || {})
 const levelTag = { high: 'danger', medium: 'warning', low: 'info' }
 const levelText = { high: '高风险', medium: '中风险', low: '提示' }
 
+// 情景切换只影响展示，不改写后端计算；A 类资金余额在三种情景中完全一致
+const cashView = computed(() => {
+  const scenario = cashflow.value?.scenarios?.[cashScenario.value]
+  return scenario || { summary: cashflow.value.summary || {}, buckets: cashflow.value.buckets || [] }
+})
+const certainty = computed(() => cashflow.value?.certainty || {})
+
 function fmt(value) {
   return Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
@@ -71,7 +80,7 @@ function fmt(value) {
 async function loadOverview() {
   loading.value = true
   try {
-    const [summary, daily, cash, risks, advice, list, effect] = await Promise.all([
+    const [summary, daily, cash, risks, advice, list, effect, cashEval] = await Promise.all([
       decisionApi.overview({ range: range.value }),
       decisionApi.dailyReport(),
       decisionApi.cashflow(cashDays.value),
@@ -79,12 +88,14 @@ async function loadOverview() {
       decisionApi.cashflowSuggestions(),
       decisionApi.decisions({ limit: 8 }),
       decisionApi.effectiveness(),
+      decisionApi.cashflowEvaluation(),
     ])
     overview.value = summary
     report.value = daily
     cashflow.value = cash
     cashRisks.value = risks.items || []
     cashSuggestions.value = advice.items || []
+    cashEvaluation.value = cashEval
     decisions.value = list.items || []
     effectiveness.value = effect
   } catch (error) {
@@ -102,6 +113,16 @@ async function changeRange(value) {
 async function changeCashDays(days) {
   cashDays.value = days
   cashflow.value = await decisionApi.cashflow(days)
+}
+
+async function saveCashSnapshot() {
+  try {
+    const result = await decisionApi.cashflowSnapshot(cashDays.value)
+    ElMessage.success(`已保存 ${result.horizon_days} 天现金流预测，到期后自动回填误差`)
+    cashEvaluation.value = await decisionApi.cashflowEvaluation()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '预测快照保存失败')
+  }
 }
 
 async function createDecision(anomaly) {
@@ -275,31 +296,54 @@ onMounted(loadOverview)
           >
             {{ days }} 天
           </el-button>
+          <el-button size="small" @click="saveCashSnapshot">保存预测快照</el-button>
         </div>
+      </div>
+      <div class="certainty-strip">
+        <div v-for="key in ['A', 'B', 'C']" :key="key" class="certainty-item">
+          <b>{{ certainty[key]?.label || key }}</b>
+          <div class="muted">
+            流入 {{ money(certainty[key]?.inflow) }} / 流出 {{ money(certainty[key]?.outflow) }}
+          </div>
+          <div class="muted">{{ certainty[key]?.note }}</div>
+        </div>
+      </div>
+      <div class="cash-tabs">
+        <span class="muted">情景：</span>
+        <el-button
+          v-for="key in ['conservative', 'base', 'optimistic']"
+          :key="key"
+          size="small"
+          :type="cashScenario === key ? 'primary' : 'default'"
+          @click="cashScenario = key"
+        >
+          {{ cashflow.scenarios?.[key]?.label || key }}
+        </el-button>
+        <span class="muted">{{ cashflow.scenarios?.[cashScenario]?.assumption }}</span>
       </div>
       <div class="cash-summary">
-        <div><span class="muted">当前资金</span><b>{{ money(cashflow.opening_balance) }}</b></div>
-        <div><span class="muted">预计回款</span><b class="up">{{ money(cashflow.summary?.expected_inflow) }}</b></div>
-        <div><span class="muted">预计付款</span><b class="down">{{ money(cashflow.summary?.expected_outflow) }}</b></div>
-        <div><span class="muted">期末资金</span><b>{{ money(cashflow.summary?.closing_balance) }}</b></div>
+        <div><span class="muted">当前资金（A 类）</span><b>{{ money(cashflow.opening_balance) }}</b></div>
+        <div><span class="muted">预计回款</span><b class="up">{{ money(cashView.summary?.expected_inflow) }}</b></div>
+        <div><span class="muted">预计付款</span><b class="down">{{ money(cashView.summary?.expected_outflow) }}</b></div>
+        <div><span class="muted">期末资金</span><b>{{ money(cashView.summary?.closing_balance) }}</b></div>
         <div>
           <span class="muted">最低余额</span>
-          <b :class="cashflow.summary?.min_balance < 0 ? 'down' : ''">{{ money(cashflow.summary?.min_balance) }}</b>
+          <b :class="cashView.summary?.min_balance < 0 ? 'down' : ''">{{ money(cashView.summary?.min_balance) }}</b>
         </div>
       </div>
-      <el-table :data="cashflow.buckets" size="small" max-height="260">
+      <el-table :data="cashView.buckets" size="small" max-height="260">
         <el-table-column prop="label" label="区间" width="130" />
-        <el-table-column label="已确认回款">
-          <template #default="{ row }">{{ fmt(row.confirmed_inflow) }}</template>
+        <el-table-column label="应收回款（B）">
+          <template #default="{ row }">{{ fmt(row.b_inflow) }}</template>
         </el-table-column>
-        <el-table-column label="预计回款">
-          <template #default="{ row }">{{ fmt(row.estimated_inflow) }}</template>
+        <el-table-column label="趋势收入（C）">
+          <template #default="{ row }">{{ fmt(row.c_inflow) }}</template>
         </el-table-column>
-        <el-table-column label="已确认付款">
-          <template #default="{ row }">{{ fmt(row.confirmed_outflow) }}</template>
+        <el-table-column label="应付付款（B）">
+          <template #default="{ row }">{{ fmt(row.b_outflow) }}</template>
         </el-table-column>
-        <el-table-column label="预计付款">
-          <template #default="{ row }">{{ fmt(row.estimated_outflow) }}</template>
+        <el-table-column label="趋势支出（C）">
+          <template #default="{ row }">{{ fmt(row.c_outflow) }}</template>
         </el-table-column>
         <el-table-column label="期末余额" width="130">
           <template #default="{ row }">
@@ -307,6 +351,13 @@ onMounted(loadOverview)
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="cashEvaluation" class="muted cash-eval">
+        预测准确率：
+        <template v-if="cashEvaluation.samples">
+          {{ cashEvaluation.accuracy }}%（样本 {{ cashEvaluation.samples }} 条）
+        </template>
+        <template v-else>样本不足（{{ cashEvaluation.note }}）</template>
+      </div>
       <div v-if="cashRisks.length" class="advice">
         <div class="sub-title">资金风险</div>
         <div v-for="risk in cashRisks" :key="risk.type" class="advice-item">
@@ -539,6 +590,24 @@ onMounted(loadOverview)
 }
 .cash-summary b {
   font-size: 16px;
+}
+.certainty-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.certainty-item {
+  border: 1px solid var(--border, #ebeef5);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cash-eval {
+  margin: 8px 0 4px;
 }
 .up {
   color: #10b981;
