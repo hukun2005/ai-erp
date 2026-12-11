@@ -79,6 +79,8 @@ ALL_PERMISSIONS = [
     "automation:manage",
     "approval:manage",
     "credit:manage",
+    "document:view",
+    "document:import",
 ]
 
 ROLE_DEFINITIONS: Dict[str, dict] = {
@@ -122,6 +124,7 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "document:generate",
             "document:recognize",
             "document:print",
+            "document:import",
             "ai:assist",
             "ai:insight",
             "ai:forecast",
@@ -163,6 +166,7 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "document:generate",
             "document:recognize",
             "document:print",
+            "document:import",
             "ai:assist",
             "ai:insight",
             "ai:replenish",
@@ -208,6 +212,7 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "document:generate",
             "document:recognize",
             "document:print",
+            "document:import",
             "ai:assist",
             "ai:insight",
         ],
@@ -252,6 +257,7 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "document:generate",
             "document:recognize",
             "document:print",
+            "document:import",
             "payable:view",
             "payable:manage",
             "invoice:view",

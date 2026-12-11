@@ -1,3 +1,10 @@
-# Windows 7 / Python 3.8 兼容环境的开发与 CI 依赖
+# Windows 7 / CPython 3.8 development and CI lock.
+# ASCII-only for the same pip 21.1.1 code-page reason as requirements-win7.txt.
 -r requirements-win7.txt
+
 pytest==8.3.3
+iniconfig==2.1.0
+packaging==26.2
+pluggy==1.5.0
+tomli==2.5.0
+colorama==0.4.6

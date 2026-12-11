@@ -114,13 +114,14 @@ async function checkForUpdates({ interactive = false } = {}) {
   const url = normalizeUrl(config.updateUrl)
   if (!url) {
     if (interactive) {
+      const metadata = platform.flavor === platform.FLAVORS.WIN7 ? 'win7.yml' : 'latest.yml'
       dialog.showMessageBox({
         type: 'warning',
         title: '尚未配置更新源',
         message: '当前安装包没有配置更新地址。',
         detail:
           '请在 userData/config.json 里填写 updateUrl（例如 https://你的服务器/ai-erp/），' +
-          '并把 electron-builder 生成的 latest.yml 和安装包一起上传到该目录。'
+          `并把 electron-builder 生成的 ${metadata} 和安装包一起上传到该目录。`
       })
     }
     return

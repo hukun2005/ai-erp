@@ -490,6 +490,34 @@ export const exchangeApi = {
   export: (params) => http.get('/data-exchange/export', { params, responseType: 'blob' }),
 }
 
+export const documentImportApi = {
+  status: () => http.get('/document-import/status'),
+  list: (params) => http.get('/document-import/tasks', { params }),
+  detail: (id) => http.get(`/document-import/tasks/${id}`),
+  preview: (id, params) => http.get(`/document-import/tasks/${id}/preview`, { params }),
+  upload: (files, allowDuplicate = false) => {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    if (allowDuplicate) form.append('allow_duplicate', 'true')
+    return http.post('/document-import/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
+    })
+  },
+  reclassify: (id, module) => http.post(`/document-import/tasks/${id}/reclassify`, { module }),
+  remap: (id, overrides) => http.post(`/document-import/tasks/${id}/remap`, { overrides }),
+  validate: (id, options = {}) => http.post(`/document-import/tasks/${id}/validate`, { options }),
+  updateRow: (id, rowId, payload) => http.post(`/document-import/tasks/${id}/rows/${rowId}`, payload),
+  commit: (id, options = {}) => http.post(`/document-import/tasks/${id}/commit`, { options }),
+  cancel: (id, reason = '') => http.post(`/document-import/tasks/${id}/cancel`, { reason }),
+  retry: (id, options = {}) => http.post(`/document-import/tasks/${id}/retry`, { options }),
+  undo: (id) => http.post(`/document-import/tasks/${id}/undo`),
+  report: (id) => http.get(`/document-import/tasks/${id}/report`),
+  reportXlsx: (id) =>
+    http.get(`/document-import/tasks/${id}/report.xlsx`, { responseType: 'blob' }),
+  mappings: (params) => http.get('/document-import/mappings', { params }),
+}
+
 export const backupApi = {
   list: () => http.get('/backups'),
   create: () => http.post('/backups'),

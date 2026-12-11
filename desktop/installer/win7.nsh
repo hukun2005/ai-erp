@@ -8,22 +8,32 @@
 !include "LogicLib.nsh"
 !include "x64.nsh"
 
+; Windows 10/11 也把 CurrentVersion 报成 6.3，因此先看只存在于 10+ 的
+; CurrentMajorVersionNumber；不存在（0）时再用 CurrentVersion=6.1 与
+; CSDVersion 判断 Windows 7 SP1。检测只做提示和拦截，不修改系统信息。
+
 !macro customInit
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "AI-ERP Windows 7 兼容版仅提供 64 位安装包。$\r$\n$\r$\n当前系统为 32 位，请改用 64 位 Windows 7 SP1 或升级到 Windows 10/11。"
     Abort
   ${EndIf}
 
-  ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
-  ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CSDVersion"
+  ReadRegDWORD $R0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentMajorVersionNumber"
+  ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
+  ReadRegStr $R2 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CSDVersion"
 
-  ${If} $R0 != "6.1"
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION "此安装包仅适用于 Windows 7 SP1（检测到系统版本 $R0）。$\r$\n$\r$\nWindows 10/11 请安装 AI-ERP-Setup-Win10-11-x64.exe。$\r$\n是否仍要继续安装？" IDYES +2
+  ${If} $R0 >= 10
+    MessageBox MB_OK|MB_ICONSTOP "检测到 Windows 10/11。$\r$\n$\r$\n请安装 AI-ERP-Setup-Win10-11-x64.exe；Windows 7 兼容版不能覆盖主版本。"
     Abort
   ${EndIf}
 
-  ${If} $R1 == ""
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION "检测到 Windows 7 未安装 Service Pack 1。$\r$\n$\r$\nAI-ERP 需要 Windows 7 SP1 及相应根证书/TLS 补丁，未打补丁的系统可能无法连接 AI 服务。$\r$\n是否仍要继续安装？" IDYES +2
+  ${If} $R1 != "6.1"
+    MessageBox MB_OK|MB_ICONSTOP "此安装包仅适用于 Windows 7 SP1（64 位）。$\r$\n$\r$\nWindows 8/8.1 不在支持范围内；Windows 10/11 请安装 AI-ERP-Setup-Win10-11-x64.exe。"
+    Abort
+  ${EndIf}
+
+  ${If} $R2 == ""
+    MessageBox MB_OK|MB_ICONSTOP "检测到 Windows 7 未安装 Service Pack 1。$\r$\n$\r$\nAI-ERP 需要 Windows 7 SP1 及相应根证书/TLS 补丁，请先安装 SP1 再运行安装程序。"
     Abort
   ${EndIf}
 

@@ -12,6 +12,7 @@
 - **风控与自动化**：客户信用管控、风险雷达、自动化规则、定时调度预警
 - **协同与审计**：飞书群机器人通知、站内收件箱、审计日志、单据打印
 - **数据交换**：Excel/CSV 导入导出、数据备份与恢复
+- **智能文档导入**：Word / Excel / CSV 自动识别客户、商品、库存与单据，AI + 规则双引擎，预览确认后写入 ERP
 
 ## 技术栈
 
@@ -56,8 +57,21 @@ npm install
 npm run dev
 ```
 
+## Windows 兼容性
+
+| 系统 | 构建目标 | 运行时 |
+|---|---|---|
+| Windows 10 / 11 x64 | `AI-ERP-Setup-Win10-11-x64.exe` | Electron 45.7.0 / Chromium 156 |
+| Windows 7 SP1 x64 | `AI-ERP-Setup-Win7-x64.exe` | Electron 22.3.27 / Chromium 108 / Python 3.8 |
+
+两套安装包共用同一份业务代码、API、数据库模型和权限体系，只在打包与运行时层分离。
+Windows 7 兼容版使用的 Electron 22 与 Python 3.8 均已停止安全维护，仅作为旧系统过渡方案；
+Windows 7 真机安装/运行仍需按 `docs/WINDOWS_INSTALL_UPGRADE_TEST.md` 验收，未验证前不声明兼容完成。
+安装包构建方法与当前验收状态见 `docs/WINDOWS_FINAL_ACCEPTANCE_REPORT.md`。
+
 ## 相关链接
 
 - 仓库：https://github.com/hukun2005/ai-erp
 - 安装包下载：https://github.com/hukun2005/ai-erp/releases/tag/v1.0.9
 - 使用手册：仓库根目录 `ai-erp-user-manual-v1.4-20261106.pdf`
+- 智能文档导入：[架构与使用文档](docs/smart-document-import-architecture.md)

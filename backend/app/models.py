@@ -1790,3 +1790,112 @@ class PredictionSnapshot(Base):
     # 预测明细（JSON）：现金流分层金额、情景假设等，便于事后复盘而不用重算
     detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# ---------------- 智能文档导入 ----------------
+class DocumentImportTask(Base):
+    """一次「文件 × 目标模块」导入任务。
+
+    一个文件可能同时包含客户、商品、库存等多个业务类型，识别后会按模块拆成
+    多条任务（共用 batch_no 与文件 SHA256），这样每个模块都能独立预览、校验、
+    提交、取消与重试，不会因为其中一类数据失败而影响其他任务。
+    """
+
+    __tablename__ = "document_import_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    batch_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    username: Mapped[str] = mapped_column(String(50), default="", index=True)
+    role: Mapped[str] = mapped_column(String(20), default="")
+    filename: Mapped[str] = mapped_column(String(200), default="")
+    stored_path: Mapped[str] = mapped_column(String(300), default="")
+    file_sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    file_type: Mapped[str] = mapped_column(String(10), default="")  # docx/doc/xlsx/xls/csv
+    # 来源位置：Excel 的工作表名、Word 的表格序号或正文
+    source_label: Mapped[str] = mapped_column(String(120), default="")
+    module: Mapped[str] = mapped_column(String(30), default="", index=True)
+    module_label: Mapped[str] = mapped_column(String(30), default="")
+    status: Mapped[str] = mapped_column(String(20), default="UPLOADED", index=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    detection_source: Mapped[str] = mapped_column(String(20), default="rule")  # rule/ai/manual
+    row_total: Mapped[int] = mapped_column(Integer, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    mapping_json: Mapped[str] = mapped_column(Text, default="[]")
+    options_json: Mapped[str] = mapped_column(Text, default="{}")
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    duplicate_of: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+    rows: Mapped[List["DocumentImportRow"]] = relationship(
+        back_populates="task", cascade="all, delete-orphan"
+    )
+
+
+class DocumentImportRow(Base):
+    """导入预览行：原始值、映射值、清洗值、匹配结果、校验问题全部留痕。
+
+    行数据是预览与追溯的唯一来源，提交时按行导入，失败行单独记录原因，
+    不允许为了「看起来成功」而丢弃原始值。
+    """
+
+    __tablename__ = "document_import_rows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("document_import_tasks.id"), index=True)
+    row_no: Mapped[int] = mapped_column(Integer, default=0)
+    source_location: Mapped[str] = mapped_column(String(120), default="")
+    raw_json: Mapped[str] = mapped_column(Text, default="{}")
+    mapped_json: Mapped[str] = mapped_column(Text, default="{}")
+    normalized_json: Mapped[str] = mapped_column(Text, default="{}")
+    match_json: Mapped[str] = mapped_column(Text, default="{}")
+    issues_json: Mapped[str] = mapped_column(Text, default="[]")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    # pending / ready / warning / error / excluded / imported / skipped / failed
+    entity_type: Mapped[str] = mapped_column(String(30), default="")
+    entity_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    entity_no: Mapped[str] = mapped_column(String(60), default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    excluded: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    task: Mapped[DocumentImportTask] = relationship(back_populates="rows")
+
+
+class DocumentImportMappingRule(Base):
+    """字段映射学习：记录经过提交验证的「原始表头 → ERP 字段」规则。
+
+    只把真实导入成功的映射沉淀为规则；AI 猜测仅作为任务内建议，未验证前不得
+    变成全局标准。按模块 + 模板结构区分，避免 A 客户模板的规则污染 B 模板。
+    """
+
+    __tablename__ = "document_import_mapping_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "module", "source_key", "template_signature", name="uq_doc_mapping_rule"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    module: Mapped[str] = mapped_column(String(30), index=True)
+    source_key: Mapped[str] = mapped_column(String(120), index=True)
+    target_field: Mapped[str] = mapped_column(String(60), default="")
+    template_signature: Mapped[str] = mapped_column(String(64), default="", index=True)
+    source: Mapped[str] = mapped_column(String(20), default="rule")  # rule/ai/user
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    fail_count: Mapped[int] = mapped_column(Integer, default=0)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    verified_by: Mapped[str] = mapped_column(String(50), default="")
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)

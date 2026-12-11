@@ -65,6 +65,21 @@ class Settings:
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", str(DATA_DIR / "uploads")))
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
+    # 智能文档导入：解析资源限制，避免超大文件拖垮桌面端
+    DOC_IMPORT_MAX_MB: int = int(os.getenv("DOC_IMPORT_MAX_MB", "20"))
+    DOC_IMPORT_MAX_FILES: int = int(os.getenv("DOC_IMPORT_MAX_FILES", "10"))
+    DOC_IMPORT_MAX_ROWS: int = int(os.getenv("DOC_IMPORT_MAX_ROWS", "5000"))
+    DOC_IMPORT_MAX_COLS: int = int(os.getenv("DOC_IMPORT_MAX_COLS", "200"))
+    DOC_IMPORT_MAX_SHEETS: int = int(os.getenv("DOC_IMPORT_MAX_SHEETS", "30"))
+    # 单个 zip 解压后的总字节上限：防 zip 解压炸弹
+    DOC_IMPORT_MAX_UNZIPPED_MB: int = int(os.getenv("DOC_IMPORT_MAX_UNZIPPED_MB", "100"))
+    # 旧版 .doc 转换器：默认自动查找 LibreOffice 的 soffice，也可显式指定路径
+    DOC_CONVERTER: str = os.getenv("DOC_CONVERTER", "")
+    # 低置信度字段是否允许提交（默认不允许，必须人工确认）
+    DOC_IMPORT_ALLOW_LOW_CONFIDENCE: bool = os.getenv(
+        "DOC_IMPORT_ALLOW_LOW_CONFIDENCE", "0"
+    ) not in ("0", "false", "False", "")
+
     # 桌面版由后端直接托管前端静态文件：Electron 只需访问一个地址，无需额外 Web 服务
     FRONTEND_DIR: Path = Path(os.getenv("FRONTEND_DIR", str(RESOURCE_DIR / "web")))
 
