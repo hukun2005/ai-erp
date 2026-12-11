@@ -85,7 +85,7 @@ Python 3.8.10 实测 327.61 秒；现代 Python 3.13.15 同样 195 项）。
 | Python 3.8 冻结后端 | ✅ 已验证（Win11） | PyInstaller 6.11.1 产物 `/api/health=ok`，自动建库/WAL/日志正常 |
 | Electron 22 + Python 3.8 解包应用启动 | ✅ 仅在 Windows 11 上冒烟 | 主窗口显示、后端健康、正常关闭无残留；**不等于 Win7 启动** |
 | 安装包 NSIS 脚本可编译 | ✅ 已验证 | makensis 3.0.4.1 编译通过 |
-| 完整 NSIS 安装包构建 | ❌ **本机失败** | electron-builder 生成 uninstaller 的中间安装包被本机系统拦截（exit 2）；干净 runner 待复验 |
+| 完整 NSIS 安装包构建 | ✅ CI / ❌ 本机 | GitHub windows-latest 构建成功（run 48742961690，`AI-ERP-Setup-Win7-x64.exe` 97,013,704 bytes）；本机生成 uninstaller 的中间安装包被系统拦截（exit 2） |
 | 安装包在 Win7 真实安装 | ❌ **未验证** | 无 Win7 环境 |
 | 应用在 Win7 启动/登录 | ❌ **未验证** | 同上 |
 | Win7 下 Chromium 108 渲染/输入法/打印 | ❌ **未验证** | 同上 |

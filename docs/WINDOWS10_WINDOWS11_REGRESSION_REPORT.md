@@ -32,7 +32,8 @@
 | 老库结构迁移测试 | ✅ 通过 | `tests/test_schema_migration.py` |
 | Electron 45 解包构建 | ✅ 通过 | 本机 `modern-unpacked` |
 | Electron 45 解包应用启动 | ✅ 通过 | 主窗口显示，`/api/health=ok` |
-| 完整 NSIS 安装包 | ❌ 本机失败 | 生成 uninstaller 的中间安装包被本机系统拦截（exit 2） |
+| Playwright E2E | ✅ 2 passed | 登录 + 经营驾驶舱真实数据 |
+| 完整 NSIS 安装包 | ✅ CI / ❌ 本机 | CI run 48742961690 产出两套 exe 与 yml；本机 exit 2 |
 
 ## 3. Electron 22 → 45 升级影响评估
 

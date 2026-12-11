@@ -56,9 +56,11 @@
 | 安装包 NSIS include 编译 | makensis 3.0.4.1 | 通过（两个脚本） |
 | Electron 45 解包构建 + 启动 | Windows 11 26300 | 通过：主窗口、`/api/health=ok`、Electron 45.7.0 / Chromium 156 |
 | Electron 22 + Python 3.8 解包构建 + 启动 | Windows 11 26300 | 通过：主窗口、`/api/health=ok`、Electron 22.3.27 / Chromium 108；正常关闭无残留；**非 Win7 真机** |
-| 完整 NSIS 安装包（两套） | Windows 11 本机 | ❌ 生成 uninstaller 的中间安装包 exit 2；未通过 |
+| 完整 NSIS 安装包（两套） | GitHub Actions windows-latest | ✅ 通过，run 48742961690：modern 152,519,045 bytes / win7 97,013,704 bytes；两套 `latest.yml` / `win7.yml` 均生成 |
+| 完整 NSIS 安装包（本机） | Windows 11 本机 | ❌ 生成 uninstaller 的中间安装包 exit 2；证明本机安全策略/环境差异，非 CI 代码失败 |
 | 升级前数据库备份 | 自动化用例 | 通过（3 项） |
 | 老库结构迁移 | `test_schema_migration.py` | 通过（2 项） |
+| Playwright E2E | Windows 11 + 真实后端 | 2 passed |
 | 三系统功能一致性 | OpenAPI 断言 | 通过 |
 
 ### 3.2 未通过 / 未执行（不得以其它系统结果替代）
@@ -73,7 +75,7 @@
 | Windows 7 自动更新（win7 通道） | ❌ 未执行 | 同上 |
 | Windows 10 真机全模块回归 | ⚠️ 未执行 | 本机为 Win11 |
 | Windows 11 真机全模块回归 | ⚠️ 仅启动冒烟 | 未覆盖全部业务模块 |
-| 完整 NSIS 安装/覆盖升级真实执行 | ❌ 未执行 | 本机安装包生成被拦截；需干净测试机 |
+| 安装/覆盖升级真实执行 | ❌ 未执行 | 安装包已由 CI 产出，但未在测试机运行安装器 |
 | 10 万行级数据库备份/迁移压测 | ❌ 未执行 | 未安排 |
 | 真实大模型 API 请求 | ❌ 未执行 | 本机无 `LLM_API_KEY` |
 
@@ -81,11 +83,15 @@
 
 | 产物 | 状态 | 说明 |
 |---|---|---|
-| `desktop/release/modern-unpacked/` | ✅ 本机构建 | Electron 45.7.0，已启动冒烟 |
-| `desktop/release/win7-unpacked/` | ✅ 本机构建 | Electron 22.3.27，已在 Win11 启动冒烟（非 Win7） |
-| `desktop/release/AI-ERP-Setup-Win10-11-x64.exe` | ❌ 本机未完成 | NSIS uninstaller 生成阶段 exit 2；需干净 runner |
-| `desktop/release/AI-ERP-Setup-Win7-x64.exe` | ❌ 本机未完成 | 同上 |
-| `win7.yml` / `latest.yml` | ❌ 未生成 | 依赖完整 NSIS 构建 |
+| `AI-ERP-Setup-Win10-11-x64.exe` | ✅ CI 构建 | 152,519,045 bytes；SHA256 `828797473E1874EF6821661463587BD0C6122C284643EFAD79ABDFDDD05A4105` |
+| `AI-ERP-Setup-Win7-x64.exe` | ✅ CI 构建 | 97,013,704 bytes；SHA256 `3DD787DB6D2E72C59BF2C5065AD2D96C40369CEB4C2030B5C0C4731CC4522B9C` |
+| `latest.yml` | ✅ CI 构建 | 主版本更新元数据（通道 `latest`） |
+| `win7.yml` | ✅ CI 构建 | Win7 更新元数据（通道 `win7`） |
+| GitHub Actions 产物 | ✅ 可下载 | run 48742961690，artifacts `AI-ERP-windows-installer` / `AI-ERP-windows7-installer`；入口 https://github.com/hukun2005/ai-erp/actions/runs/48742961690 |
+
+> 上述文件由 CI 的 `Build Desktop` 工作流产出，当前未上传到 Release（没有打 tag）。
+> 本机完整 NSIS 构建在生成 uninstaller 阶段被系统拦截（exit 2），但 CI windows-latest 构建成功；
+> 这不等于安装包已在 Windows 7/10/11 真机安装通过。
 
 > 更新源当前为占位地址 `https://updates.example.com/ai-erp/`，正式发布前必须替换为客户实际目录，
 > 并按 `latest.yml` / `win7.yml` 分目录上传。**占位地址不能视为自动更新已可用。**
@@ -95,12 +101,12 @@
 1. **Electron 22 已停止安全维护**：Win7 兼容版不再获得 Chromium 安全补丁，仅作为"旧系统可用"的过渡方案；
    安装向导与文档必须持续提示该风险。
 2. **Python 3.8 已 EOL**：同样不再获得安全更新，仅用于 Win7 后端运行时。
-3. **TLS 环境依赖**：Win7 能否访问 AI 服务取决于系统补丁与根证书，代码侧不会关闭证书校验。
+3. **TLS 环境依赖**：后端 `httpx` 使用 Python 3.8 自带 OpenSSL + `certifi`，但目标服务端、企业代理/杀毒软件中间人、Electron 自身 HTTPS 仍受 Win7 环境影响；代码侧不会关闭证书校验。
 4. 未签名安装包：未配置代码签名证书，Windows 可能提示"未知发布者"；正式发布前需签名。
 
 ## 6. 后续必须完成（按优先级）
 
-1. 在干净的 Windows runner 或关闭 SmartScreen/安全软件的测试机复验完整 NSIS 构建；本机 exit 2 的根因未定位到代码；
+1. 将 CI 产出的两套安装包放到 Windows 10/11 与 Windows 7 SP1 测试机执行安装/覆盖升级/卸载；
 2. 在 Windows 7 SP1 x64 虚拟机执行 `WINDOWS_INSTALL_UPGRADE_TEST.md` 第 6 节全部步骤，记录日志与截图；
 3. 在 Win7 上用真实 Key 验证 AI 请求（含超时/重试/异常提示）；
 4. 若 PyInstaller 冻结后端在 Win7 启动失败，切换到"Python 3.8 嵌入式运行时 + 源码"分发方案；

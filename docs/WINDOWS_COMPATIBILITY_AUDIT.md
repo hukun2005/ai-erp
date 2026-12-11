@@ -161,13 +161,14 @@ reportlab 5.1 都要求 Python ≥ 3.9，**当前代码根本无法在 Python 3.
 | Python 3.8 冻结后端 | PyInstaller 6.11.1 / CPython 3.8.10 | 成功；`/api/health=ok`，自动建库/WAL/日志正常 |
 | 两套解包应用启动 | Windows 11 | 主窗口显示、后端 `/api/health=ok`、正常关闭无残留；Electron 22 版日志出现“建议改用主版本”提示 |
 | NSIS include 编译 | makensis 3.0.4.1 | 两个脚本编译通过 |
-| 全量 NSIS 安装包 | Windows 11 本机 | 在本机生成 uninstaller 阶段被系统拦截（exit 2），未完成；CI/干净 Windows runner 需复验 |
+| 全量 NSIS 安装包（CI） | GitHub windows-latest | 成功（run 48742961690）：modern 152,519,045 bytes / win7 97,013,704 bytes，两条 yml 均生成 |
+| 全量 NSIS 安装包（本机） | Windows 11 本机 | 在本机生成 uninstaller 阶段被系统拦截（exit 2），未完成 |
 
 ## 7. 未解决 / 未验证
 
 1. **Windows 7 真机验收未执行**（无可用 Win7 SP1 虚拟机）：安装、启动、渲染、输入法、打印、AI 联网均未在 Win7 上实测。
 2. PyInstaller 6.x 官方仅"支持 Windows 8+"，其 bootloader 以 Win7 特性级别编译；冻结 exe 在 Win7 的真实启动仍需验证。
-3. **Windows 10/11 安装包在本机的完整 NSIS 构建未通过**：electron-builder 执行生成的中间安装包以创建 uninstaller 时返回 exit 2；两套 unpacked 产物与后端启动已通过，安装包需在干净 Windows runner 或关闭 SmartScreen/安全软件的测试机复验。
+3. **CI 构建与安装验收是两件事**：CI 已产出两套 NSIS 安装包，但本机执行安装器时被系统策略拦截，且安装/覆盖升级/卸载尚未在测试机执行。
 4. 更新源仍是占位地址 `https://updates.example.com/ai-erp/`，自动更新未做真实拉取。
 5. 真实大模型 API 未测试（本机无 Key）；只验证了未配置 Key 的规则引擎降级。
 6. Windows 7 的 TLS 1.2 / 根证书状态、企业代理、中文输入法、打印未验证。

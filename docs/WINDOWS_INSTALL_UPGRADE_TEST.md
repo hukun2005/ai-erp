@@ -1,6 +1,6 @@
 # Windows 安装 / 升级 / 卸载测试
 
-> 状态：安装包脚本已通过编译验证；**真实安装/升级/卸载尚未在 Windows 7 上执行**。
+> 状态：CI 已构建两套 NSIS 安装包（run 48742961690）；**真实安装/升级/卸载尚未在 Windows 7、10、11 测试机上执行**。
 
 ## 1. 安装包一览
 
@@ -65,8 +65,9 @@
 | 更新通道分离 | 同上（`win7` vs `latest`，URL 不同） | ✅ 通过 |
 | NSIS 脚本语法 | `makensis 3.0.4.1` 编译两个 `.nsh` | ✅ 通过 |
 | Electron 22/45 解包构建 | `build-flavor.mjs <flavor> --dir` | ✅ 两个 flavor 均通过 |
-| 完整 NSIS 安装包（本机） | `electron-builder --win nsis` | ❌ 生成 uninstaller 的中间安装包 exit 2；干净 runner 待复验 |
-| 安装包真实构建（CI） | `Build Desktop` 工作流（modern / win7 两个 job） | 待 CI 记录；本地失败不冒充通过 |
+| 完整 NSIS 安装包（本机） | `electron-builder --win nsis` | ❌ 生成 uninstaller 的中间安装包 exit 2 |
+| 完整 NSIS 安装包（CI） | `Build Desktop` 工作流（modern / win7 两个 job） | ✅ run 48742961690：两套 exe + `latest.yml` / `win7.yml` 均产出 |
+| 安装包真实安装/卸载 | — | ❌ 未在测试机执行 |
 | Win7 真机安装/卸载 | — | ❌ 未执行 |
 
 ## 6. 真机验收步骤（待执行）
