@@ -18,6 +18,17 @@ const generated = ref(null)
 const previewUrl = ref('')
 const previewVisible = ref(false)
 const previewLoading = ref(false)
+const customVisible = ref(false)
+const customSaving = ref(false)
+const customForm = reactive({
+  title: '自定义单据',
+  doc_no: '',
+  date: new Date().toISOString().slice(0, 10),
+  partner_name: '',
+  remark: '',
+  output_format: 'pdf',
+  items: [{ name: '', spec: '', unit: '件', quantity: 1, unit_price: 0, amount: 0 }],
+})
 
 const docTypeOptions = computed(() =>
   (meta.value.business_types || []).map((item) => ({
@@ -151,6 +162,42 @@ async function printGenerated() {
   ElMessage.success('已打开系统打印，打印记录已登记')
 }
 
+function addCustomRow() {
+  customForm.items.push({ name: '', spec: '', unit: '件', quantity: 1, unit_price: 0, amount: 0 })
+}
+
+function removeCustomRow(index) {
+  customForm.items.splice(index, 1)
+}
+
+function recalcCustom(item) {
+  item.amount = Number((Number(item.quantity || 0) * Number(item.unit_price || 0)).toFixed(2))
+}
+
+async function submitCustom() {
+  if (!customForm.doc_no.trim()) {
+    ElMessage.warning('请填写单据编号')
+    return
+  }
+  customSaving.value = true
+  try {
+    const gross = customForm.items.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+    generated.value = await documentCenterApi.generateCustom({
+      ...customForm,
+      items: customForm.items.filter((item) => item.name.trim()),
+      gross_amount: gross,
+      total_amount: gross,
+    })
+    customVisible.value = false
+    ElMessage.success('自定义单据已生成')
+    await showGenerated(generated.value)
+  } catch (error) {
+    ElMessage.error('自定义单据生成失败')
+  } finally {
+    customSaving.value = false
+  }
+}
+
 onMounted(async () => {
   await loadMeta()
   await loadRecords()
@@ -166,6 +213,7 @@ onBeforeUnmount(closePreview)
       </el-select>
       <el-input v-model="keyword" placeholder="按单号搜索" clearable style="width: 240px" @keyup.enter="loadRecords" />
       <el-button @click="loadRecords">查询</el-button>
+      <el-button @click="customVisible = true">自定义单据</el-button>
     </div>
 
     <div class="generation-grid">
@@ -273,6 +321,71 @@ onBeforeUnmount(closePreview)
       </div>
     </div>
 
+    <el-dialog v-model="customVisible" title="自定义业务单据" width="760px">
+      <el-form :model="customForm" label-width="90px" size="small">
+        <div class="custom-grid">
+          <el-form-item label="单据名称">
+            <el-input v-model="customForm.title" />
+          </el-form-item>
+          <el-form-item label="单据编号">
+            <el-input v-model="customForm.doc_no" placeholder="必填，如 CUSTOM-001" />
+          </el-form-item>
+          <el-form-item label="日期">
+            <el-date-picker v-model="customForm.date" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="往来单位">
+            <el-input v-model="customForm.partner_name" />
+          </el-form-item>
+        </div>
+        <el-form-item label="备注">
+          <el-input v-model="customForm.remark" />
+        </el-form-item>
+        <el-form-item label="明细">
+          <el-table :data="customForm.items" size="small" border>
+            <el-table-column label="名称" min-width="130">
+              <template #default="{ row }"><el-input v-model="row.name" size="small" /></template>
+            </el-table-column>
+            <el-table-column label="规格" width="100">
+              <template #default="{ row }"><el-input v-model="row.spec" size="small" /></template>
+            </el-table-column>
+            <el-table-column label="单位" width="80">
+              <template #default="{ row }"><el-input v-model="row.unit" size="small" /></template>
+            </el-table-column>
+            <el-table-column label="数量" width="90">
+              <template #default="{ row }">
+                <el-input-number v-model="row.quantity" :min="0" size="small" controls-position="right" @change="recalcCustom(row)" />
+              </template>
+            </el-table-column>
+            <el-table-column label="单价" width="100">
+              <template #default="{ row }">
+                <el-input-number v-model="row.unit_price" :min="0" size="small" controls-position="right" @change="recalcCustom(row)" />
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" width="100">
+              <template #default="{ row }">{{ Number(row.amount || 0).toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column width="60" align="center">
+              <template #default="{ $index }">
+                <el-button link type="danger" @click="removeCustomRow($index)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-button size="small" style="margin-top: 8px" @click="addCustomRow">添加明细行</el-button>
+        </el-form-item>
+        <el-form-item label="输出格式">
+          <el-radio-group v-model="customForm.output_format">
+            <el-radio-button value="pdf">PDF</el-radio-button>
+            <el-radio-button value="docx">Word</el-radio-button>
+            <el-radio-button value="xlsx">Excel</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="customVisible = false">取消</el-button>
+        <el-button type="primary" :loading="customSaving" @click="submitCustom">生成</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="previewVisible" title="打印预览" width="82%" top="4vh" @closed="closePreview">
       <iframe v-if="previewUrl" :src="previewUrl" class="preview-frame" title="单据打印预览" />
       <template #footer>
@@ -347,5 +460,10 @@ onBeforeUnmount(closePreview)
   height: 68vh;
   border: 0;
   background: #f3f4f6;
+}
+.custom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
 }
 </style>

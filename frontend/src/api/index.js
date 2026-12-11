@@ -333,6 +333,7 @@ export const documentCenterApi = {
   businessRecords: (params) => http.get('/document-center/business-records', { params }),
   businessRecord: (docType, id) => http.get(`/document-center/business-records/${docType}/${id}`),
   generate: (data) => http.post('/document-center/generate', data, { timeout: 180000 }),
+  generateCustom: (data) => http.post('/document-center/generate/custom', data, { timeout: 180000 }),
   previewGenerated: (data) =>
     http.post('/document-center/generate/preview', data, { responseType: 'blob', timeout: 180000 }),
   generated: (params) => http.get('/document-center/generated', { params }),

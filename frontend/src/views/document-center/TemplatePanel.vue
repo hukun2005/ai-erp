@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { documentCenterApi } from '../../api'
+import { documentCenterApi, customerApi, supplierApi, warehouseApi } from '../../api'
 import { saveBlob } from '../../utils/download'
 import MappingEditor from './MappingEditor.vue'
 
@@ -29,6 +29,7 @@ const uploadForm = reactive({
   name: '',
   is_default: false,
 })
+const scopeOptions = ref([])
 
 const docTypeOptions = computed(() =>
   (meta.value.business_types || []).map((item) => ({ value: item.key, label: `${item.module} · ${item.label}` }))
@@ -68,8 +69,24 @@ async function openUpload() {
   uploadForm.scope_id = null
   uploadForm.name = ''
   uploadForm.is_default = false
+  scopeOptions.value = []
   fileList.value = []
   uploadVisible.value = true
+}
+
+async function loadScopeOptions() {
+  uploadForm.scope_id = null
+  scopeOptions.value = []
+  if (uploadForm.scope_type === 'customer') {
+    const data = await customerApi.list({ page: 1, page_size: 200 })
+    scopeOptions.value = (data.items || []).map((row) => ({ value: row.id, label: row.name }))
+  } else if (uploadForm.scope_type === 'supplier') {
+    const data = await supplierApi.list({ page: 1, page_size: 200 })
+    scopeOptions.value = (data.items || []).map((row) => ({ value: row.id, label: row.name }))
+  } else if (uploadForm.scope_type === 'warehouse') {
+    const data = await warehouseApi.list({ page: 1, page_size: 200 })
+    scopeOptions.value = (data.items || []).map((row) => ({ value: row.id, label: `${row.code || ''} ${row.name}`.trim() }))
+  }
 }
 
 async function submitUpload() {
@@ -301,12 +318,21 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="适用范围">
-          <el-select v-model="uploadForm.scope_type" style="width: 100%">
+          <el-select v-model="uploadForm.scope_type" style="width: 100%" @change="loadScopeOptions">
             <el-option v-for="item in meta.scope_types" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="uploadForm.scope_type !== 'global'" label="对象 ID">
-          <el-input-number v-model="uploadForm.scope_id" :min="1" style="width: 100%" />
+        <el-form-item v-if="uploadForm.scope_type !== 'global'" label="具体对象">
+          <el-select
+            v-if="scopeOptions.length"
+            v-model="uploadForm.scope_id"
+            filterable
+            placeholder="选择客户 / 供应商 / 仓库"
+            style="width: 100%"
+          >
+            <el-option v-for="item in scopeOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-input-number v-else v-model="uploadForm.scope_id" :min="1" style="width: 100%" />
         </el-form-item>
         <el-form-item label="模板名称（可选）">
           <el-input v-model="uploadForm.name" placeholder="留空则使用识别到的单据名称" />

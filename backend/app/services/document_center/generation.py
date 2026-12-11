@@ -15,7 +15,7 @@ from ...models import DocumentTemplate, GeneratedDocument, User
 from .. import pdf_render
 from . import mapping as mapping_service
 from . import renderers
-from .resolver import resolve
+from .resolver import STANDARD_COLUMNS, resolve
 from .selection import candidates as template_candidates
 from .selection import select_template
 
@@ -87,19 +87,16 @@ def completeness(data: dict) -> dict:
     }
 
 
-def _build(
+def _build_from_data(
     db: Session,
     doc_type: str,
-    record_id: int,
+    data: dict,
     template_id: Optional[int],
     output_format: str,
     *,
     copies: int = 1,
     watermark: str = "",
 ) -> dict:
-    data = resolve(db, doc_type, record_id)
-    if not data:
-        raise ValueError("业务单据不存在或该类型暂未接入")
     if data.get("blocked"):
         raise ValueError("；".join(data.get("warnings") or ["该单据当前状态不允许生成正式单据"]))
     template = select_template(db, doc_type, data, template_id)
@@ -120,6 +117,24 @@ def _build(
         "candidates": template_candidates(db, doc_type, data),
         "completeness": completeness(data),
     }
+
+
+def _build(
+    db: Session,
+    doc_type: str,
+    record_id: int,
+    template_id: Optional[int],
+    output_format: str,
+    *,
+    copies: int = 1,
+    watermark: str = "",
+) -> dict:
+    data = resolve(db, doc_type, record_id)
+    if not data:
+        raise ValueError("业务单据不存在或该类型暂未接入")
+    return _build_from_data(
+        db, doc_type, data, template_id, output_format, copies=copies, watermark=watermark
+    )
 
 
 def preview(
@@ -195,6 +210,154 @@ def generate(
     db.add(record)
     if template:
         template.usage_count = int(template.usage_count or 0) + 1
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+def custom_data(payload: dict) -> dict:
+    """自定义业务单据：数据由用户填写，不冒充任何正式业务记录。"""
+    from datetime import date as date_cls
+
+    def _float(value) -> float:
+        try:
+            return round(float(value or 0), 2)
+        except (TypeError, ValueError):
+            return 0.0
+
+    items = []
+    for index, item in enumerate(payload.get("items") or []):
+        row = {
+            "no": index + 1,
+            "sku": str(item.get("sku") or ""),
+            "name": str(item.get("name") or ""),
+            "spec": str(item.get("spec") or ""),
+            "unit": str(item.get("unit") or ""),
+            "quantity": _float(item.get("quantity")),
+            "unit_price": _float(item.get("unit_price")),
+            "amount": _float(item.get("amount")),
+            "remark": str(item.get("remark") or ""),
+        }
+        if not row["amount"] and row["quantity"] and row["unit_price"]:
+            row["amount"] = round(row["quantity"] * row["unit_price"], 2)
+        items.append(row)
+    gross = sum(row["amount"] for row in items)
+    partner_name = str(payload.get("partner_name") or "")
+    doc_no = str(payload.get("doc_no") or "")
+    date_text = str(payload.get("date") or date_cls.today().isoformat())
+    totals = {
+        "gross_amount": _float(payload.get("gross_amount") or gross),
+        "discount_amount": _float(payload.get("discount_amount")),
+        "tax_amount": _float(payload.get("tax_amount")),
+        "total_amount": _float(payload.get("total_amount") or gross),
+        "total_quantity": _float(sum(row["quantity"] for row in items)),
+    }
+    if not totals["total_amount"]:
+        totals["total_amount"] = gross
+    data = {
+        "doc_type": "custom",
+        "title": str(payload.get("title") or "自定义单据"),
+        "doc_no": doc_no,
+        "business_record_id": 0,
+        "date": date_text,
+        "datetime": f"{date_text} 00:00",
+        "status": "custom",
+        "status_text": "自定义单据（人工填写）",
+        "formal": True,
+        "blocked": False,
+        "warnings": ["自定义单据数据由用户手工填写，请核对后再打印或归档。"],
+        "created_by": str(payload.get("created_by") or ""),
+        "company": str(payload.get("company") or ""),
+        "remark": str(payload.get("remark") or ""),
+        "warehouse_name": str(payload.get("warehouse_name") or ""),
+        "location_code": str(payload.get("location_code") or ""),
+        "partner": {
+            "name": partner_name,
+            "contact": str(payload.get("partner_contact") or ""),
+            "phone": str(payload.get("partner_phone") or ""),
+            "address": str(payload.get("partner_address") or ""),
+        },
+        "header": {
+            "doc_no": doc_no,
+            "date": date_text,
+            "status_text": "自定义单据（人工填写）",
+            "partner_name": partner_name,
+            "partner_contact": str(payload.get("partner_contact") or ""),
+            "partner_phone": str(payload.get("partner_phone") or ""),
+            "partner_address": str(payload.get("partner_address") or ""),
+            "remark": str(payload.get("remark") or ""),
+            "warehouse_name": str(payload.get("warehouse_name") or ""),
+        },
+        "items": items,
+        "columns": [dict(column) for column in STANDARD_COLUMNS],
+        "rows": [dict(row) for row in items],
+        "totals": totals,
+        "totals_rows": [
+            {"key": "gross_amount", "label": "商品金额", "value": f"¥ {totals['gross_amount']:,.2f}", "bold": False},
+            {"key": "tax_amount", "label": "税额", "value": f"¥ {totals['tax_amount']:,.2f}", "bold": False},
+            {"key": "total_amount", "label": "合计金额", "value": f"¥ {totals['total_amount']:,.2f}", "bold": True},
+        ],
+        "meta": [
+            ("往来单位", partner_name),
+            ("日期", date_text),
+            ("仓库", str(payload.get("warehouse_name") or "")),
+            ("制单人", str(payload.get("created_by") or "")),
+        ],
+        "signs": payload.get("signs") or ["制单", "审核"],
+        "snapshot_meta": {"manual": True, "model": "custom"},
+    }
+    return data
+
+
+def generate_custom(
+    db: Session,
+    payload: dict,
+    *,
+    user: User,
+    template_id: Optional[int] = None,
+    output_format: str = "pdf",
+    idempotency_key: str = "",
+) -> GeneratedDocument:
+    data = custom_data(payload)
+    if not data["doc_no"]:
+        raise ValueError("自定义单据必须填写单据编号")
+    built = _build_from_data(db, "custom", data, template_id, output_format)
+    filename = f"{data['title']}_{data['doc_no']}.{built['output_format']}"
+    url, stored_name = _save_output(built["content"], filename, built["output_format"])
+    snapshot = {
+        "data": data,
+        "mappings": built["mappings"],
+        "template": {
+            "id": built["template"].id if built["template"] else None,
+            "name": built["template"].name if built["template"] else "",
+            "version": built["template"].template_version if built["template"] else 0,
+            "source_format": built["template"].source_format if built["template"] else "builtin",
+        },
+        "completeness": built["completeness"],
+        "review_required": built["review_required"],
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    record = GeneratedDocument(
+        doc_type="custom",
+        business_record_id=0,
+        business_no=data["doc_no"],
+        template_id=built["template"].id if built["template"] else None,
+        template_version=built["template"].template_version if built["template"] else 0,
+        source_snapshot=snapshot,
+        snapshot_hash=_hash(_canonical(snapshot).encode("utf-8")),
+        output_format=built["output_format"],
+        output_file=url,
+        output_filename=stored_name,
+        file_hash=_hash(built["content"]),
+        page_count=_page_count(built["content"], built["output_format"], len(data["items"])),
+        size_bytes=len(built["content"]),
+        generation_status="generated",
+        idempotency_key=idempotency_key or "",
+        created_by=user.username,
+    )
+    db.add(record)
+    if built["template"]:
+        built["template"].usage_count = int(built["template"].usage_count or 0) + 1
     db.commit()
     db.refresh(record)
     return record

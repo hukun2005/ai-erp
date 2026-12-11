@@ -51,6 +51,7 @@
 | GET | `/business-records?doc_type=&keyword=` | document:view + 业务权限 | 搜索可生成单据 |
 | GET | `/business-records/{doc_type}/{id}` | document:view + 业务权限 | 真实数据、完整性、匹配模板、候选模板 |
 | POST | `/generate` | document:generate + 业务权限 | 生成并落库，支持 `idempotency_key` |
+| POST | `/generate/custom` | document:generate | 自定义单据：用户填写单号、往来单位、明细后生成 |
 | POST | `/generate/preview` | document:generate + 业务权限 | 生成前预览，不落库 |
 | GET | `/generated?doc_type=&status=&limit=` | document:view | 生成历史 |
 | GET | `/generated/{id}` | document:view | 生成记录及数据快照 |

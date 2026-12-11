@@ -614,6 +614,30 @@ def test_security_and_permissions(api):
     assert denied.status_code == 403
 
 
+def test_custom_document_generation(api):
+    template = upload_template(api, make_docx(), "自定义单据.docx", DOCX, "custom").json()["items"][0]
+    response = api.client.post(
+        "/api/document-center/generate/custom",
+        json={
+            "title": "自定义交接待办单",
+            "doc_no": "CUS-20261211-001",
+            "date": "2026-12-11",
+            "partner_name": "内部部门",
+            "remark": "人工填写",
+            "template_id": template["id"],
+            "output_format": "pdf",
+            "items": [
+                {"name": "资料交接", "spec": "A4", "unit": "份", "quantity": 2, "unit_price": 10, "amount": 20},
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["business_no"] == "CUS-20261211-001"
+    text = "".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(read_generated(api, result))).pages)
+    assert "CUS-20261211-001" in text
+
+
 def test_pdf_ocr_text_layer_and_scanned_unsupported(api, monkeypatch):
     monkeypatch.setattr(settings, "VISION_API_KEY", "", raising=False)
     pdf = make_pdf()

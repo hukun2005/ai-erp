@@ -101,7 +101,32 @@ class BatchPrintIn(BaseModel):
     watermark: str = ""
 
 
+class CustomGenerateIn(BaseModel):
+    title: str = "自定义单据"
+    doc_no: str
+    date: str = ""
+    partner_name: str = ""
+    partner_contact: str = ""
+    partner_phone: str = ""
+    partner_address: str = ""
+    warehouse_name: str = ""
+    remark: str = ""
+    created_by: str = ""
+    company: str = ""
+    items: List[dict] = Field(default_factory=list)
+    gross_amount: float = 0
+    discount_amount: float = 0
+    tax_amount: float = 0
+    total_amount: float = 0
+    signs: List[str] = Field(default_factory=list)
+    template_id: Optional[int] = None
+    output_format: str = "pdf"
+    idempotency_key: str = ""
+
+
 def _business_perm(user: User, doc_type: str) -> None:
+    if doc_type == "custom":
+        return
     spec = get_spec(doc_type)
     if not spec:
         raise HTTPException(status_code=400, detail="不支持的单据类型")
@@ -815,6 +840,29 @@ def generate_document(
     result = generation.serialize_generated(generated)
     result["idempotent"] = False
     return result
+
+
+@router.post("/generate/custom", summary="生成用户自定义业务单据")
+def generate_custom_document(
+    payload: CustomGenerateIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:generate")),
+):
+    if payload.output_format not in ("pdf", "docx", "xlsx"):
+        raise HTTPException(status_code=400, detail="仅支持 PDF / Word / Excel 输出")
+    try:
+        generated = generation.generate_custom(
+            db, payload.model_dump(), user=user, template_id=payload.template_id,
+            output_format=payload.output_format, idempotency_key=payload.idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    record(
+        username=user.username, role=user.role, action="generate_custom", resource="generated_document",
+        detail=f"生成自定义单据 {payload.doc_no} → {generated.output_filename}", request=request,
+    )
+    return generation.serialize_generated(generated)
 
 
 @router.post("/generate/preview", summary="生成前预览（不落库）")
