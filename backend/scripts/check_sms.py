@@ -5,6 +5,8 @@
 用法（在 backend 目录下）：
     .venv\\Scripts\\python.exe scripts\\check_sms.py
 """
+from __future__ import annotations
+
 import os
 import shutil
 import sys

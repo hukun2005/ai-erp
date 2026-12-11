@@ -56,6 +56,18 @@ npm install
 npm run dev
 ```
 
+## Windows 兼容性
+
+| 系统 | 构建目标 | 运行时 |
+|---|---|---|
+| Windows 10 / 11 x64 | `AI-ERP-Setup-Win10-11-x64.exe` | Electron 45.7.0 / Chromium 156 |
+| Windows 7 SP1 x64 | `AI-ERP-Setup-Win7-x64.exe` | Electron 22.3.27 / Chromium 108 / Python 3.8 |
+
+两套安装包共用同一份业务代码、API、数据库模型和权限体系，只在打包与运行时层分离。
+Windows 7 兼容版使用的 Electron 22 与 Python 3.8 均已停止安全维护，仅作为旧系统过渡方案；
+Windows 7 真机安装/运行仍需按 `docs/WINDOWS_INSTALL_UPGRADE_TEST.md` 验收，未验证前不声明兼容完成。
+安装包构建方法与当前验收状态见 `docs/WINDOWS_FINAL_ACCEPTANCE_REPORT.md`。
+
 ## 相关链接
 
 - 仓库：https://github.com/hukun2005/ai-erp

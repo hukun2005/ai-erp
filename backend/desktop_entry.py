@@ -7,6 +7,8 @@
     AI_ERP_HOST      监听地址，本机模式 127.0.0.1，服务端模式 0.0.0.0
     AI_ERP_PORT      监听端口
 """
+from __future__ import annotations
+
 import logging
 import os
 import sys
