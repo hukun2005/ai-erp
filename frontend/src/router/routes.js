@@ -190,6 +190,18 @@ export const workspaceRoutes = [
       desc: '排产、领料、完工入库',
     },
   },
+  {
+    path: 'production-center',
+    name: 'production-center',
+    component: () => import('../views/ProductionCenter.vue'),
+    meta: {
+      title: '生产协同中心',
+      icon: 'Cpu',
+      perm: 'production:view',
+      group: '生产',
+      desc: '销售驱动排程、MRP 齐套、领料超领、报工入库与异常闭环',
+    },
+  },
 
   // ── 库存：商品 → 库存 → 入库 → 调拨 → 调整 → 盘点 ─────
   {

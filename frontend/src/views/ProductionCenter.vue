@@ -1,0 +1,572 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { productApi, productionCenterApi } from '../api'
+import ProductionOrders from './production-center/ProductionOrders.vue'
+import ProductionMaterials from './production-center/ProductionMaterials.vue'
+import ProductionLines from './production-center/ProductionLines.vue'
+
+const tab = ref('overview')
+const meta = ref({})
+const overview = ref(null)
+const today = ref([])
+const exceptions = ref({ items: [], stats: {} })
+const learning = ref(null)
+const board = ref({ lines: [] })
+const versions = ref([])
+const changes = ref([])
+const products = ref([])
+const busy = ref(false)
+
+const scheduleForm = reactive({ dry_run: false, reason: '' })
+const urgent = reactive({ product_id: null, quantity: 1, due_date: '', option: 'reorder', reason: '' })
+const urgentResult = ref(null)
+const urgentDialog = ref(false)
+const scheduleResult = ref(null)
+
+const riskTag = { low: 'success', medium: 'warning', high: 'danger' }
+const levelTag = { low: 'info', medium: 'warning', high: 'danger' }
+
+const openExceptions = computed(() => exceptions.value.stats?.open_total || 0)
+
+async function loadOverview() {
+  overview.value = await productionCenterApi.overview()
+  const data = await productionCenterApi.todaySchedule()
+  today.value = data.items
+}
+
+async function loadBoard() {
+  board.value = await productionCenterApi.board({ days: 7 })
+}
+
+async function loadVersions() {
+  versions.value = await productionCenterApi.planVersions({ limit: 30 })
+}
+
+async function loadChanges() {
+  changes.value = await productionCenterApi.changeRequests({ status: 'pending' })
+}
+
+async function loadExceptions() {
+  exceptions.value = await productionCenterApi.exceptions({ status: 'open' })
+}
+
+async function loadLearning() {
+  learning.value = await productionCenterApi.learning()
+}
+
+async function loadAll() {
+  busy.value = true
+  try {
+    const results = await Promise.allSettled([
+      loadOverview(),
+      loadBoard(),
+      loadVersions(),
+      loadChanges(),
+      loadExceptions(),
+    ])
+    if (results.every((row) => row.status === 'rejected')) {
+      ElMessage.error('生产协同数据加载失败，请检查后端服务')
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runSchedule(dryRun) {
+  const data = await productionCenterApi.runSchedule({
+    dry_run: dryRun,
+    reason: scheduleForm.reason,
+  })
+  scheduleResult.value = data
+  if (dryRun) {
+    ElMessage.success(`试排完成：${data.assignments.length} 个工单，未写入数据库`)
+  } else {
+    ElMessage.success(`排程完成：版本 V${data.version}，${data.assignments.length} 个工单`)
+    await Promise.all([loadBoard(), loadVersions(), loadOverview()])
+  }
+}
+
+async function runReschedule() {
+  const data = await productionCenterApi.reschedule({ reason: scheduleForm.reason || '业务变化重排' })
+  ElMessage.success(`重排完成：版本 V${data.version}，调整 ${data.assignments.length} 个工单`)
+  await Promise.all([loadBoard(), loadVersions(), loadOverview()])
+}
+
+async function restoreVersion(row) {
+  await ElMessageBox.confirm(`恢复计划版本 V${row.version}？已开工和冻结工单不会被改动。`, '恢复计划', {
+    type: 'warning',
+  })
+  const data = await productionCenterApi.restorePlan(row.id, { reason: `恢复 V${row.version}` })
+  ElMessage.success(`已恢复为版本 V${data.version}，${data.applied.length} 个工单`)
+  await Promise.all([loadBoard(), loadVersions(), loadOverview()])
+}
+
+async function analyzeUrgent() {
+  if (!urgent.product_id || !urgent.quantity) {
+    ElMessage.warning('请选择产品并填写数量')
+    return
+  }
+  urgentResult.value = await productionCenterApi.urgentAnalyze({
+    product_id: urgent.product_id,
+    quantity: urgent.quantity,
+    due_date: urgent.due_date || null,
+  })
+  urgent.option = urgentResult.value.recommended
+}
+
+async function applyUrgent() {
+  const data = await productionCenterApi.urgentApply({
+    product_id: urgent.product_id,
+    quantity: urgent.quantity,
+    due_date: urgent.due_date || null,
+    option: urgent.option,
+    reason: urgent.reason || '加急插单',
+  })
+  if (data.status === 'created') {
+    ElMessage.success(`已创建并排程加急工单 ${data.order_no}`)
+  } else {
+    ElMessage.warning(`风险较高，已提交审批：${data.request_no}`)
+  }
+  urgentDialog.value = false
+  await Promise.all([loadBoard(), loadChanges(), loadOverview()])
+}
+
+async function decideChange(row, action) {
+  const { value } = await ElMessageBox.prompt('审批意见（可留空）', action === 'approve' ? '批准变更' : '驳回变更', {
+    inputValue: '',
+    inputPlaceholder: '填写原因或说明',
+  }).catch(() => ({ value: null }))
+  if (value === null) return
+  if (action === 'approve') {
+    await productionCenterApi.approveChange(row.id, { comment: value })
+  } else {
+    await productionCenterApi.rejectChange(row.id, { comment: value })
+  }
+  ElMessage.success('已处理')
+  await loadChanges()
+}
+
+async function scanExceptions() {
+  const data = await productionCenterApi.scanExceptions()
+  ElMessage.success(`扫描完成，新增 ${data.detected} 条异常`)
+  await loadExceptions()
+}
+
+async function resolveException(row) {
+  const { value } = await ElMessageBox.prompt('处理说明', '处理异常', { inputValue: '' }).catch(() => ({
+    value: null,
+  }))
+  if (value === null) return
+  await productionCenterApi.resolveException(row.id, { note: value })
+  ElMessage.success('已处理')
+  await loadExceptions()
+}
+
+function barStyle(block) {
+  const start = new Date(board.value.start).getTime()
+  const end = new Date(board.value.end).getTime()
+  const from = new Date(block.start_at).getTime()
+  const to = new Date(block.end_at).getTime()
+  const left = Math.max(((from - start) / (end - start)) * 100, 0)
+  const width = Math.min(((to - from) / (end - start)) * 100, 100 - left)
+  return { left: `${left}%`, width: `${Math.max(width, 1.2)}%` }
+}
+
+function fmt(value) {
+  if (!value) return '—'
+  return String(value).replace('T', ' ').slice(0, 16)
+}
+
+onMounted(async () => {
+  meta.value = await productionCenterApi.meta()
+  const data = await productApi.list({ page: 1, page_size: 200, product_type: 'finished_good' })
+  products.value = data.items
+  await loadAll()
+})
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">智能生产协同中心</h1>
+        <p class="page-subtitle">
+          销售驱动 → 齐套检查 → AI 排程 → 领料/超领 → 报工入库；所有库存与审批动作都有真实业务凭证
+        </p>
+      </div>
+      <el-button :loading="busy" @click="loadAll">刷新</el-button>
+    </div>
+
+    <el-tabs v-model="tab" class="pc-tabs">
+      <el-tab-pane label="生产总览" name="overview">
+        <div v-if="overview" class="metric-grid">
+          <div class="metric"><span class="label">今日计划产量</span><strong>{{ overview.today_plan_qty }}</strong></div>
+          <div class="metric"><span class="label">今日实际投产</span><strong>{{ overview.today_actual_qty }}</strong></div>
+          <div class="metric"><span class="label">计划达成率</span><strong>{{ overview.plan_achievement }}%</strong></div>
+          <div class="metric"><span class="label">物料齐套率</span><strong>{{ overview.material_readiness }}%</strong></div>
+          <div class="metric"><span class="label">产线利用率(7天)</span><strong>{{ overview.line_utilization }}%</strong></div>
+          <div class="metric">
+            <span class="label">准时完工率(30天)</span>
+            <strong>{{ overview.on_time_rate === null ? '数据不足' : overview.on_time_rate + '%' }}</strong>
+          </div>
+          <div class="metric"><span class="label">缺料工单</span><strong>{{ overview.shortage_orders }}</strong></div>
+          <div class="metric"><span class="label">待审批</span><strong>{{ overview.pending_approvals }}</strong></div>
+          <div class="metric"><span class="label">今日超领数量</span><strong>{{ overview.overissue_today }}</strong></div>
+          <div class="metric"><span class="label">今日损坏数量</span><strong>{{ overview.damage_today }}</strong></div>
+        </div>
+        <el-alert v-if="overview" :title="overview.note" type="info" :closable="false" show-icon />
+        <el-card shadow="never" class="section">
+          <template #header>今日生产安排</template>
+          <el-table :data="today" size="small">
+            <el-table-column prop="line_name" label="产线" width="120" />
+            <el-table-column prop="order_no" label="工单号" width="160" />
+            <el-table-column prop="product_name" label="产品" min-width="160" />
+            <el-table-column prop="quantity" label="计划数量" width="100" />
+            <el-table-column label="计划时间" width="220">
+              <template #default="{ row }">{{ fmt(row.plan_start) }} ~ {{ fmt(row.plan_end) }}</template>
+            </el-table-column>
+            <el-table-column prop="readiness_rate" label="齐套率" width="90" />
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag :type="row.material_ready ? 'success' : 'warning'" size="small">
+                  {{ row.material_ready ? '可生产' : '缺料' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+      </el-tab-pane>
+
+      <el-tab-pane label="AI 智能排程" name="schedule">
+        <el-card shadow="never">
+          <el-space wrap>
+            <el-input v-model="scheduleForm.reason" placeholder="排程说明（可留空）" style="width: 240px" />
+            <el-button type="primary" :loading="busy" @click="runSchedule(false)">立即排程</el-button>
+            <el-button @click="runSchedule(true)">试排（不写库）</el-button>
+            <el-button @click="runReschedule">动态重排</el-button>
+            <el-button @click="urgentDialog = true">加急插单分析</el-button>
+          </el-space>
+          <div v-if="scheduleResult?.skipped?.length" class="hint">
+            跳过 {{ scheduleResult.skipped.length }} 个工单：{{ scheduleResult.skipped.map((r) => r.order_no + '-' + r.reason).join('；') }}
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="section">
+          <template #header>未来 7 天产线时间轴</template>
+          <div v-for="line in board.lines" :key="line.line_id" class="timeline-row">
+            <div class="timeline-label">
+              <strong>{{ line.line_name }}</strong>
+              <el-tag size="small" :type="line.status === 'normal' ? 'success' : 'warning'">{{ line.status_label }}</el-tag>
+            </div>
+            <div class="timeline-track">
+              <div
+                v-for="(block, index) in line.blocks"
+                :key="index"
+                class="timeline-block"
+                :class="block.type"
+                :style="barStyle(block)"
+                :title="`${block.order_no || block.reason} ${fmt(block.start_at)} ~ ${fmt(block.end_at)}`"
+              >
+                {{ block.order_no || block.kind }}
+              </div>
+              <span v-if="!line.blocks.length" class="timeline-empty">暂无排程</span>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="section">
+          <template #header>计划版本历史</template>
+          <el-table :data="versions" size="small">
+            <el-table-column prop="version" label="版本" width="80" />
+            <el-table-column prop="source" label="来源" width="100" />
+            <el-table-column prop="reason" label="说明" min-width="180" />
+            <el-table-column label="工单数" width="90">
+              <template #default="{ row }">{{ row.summary?.work_orders || 0 }}</template>
+            </el-table-column>
+            <el-table-column label="时间" width="170">
+              <template #default="{ row }">{{ fmt(row.created_at) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="100">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="restoreVersion(row)">恢复</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <el-card shadow="never" class="section">
+          <template #header>待审批的加急/重大变更</template>
+          <el-table :data="changes" size="small" empty-text="暂无待审批变更">
+            <el-table-column prop="request_no" label="请求号" width="170" />
+            <el-table-column prop="change_type" label="类型" width="140" />
+            <el-table-column prop="reason" label="原因" min-width="180" />
+            <el-table-column label="风险" width="100">
+              <template #default="{ row }">
+                <el-tag :type="riskTag[row.risk_level]" size="small">{{ row.risk_level }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="150">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="decideChange(row, 'approve')">批准</el-button>
+                <el-button link type="danger" @click="decideChange(row, 'reject')">驳回</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+      </el-tab-pane>
+
+      <el-tab-pane label="生产订单" name="orders">
+        <ProductionOrders />
+      </el-tab-pane>
+
+      <el-tab-pane label="生产线管理" name="lines">
+        <ProductionLines />
+      </el-tab-pane>
+
+      <el-tab-pane label="MRP 与采购协同" name="mrp">
+        <ProductionMaterials mode="mrp" />
+      </el-tab-pane>
+
+      <el-tab-pane label="备料与领料" name="prep">
+        <ProductionMaterials mode="prep" />
+      </el-tab-pane>
+
+      <el-tab-pane label="生产超领" name="overissue">
+        <ProductionMaterials mode="overissue" />
+      </el-tab-pane>
+
+      <el-tab-pane label="损坏与退料" name="damage">
+        <ProductionMaterials mode="damage" />
+      </el-tab-pane>
+
+      <el-tab-pane label="异常中心" name="exceptions">
+        <el-card shadow="never">
+          <el-space>
+            <el-button type="primary" @click="scanExceptions">扫描异常</el-button>
+            <span class="hint">未处理异常：{{ openExceptions }} 条（缺料、延期、超领频次、不良率、产线冲突等）</span>
+          </el-space>
+        </el-card>
+        <el-table :data="exceptions.items" class="section" size="small">
+          <el-table-column prop="title" label="异常" min-width="200" />
+          <el-table-column prop="detail" label="详情" min-width="240" show-overflow-tooltip />
+          <el-table-column prop="suggestion" label="建议" min-width="200" show-overflow-tooltip />
+          <el-table-column label="等级" width="90">
+            <template #default="{ row }">
+              <el-tag :type="levelTag[row.level]" size="small">{{ row.level }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="发现时间" width="160">
+            <template #default="{ row }">{{ fmt(row.detected_at) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="resolveException(row)">处理</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="AI 学习与分析" name="learning">
+        <el-space class="section">
+          <el-button @click="loadLearning">重新分析</el-button>
+          <span class="hint">只基于已完工工单的真实结果，样本不足时不给出结论</span>
+        </el-space>
+        <template v-if="learning">
+          <el-alert :title="learning.note" type="info" :closable="false" show-icon />
+          <el-row :gutter="16" class="section">
+            <el-col :span="12">
+              <el-card shadow="never">
+                <template #header>产品表现（{{ learning.samples }} 个完工样本）</template>
+                <el-table :data="learning.products" size="small">
+                  <el-table-column prop="product_name" label="产品" min-width="140" />
+                  <el-table-column prop="samples" label="样本" width="70" />
+                  <el-table-column label="良品率" width="90">
+                    <template #default="{ row }">{{ row.avg_yield ?? '—' }}{{ row.avg_yield ? '%' : '' }}</template>
+                  </el-table-column>
+                  <el-table-column label="用料偏差" width="100">
+                    <template #default="{ row }">
+                      {{ row.avg_material_diff ?? '—' }}{{ row.avg_material_diff !== null ? '%' : '' }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="confidence" label="置信度" width="90" />
+                </el-table>
+              </el-card>
+            </el-col>
+            <el-col :span="12">
+              <el-card shadow="never">
+                <template #header>产线表现</template>
+                <el-table :data="learning.lines" size="small">
+                  <el-table-column prop="line_name" label="产线" min-width="120" />
+                  <el-table-column prop="samples" label="样本" width="70" />
+                  <el-table-column label="单位工时" width="100">
+                    <template #default="{ row }">{{ row.hours_per_unit ?? '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="良品率" width="90">
+                    <template #default="{ row }">{{ row.avg_yield ?? '—' }}{{ row.avg_yield ? '%' : '' }}</template>
+                  </el-table-column>
+                  <el-table-column prop="confidence" label="置信度" width="90" />
+                </el-table>
+              </el-card>
+            </el-col>
+          </el-row>
+          <el-card shadow="never" class="section">
+            <template #header>改进建议（仅建议，不自动修改 BOM / 工艺）</template>
+            <el-empty v-if="!learning.suggestions.length" description="样本不足，暂无建议" />
+            <el-alert
+              v-for="(item, index) in learning.suggestions"
+              :key="index"
+              :title="`${item.title}（置信度：${item.confidence}）`"
+              :description="`${item.detail}；${item.action}`"
+              type="warning"
+              :closable="false"
+              class="suggestion"
+            />
+          </el-card>
+        </template>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="urgentDialog" title="加急插单分析" width="760px">
+      <el-form label-width="90px">
+        <el-form-item label="产品">
+          <el-select v-model="urgent.product_id" filterable style="width: 100%">
+            <el-option v-for="p in products" :key="p.id" :label="`${p.name}（${p.sku}）`" :value="p.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="数量">
+          <el-input-number v-model="urgent.quantity" :min="1" />
+        </el-form-item>
+        <el-form-item label="交付时间">
+          <el-date-picker v-model="urgent.due_date" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="urgent.reason" placeholder="客户加急原因" />
+        </el-form-item>
+      </el-form>
+      <el-button @click="analyzeUrgent">分析三个方案</el-button>
+
+      <div v-if="urgentResult" class="section">
+        <el-alert
+          :title="`物料齐套：${urgentResult.material.ready ? '是' : '否'}；推荐方案：${urgentResult.recommended}`"
+          :type="urgentResult.material.ready ? 'success' : 'warning'"
+          :closable="false"
+        />
+        <el-radio-group v-model="urgent.option" class="section">
+          <el-radio v-for="row in urgentResult.options" :key="row.key" :value="row.key" class="option-row">
+            <strong>{{ row.name }}</strong>
+            <span class="hint">
+              <template v-if="row.key === 'stock'">
+                可立即交付 {{ row.deliver_now }}，缺口 {{ row.shortage }}，风险 {{ row.risk }}
+              </template>
+              <template v-else-if="row.key === 'reorder'">
+                {{ row.available ? `${row.line_name} 预计 ${fmt(row.end_at)} 完成，影响 ${row.delayed_orders?.length || 0} 个工单` : row.reason }}
+                ，风险 {{ row.risk }}
+              </template>
+              <template v-else>
+                {{ row.available ? `加班 ${row.overtime_hours} 小时可提前` : row.reason }}，风险 {{ row.risk }}
+              </template>
+            </span>
+          </el-radio>
+        </el-radio-group>
+        <el-alert type="info" :title="urgentResult.note" :closable="false" />
+      </div>
+      <template #footer>
+        <el-button @click="urgentDialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!urgentResult" @click="applyUrgent">执行所选方案</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.pc-tabs {
+  margin-top: 8px;
+}
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.metric {
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.metric .label {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.metric strong {
+  font-size: 22px;
+}
+.section {
+  margin-top: 16px;
+}
+.hint {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.timeline-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.timeline-label {
+  width: 180px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+.timeline-track {
+  position: relative;
+  flex: 1;
+  height: 30px;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.timeline-block {
+  position: absolute;
+  top: 4px;
+  height: 22px;
+  line-height: 22px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #fff;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--el-color-primary);
+}
+.timeline-block.maintenance,
+.timeline-block.downtime {
+  background: var(--el-color-danger);
+}
+.timeline-block.changeover {
+  background: var(--el-color-warning);
+}
+.timeline-empty {
+  position: absolute;
+  left: 10px;
+  top: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.option-row {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 8px;
+  height: auto;
+}
+.suggestion {
+  margin-bottom: 8px;
+}
+</style>
