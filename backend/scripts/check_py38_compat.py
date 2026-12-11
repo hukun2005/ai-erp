@@ -5,11 +5,13 @@
 
 检查三类问题：
 1. 语法超出 Python 3.8（ast.parse 以 feature_version=(3, 8) 解析）；
-2. 运行期会被内省（Pydantic / FastAPI / SQLAlchemy）的模块使用了 PEP 604/585 注解；
+2. 运行期会被求值的注解使用了 PEP 604/585 写法：没有 future import 的模块，
+   所有函数/变量注解都会在 def 时求值；有 future import 时，Pydantic / FastAPI /
+   SQLAlchemy 仍会在运行期求值这些模块的注解；
 3. 使用 Python 3.9+ 才有的标准库 API。
 
 用法：
-    python scripts/check_py38_compat.py            # 检查 app 与 tests
+    python scripts/check_py38_compat.py            # 检查整个 backend
     python scripts/check_py38_compat.py --verbose
 """
 from __future__ import annotations
@@ -73,6 +75,15 @@ def is_introspected(path: pathlib.Path) -> bool:
     return "routers" in path.parts
 
 
+def has_future_annotations(tree: ast.AST) -> bool:
+    """模块是否通过 future import 把注解延迟成字符串。"""
+    for node in getattr(tree, "body", []):
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            if any(alias.name == "annotations" for alias in node.names):
+                return True
+    return False
+
+
 def check_file(path: pathlib.Path) -> list[str]:
     problems: list[str] = []
     source = path.read_text(encoding="utf-8")
@@ -86,12 +97,15 @@ def check_file(path: pathlib.Path) -> list[str]:
 
     tree = ast.parse(source, filename=str(path))
 
-    if is_introspected(path):
+    # 没有 future import 时，函数和变量注解在 def 阶段就会被求值；list[str]
+    # / X | None 在 3.8 会直接 TypeError。有 future import 时只需检查会被框架
+    # 再次求值的模块。
+    if not has_future_annotations(tree) or is_introspected(path):
         for annotation in iter_annotations(tree):
             if uses_new_typing(annotation):
                 problems.append(
                     f"{rel}:{annotation.lineno}: 运行期注解不能使用 PEP 604/585 写法（改用 typing.Optional/List/Dict）："
-                    f"{ast.unparse(annotation)}"
+                    f"{ast.get_source_segment(source, annotation) or '<annotation>'}"
                 )
 
     for node in ast.walk(tree):
@@ -112,10 +126,18 @@ def check_file(path: pathlib.Path) -> list[str]:
     return problems
 
 
+EXCLUDED_DIRS = {".venv", ".venv-win7", "dist", "build", "__pycache__", ".pytest_cache"}
+
+
 def scan(paths: list[pathlib.Path]) -> list[str]:
     problems: list[str] = []
     for base in paths:
-        for path in sorted(base.rglob("*.py")):
+        candidates = [base] if base.is_file() else [
+            path
+            for path in sorted(base.rglob("*.py"))
+            if not EXCLUDED_DIRS.intersection(path.relative_to(base).parts)
+        ]
+        for path in candidates:
             problems.extend(check_file(path))
     return problems
 
@@ -128,14 +150,15 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(description="检查后端是否仍兼容 Python 3.8 / Windows 7")
-    parser.add_argument("paths", nargs="*", help="要检查的目录，默认 app 与 tests")
+    parser.add_argument("paths", nargs="*", help="要检查的文件或目录，默认整个 backend")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
 
-    targets = [pathlib.Path(p).resolve() for p in args.paths] if args.paths else [
-        BACKEND_DIR / "app",
-        BACKEND_DIR / "tests",
-    ]
+    targets = (
+        [pathlib.Path(p).resolve() for p in args.paths]
+        if args.paths
+        else [BACKEND_DIR]
+    )
     problems = scan(targets)
 
     if problems:

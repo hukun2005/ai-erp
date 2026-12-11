@@ -63,14 +63,16 @@ if (!fs.existsSync(backendExe)) {
 }
 
 const extra = args.slice(1)
+const unpackedOnly = extra.includes('--dir')
 const cliArgs = [
   '--no-install',
   'electron-builder',
-  '--win',
-  'nsis',
+  // --dir 与 --win nsis 同时传时 electron-builder 仍会走 NSIS 目标，
+  // 导致 `npm run pack:*` 意外生成安装包。这里显式二选一。
+  ...(unpackedOnly ? ['--dir'] : ['--win', 'nsis']),
   '--config',
   configFile,
-  ...extra
+  ...extra.filter((arg) => arg !== '--dir')
 ]
 console.log(`[build-flavor] flavor=${flavor} electron=${config.electronVersion}`)
 const result = spawnSync('npx', cliArgs, {

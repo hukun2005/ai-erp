@@ -56,12 +56,25 @@ for (const [flavor, include] of [
   assert.match(source, /RunningX64/, `${include} 缺少 32/64 位检测`)
 }
 
-// 5. 共享配置：产品名一致、用户数据在卸载时保留
+// 5. 共享配置：产品名一致、用户数据在卸载时保留、安装包引用的手册真实存在
 assert.equal(base.productName, 'AI-ERP')
 assert.equal(base.nsis.deleteAppDataOnUninstall, false, '卸载不得删除用户业务数据')
 assert.equal(base.appId, 'com.aierp.desktop')
+const manual = base.extraResources.find((item) => item.to === 'docs/ai-erp-user-manual.pdf')
+assert.ok(manual, '安装包必须包含使用手册')
+assert.ok(
+  fs.existsSync(path.resolve(desktopDir, manual.from)),
+  `安装包引用的使用手册不存在：${manual.from}`
+)
 
-// 6. 主进程适配层存在且不做散落的版本判断
+// 6. 安装包系统检测：Windows 10/11 的 CurrentVersion 仍是 6.3，必须使用
+//    CurrentMajorVersionNumber 判断，防止主版本在 Win10/11 上误判为 Win8.1。
+for (const name of ['installer/modern.nsh', 'installer/win7.nsh']) {
+  const source = fs.readFileSync(path.join(desktopDir, name), 'utf8')
+  assert.match(source, /CurrentMajorVersionNumber/, `${name} 必须识别 Windows 10/11`)
+}
+
+// 7. 主进程适配层存在且不做散落的版本判断
 const platformFile = path.join(desktopDir, 'electron', 'platform.js')
 assert.ok(fs.existsSync(platformFile), '缺少 electron/platform.js 适配层')
 const platformSource = fs.readFileSync(platformFile, 'utf8')
