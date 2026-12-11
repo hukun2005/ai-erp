@@ -36,6 +36,7 @@ Electron 渲染进程 → 本地 FastAPI（127.0.0.1:8790） → httpx → 大�
 | 图片识别链路 | `tests/test_inbound_recognize.py`（33 项，含假模型） | ✅ 通过 |
 | 证书校验是否被关闭 | 代码扫描：无 `verify=False`、无 `SSL_CERT_NONE` | ✅ 通过 |
 | 未配置 Key 的降级 | 打包后端启动后 `/api/health` 返回 `llm_enabled=false` | ✅ 通过 |
+| Python 3.8 TLS 连通性 | `httpx` + certifi 访问 `api.openai.com` / `api.deepseek.com` | ✅ 返回 401（未带 Key，证书校验通过；Windows 11 主机，非 Win7） |
 | 真实模型 HTTPS 请求 | 本机无 `LLM_API_KEY` | ❌ 未执行 |
 | Win7 真实 HTTPS 请求 | — | ❌ 未执行 |
 

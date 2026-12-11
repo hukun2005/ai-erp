@@ -61,6 +61,7 @@
 | 升级前数据库备份 | 自动化用例 | 通过（3 项） |
 | 老库结构迁移 | `test_schema_migration.py` | 通过（2 项） |
 | Playwright E2E | Windows 11 + 真实后端 | 2 passed |
+| Python 3.8 AI TLS 连通性 | Windows 11（非 Win7） | OpenAI / DeepSeek 均返回 401（未带 Key，证书校验通过） |
 | 三系统功能一致性 | OpenAPI 断言 | 通过 |
 
 ### 3.2 未通过 / 未执行（不得以其它系统结果替代）
