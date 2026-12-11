@@ -1,6 +1,9 @@
 name: Build Desktop
 
-# 手动触发或打 v* 标签时，构建 Windows 安装包并作为 Release 附件上传。
+# 两种运行环境分别出包：
+#   modern —— Windows 10 / 11 主版本（Electron 45 + 当前受支持 Python）
+#   win7   —— Windows 7 SP1 兼容版（Electron 22.3.27 + Python 3.8）
+# 手动触发或打 v* 标签时构建，产物分名上传，互不覆盖。
 on:
   workflow_dispatch:
   push:
@@ -8,15 +11,16 @@ on:
       - "v*"
 
 jobs:
-  windows-installer:
-    name: Windows 安装包
+  modern:
+    name: Windows 10/11 主版本安装包
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       SCHEDULER_ENABLED: "0"
       JWT_SECRET: build-test-secret
       ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
       ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,7 +34,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: 前端构建
+      - name: 构建配置检查
+        run: node desktop/scripts/check-runtime-config.mjs
+
+      - name: 前端构建（主版本）
         working-directory: frontend
         run: |
           npm ci
@@ -43,24 +50,102 @@ jobs:
           pip install -r requirements.txt pyinstaller==6.11.1
           pyinstaller erp-server.spec --noconfirm
 
-      - name: Electron 安装包
+      - name: Electron 安装包（主版本）
         working-directory: desktop
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           npm ci
-          npx electron-builder --win nsis --publish never
+          node scripts/build-flavor.mjs modern --publish never
 
       - name: 上传安装包
         uses: actions/upload-artifact@v4
         with:
           name: AI-ERP-windows-installer
-          path: desktop/release/*.exe
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/latest.yml
           retention-days: 14
+          if-no-files-found: error
 
-      - name: 发布到 Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  win7:
+    name: Windows 7 兼容版安装包
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      SCHEDULER_ENABLED: "0"
+      JWT_SECRET: build-test-secret
+      ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+      ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          files: desktop/release/*.exe
+          python-version: "3.8"
+          cache: pip
+          cache-dependency-path: backend/requirements-win7.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 构建配置检查
+        run: node desktop/scripts/check-runtime-config.mjs
+
+      - name: 前端构建（Chromium 108）
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run check:win7
+          npm run build:win7
+
+      - name: 后端打包（Python 3.8 + Win7 锁定依赖）
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-win7.txt pyinstaller==6.11.1
+          pip check
+          python scripts/check_py38_compat.py --verbose
+          pyinstaller erp-server.spec --noconfirm
+
+      - name: Electron 安装包（Win7 兼容版，Electron 22.3.27）
+        working-directory: desktop
+        run: |
+          npm ci
+          node scripts/build-flavor.mjs win7 --publish never
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-ERP-windows7-installer
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/win7.yml
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: 发布 Release 附件
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [modern, win7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AI-ERP-windows-installer
+          path: dist-modern
+      - uses: actions/download-artifact@v4
+        with:
+          name: AI-ERP-windows7-installer
+          path: dist-win7
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-modern/*.exe
+            dist-modern/latest.yml
+            dist-win7/*.exe
+            dist-win7/win7.yml
           generate_release_notes: true
