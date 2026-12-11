@@ -55,3 +55,8 @@ desktop/tools/cloudflared.exe
 
 # ================= 运行时数据 =================
 backend/uploads/
+# ================= Playwright =================
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.cache/
+
