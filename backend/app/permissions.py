@@ -289,8 +289,12 @@ def insight_types_for(role: str) -> Set[str]:
 
 
 def data_scope(role: str) -> str:
-    """all=可见全部数据；own=仅可见本人负责的数据。"""
-    return ROLE_DEFINITIONS.get(role, {}).get("data_scope", "all")
+    """all=可见全部数据；own=仅可见本人负责的数据。
+
+    未知角色一律按 own 处理（失败关闭）：新增角色若忘记声明范围，
+    宁可少看到数据，也不能让 `scope_owner` 返回 None 而放开全量查询。
+    """
+    return ROLE_DEFINITIONS.get(role, {}).get("data_scope", "own")
 
 
 def owns_own_scope(role: str) -> bool:

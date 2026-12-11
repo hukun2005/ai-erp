@@ -323,6 +323,23 @@ def ensure_schema(target_engine=None) -> None:
                 conn.execute(
                     text("ALTER TABLE approval_slas ADD COLUMN escalate_hours INTEGER")
                 )
+        # 预测留痕新增数据范围与明细：老库升级后历史快照视为「全部数据」
+        if "prediction_snapshots" in tables:
+            snapshot_columns = _columns(conn, tables, "prediction_snapshots")
+            if "owner" not in snapshot_columns:
+                conn.execute(
+                    text("ALTER TABLE prediction_snapshots ADD COLUMN owner VARCHAR(50) DEFAULT ''")
+                )
+            if "detail" not in snapshot_columns:
+                conn.execute(
+                    text("ALTER TABLE prediction_snapshots ADD COLUMN detail TEXT DEFAULT ''")
+                )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_prediction_snapshots_owner "
+                    "ON prediction_snapshots (owner)"
+                )
+            )
 
 
 def get_db():

@@ -900,9 +900,10 @@ def detect_anomalies(
             )
 
     # 10) 订单长期未完成
-    stale_sales = db.scalars(
-        select(SalesOrder).where(SalesOrder.status.in_(("pending", "confirmed")))
-    ).all()
+    stale_stmt = select(SalesOrder).where(SalesOrder.status.in_(("pending", "confirmed")))
+    if owner:
+        stale_stmt = stale_stmt.where(SalesOrder.created_by == owner)
+    stale_sales = db.scalars(stale_stmt).all()
     for order in stale_sales:
         order_date = order.order_date.date() if isinstance(order.order_date, datetime) else order.order_date
         idle = (today - order_date).days

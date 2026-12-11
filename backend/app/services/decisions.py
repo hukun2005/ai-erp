@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import DecisionRecord, User
+from ..permissions import data_scope
 from . import finance_calc as fc
 
 TRANSITIONS = {
@@ -91,9 +92,15 @@ def create_from_anomaly(anomaly: dict, username: str, db: Session) -> dict:
 
 
 def list_records(
-    db: Session, status: str | None = None, category: str | None = None, limit: int = 50
+    db: Session,
+    status: str | None = None,
+    category: str | None = None,
+    limit: int = 50,
+    owner: str | None = None,
 ) -> list[dict]:
     stmt = select(DecisionRecord).order_by(DecisionRecord.id.desc()).limit(max(1, min(limit, 200)))
+    if owner:
+        stmt = stmt.where(DecisionRecord.created_by == owner)
     if status:
         stmt = stmt.where(DecisionRecord.status == status)
     if category:
@@ -105,6 +112,9 @@ def update(db: Session, record_id: int, payload: dict, user: User) -> dict:
     record = db.get(DecisionRecord, record_id)
     if record is None:
         raise HTTPException(status_code=404, detail="决策记录不存在")
+    # own 范围只能推进自己登记的建议，防止越权改他人记录
+    if data_scope(user.role) == "own" and (record.created_by or "") != user.username:
+        raise HTTPException(status_code=403, detail="数据范围限制：只能更新本人登记的决策记录")
     target = str(payload.get("status") or "").strip()
     if target not in TRANSITIONS:
         raise HTTPException(status_code=400, detail="目标状态不合法")
@@ -138,8 +148,11 @@ def update(db: Session, record_id: int, payload: dict, user: User) -> dict:
     return serialize(record)
 
 
-def effectiveness(db: Session) -> dict:
-    records = db.scalars(select(DecisionRecord)).all()
+def effectiveness(db: Session, owner: str | None = None) -> dict:
+    stmt = select(DecisionRecord)
+    if owner:
+        stmt = stmt.where(DecisionRecord.created_by == owner)
+    records = db.scalars(stmt).all()
     verified = [item for item in records if item.status == "verified" and item.accuracy is not None]
     accepted = [item for item in records if item.status in ("accepted", "executed", "verified")]
     return {

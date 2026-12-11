@@ -96,7 +96,7 @@ def cashflow_forecast(
 ):
     if days not in (7, 30, 90):
         raise HTTPException(status_code=400, detail="预测周期只支持 7 / 30 / 90 天")
-    return cashflow.forecast(db, days)
+    return cashflow.forecast(db, days, owner=scope_owner(user))
 
 
 @router.get("/cashflow/risks", summary="资金风险预警")
@@ -104,7 +104,7 @@ def cashflow_risks(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("finance:view")),
 ):
-    return {"items": cashflow.risks(db)}
+    return {"items": cashflow.risks(db, owner=scope_owner(user))}
 
 
 @router.get("/cashflow/suggestions", summary="资金管理建议")
@@ -112,7 +112,7 @@ def cashflow_suggestions(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("finance:view")),
 ):
-    return {"items": cashflow.suggestions(db), "note": "AI 只生成建议，不会付款、转账或修改银行数据"}
+    return {"items": cashflow.suggestions(db, owner=scope_owner(user)), "note": "AI 只生成建议，不会付款、转账或修改银行数据"}
 
 
 @router.get("/suppliers/scores", summary="供应商智能评分")
@@ -120,7 +120,7 @@ def supplier_scores(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("purchase:view")),
 ):
-    return {"items": supplier_intel.score_suppliers(db)}
+    return {"items": supplier_intel.score_suppliers(db, owner=scope_owner(user))}
 
 
 @router.get("/suppliers/price-trends", summary="商品采购价格趋势")
@@ -130,7 +130,7 @@ def supplier_price_trends(
     user: User = Depends(require_perm("purchase:view")),
 ):
     try:
-        return supplier_intel.price_trends(db, product_id)
+        return supplier_intel.price_trends(db, product_id, scope_owner(user))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -141,7 +141,7 @@ def purchase_suggestions(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("purchase:view")),
 ):
-    return {"items": supplier_intel.purchase_suggestions(db, lead_time)}
+    return {"items": supplier_intel.purchase_suggestions(db, lead_time, scope_owner(user))}
 
 
 @router.get("/customers/segments", summary="客户价值分层")
@@ -193,10 +193,10 @@ def demand(
         raise HTTPException(status_code=400, detail="预测周期只支持 7 / 30 / 90 天")
     if product_id:
         try:
-            return demand_forecast.forecast_product(db, product_id, horizon)
+            return demand_forecast.forecast_product(db, product_id, horizon, owner=scope_owner(user))
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return demand_forecast.forecast_all(db, horizon)
+    return demand_forecast.forecast_all(db, horizon, owner=scope_owner(user))
 
 
 @router.post("/demand/snapshot", summary="保存一次预测用于后续准确率评估")
@@ -207,7 +207,7 @@ def demand_snapshot(
     user: User = Depends(require_perm("ai:forecast")),
 ):
     try:
-        snapshot = demand_forecast.record_snapshot(db, product_id, horizon)
+        snapshot = demand_forecast.record_snapshot(db, product_id, horizon, owner=scope_owner(user))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {
@@ -224,7 +224,7 @@ def demand_evaluation(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:forecast")),
 ):
-    return demand_forecast.evaluate(db)
+    return demand_forecast.evaluate(db, owner=scope_owner(user))
 
 
 class DecisionCreate(BaseModel):
@@ -257,7 +257,7 @@ def list_decisions(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:insight")),
 ):
-    return {"items": decisions.list_records(db, status, category, limit)}
+    return {"items": decisions.list_records(db, status, category, limit, scope_owner(user))}
 
 
 @router.post("/decisions", summary="登记一条经营建议")
@@ -302,4 +302,4 @@ def decision_effectiveness(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:insight")),
 ):
-    return decisions.effectiveness(db)
+    return decisions.effectiveness(db, scope_owner(user))
