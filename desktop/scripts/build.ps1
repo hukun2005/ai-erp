@@ -1,8 +1,16 @@
 ﻿# AI-ERP 桌面版一键构建：前端 → Python 后端 → Electron 安装包
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File desktop\scripts\build.ps1
+#   powershell -ExecutionPolicy Bypass -File desktop\scripts\build.ps1 -Flavor win7
 #   ... -SkipFrontend   仅重新打包后端和 Electron（前端没改动时用）
+#   ... -SkipBackend / -SkipElectron
+#
+# -Flavor modern（默认）：Windows 10/11 主版本，Electron 45 + 当前受支持 Python
+# -Flavor win7          ：Windows 7 SP1 兼容版，Electron 22.3.27 + Python 3.8
+#                         需要本机装有 Python 3.8（py -3.8 可用）
 param(
+  [ValidateSet("modern", "win7")]
+  [string]$Flavor = "modern",
   [switch]$SkipFrontend,
   [switch]$SkipBackend,
   [switch]$SkipElectron
@@ -14,6 +22,11 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $frontend = Join-Path $root "frontend"
 $backend = Join-Path $root "backend"
 $desktop = Join-Path $root "desktop"
+
+# 运行环境差异只体现在：前端构建目标、Python 版本与依赖锁定、Electron 版本
+$isWin7 = $Flavor -eq "win7"
+$venvPath = Join-Path $backend $(if ($isWin7) { ".venv-win7" } else { ".venv" })
+$requirements = if ($isWin7) { "requirements-win7.txt" } else { "requirements.txt" }
 
 # 国内网络下 Electron / electron-builder 依赖的二进制走镜像，避免卡在 GitHub
 $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
@@ -70,31 +83,44 @@ function Ensure-WinCodeSign {
   }
 }
 
-Step "1/3 构建前端"
+Step "1/3 构建前端（$Flavor）"
 if (-not $SkipFrontend) {
   Push-Location $frontend
   try {
     if (-not (Test-Path "node_modules")) { npm install }
-    npm run build
+    if ($isWin7) {
+      npm run check:win7
+      npm run build:win7
+    }
+    else {
+      npm run build
+    }
     if (-not (Test-Path "dist\index.html")) { throw "前端构建失败：dist\index.html 不存在" }
   }
   finally { Pop-Location }
 }
 else { Write-Host "已跳过前端构建" }
 
-Step "2/3 打包 Python 后端"
+Step "2/3 打包 Python 后端（$Flavor）"
 if (-not $SkipBackend) {
-  $venvPython = Join-Path $backend ".venv\Scripts\python.exe"
+  $venvPython = Join-Path $venvPath "Scripts\python.exe"
   if (-not (Test-Path $venvPython)) {
-    Write-Host "创建虚拟环境 backend\.venv ..."
-    python -m venv (Join-Path $backend ".venv")
+    Write-Host "创建虚拟环境 $venvPath ..."
+    if ($isWin7) { py -3.8 -m venv $venvPath } else { python -m venv $venvPath }
+    if (-not (Test-Path $venvPython)) {
+      throw "创建虚拟环境失败：Windows 7 兼容版需要 Python 3.8（py -3.8 可用）"
+    }
   }
   & $venvPython -m pip install --upgrade pip
-  & $venvPython -m pip install -r (Join-Path $backend "requirements.txt")
-  & $venvPython -m pip install "pyinstaller>=6.11"
+  & $venvPython -m pip install -r (Join-Path $backend $requirements)
+  & $venvPython -m pip install "pyinstaller==6.11.1"
 
   Push-Location $backend
   try {
+    if ($isWin7) {
+      & $venvPython "scripts\check_py38_compat.py" --verbose
+      if ($LASTEXITCODE -ne 0) { throw "Python 3.8 兼容检查未通过" }
+    }
     if (Test-Path "dist\erp-server") { Remove-Item "dist\erp-server" -Recurse -Force }
     if (Test-Path "build\erp-server") { Remove-Item "build\erp-server" -Recurse -Force }
     & $venvPython -m PyInstaller "erp-server.spec" --noconfirm
@@ -104,14 +130,14 @@ if (-not $SkipBackend) {
 }
 else { Write-Host "已跳过后端打包" }
 
-Step "3/3 生成 Electron 安装包"
+Step "3/3 生成 Electron 安装包（$Flavor）"
 if (-not $SkipElectron) {
   Push-Location $desktop
   try {
     if (-not (Test-Path "node_modules")) { npm install }
     Ensure-WinCodeSign
     Sync-Presets
-    npx electron-builder --win nsis
+    node scripts\build-flavor.mjs $Flavor
     Write-Host ""
     Write-Host "安装包输出目录：$desktop\release" -ForegroundColor Green
     Get-ChildItem (Join-Path $desktop "release") -Filter "AI-ERP-Setup-*.exe" |

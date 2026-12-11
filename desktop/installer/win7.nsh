@@ -1,14 +1,12 @@
-; AI-ERP Windows 7 兼容版安装包的系统检测
+﻿; AI-ERP Windows 7 兼容版安装包的系统检测
 ;
 ; 安装前检查：
 ;   1. 只支持 64 位系统（32 位 Windows 7 未验证，不提供安装包）
 ;   2. 只允许 Windows 7（6.1）安装，且提示需要 SP1
 ;   3. 已安装 Windows 10/11 主版本时禁止用兼容版覆盖
-;   4. 已安装更高版本时提示不要降级
 ; 检测只做提示和拦截，不修改系统信息，也不读写用户业务数据。
 !include "LogicLib.nsh"
 !include "x64.nsh"
-!include "FileFunc.nsh"
 
 !macro customInit
   ${IfNot} ${RunningX64}
@@ -29,21 +27,11 @@
     Abort
   ${EndIf}
 
-  ; 安装包之间互相覆盖保护：兼容版不得覆盖 Windows 10/11 主版本
+  ; 跨运行环境覆盖保护：兼容版不得覆盖 Windows 10/11 主版本
   ReadRegStr $R2 HKCU "Software\AI-ERP" "Flavor"
   ${If} $R2 == "modern"
     MessageBox MB_OK|MB_ICONSTOP "检测到当前电脑已安装 AI-ERP Windows 10/11 主版本。$\r$\n$\r$\n兼容版不允许覆盖主版本（会降低性能与安全性）。请直接使用已安装的主版本，或先卸载后再安装兼容版。"
     Abort
-  ${EndIf}
-
-  ; 同通道降级保护
-  ReadRegStr $R3 HKCU "Software\AI-ERP" "Version"
-  ${If} $R3 != ""
-    ${VersionCompare} "${VERSION}" "$R3" $R4
-    ${If} $R4 == 2
-      MessageBox MB_YESNO|MB_ICONEXCLAMATION "当前已安装更高版本 $R3，本安装包为 ${VERSION}。$\r$\n$\r$\n降级不会删除用户数据，但可能不兼容新版数据结构。是否继续？" IDYES +2
-      Abort
-    ${EndIf}
   ${EndIf}
 !macroend
 
