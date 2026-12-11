@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:win7": "vite build --mode win7",
+    "check:win7": "node scripts/check-build-target.mjs",
     "preview": "vite preview",
     "test:e2e": "playwright test"
   },
