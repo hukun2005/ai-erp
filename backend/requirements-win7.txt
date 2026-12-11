@@ -15,6 +15,7 @@ SQLAlchemy==2.0.36
 PyJWT==2.9.0
 python-dotenv==1.0.1
 httpx==0.27.2
+openpyxl==3.1.5          # Excel 导入导出，纯 Python，无编译依赖
 
 # ---- 以下 5 个包相对主版本降级：新版本已放弃 cp38 轮子或要求 Python 3.9+ ----
 pydantic==2.7.4          # 2.9+ 的 pydantic-core 无 cp38 轮子；2.7.4 仍支持 3.8
