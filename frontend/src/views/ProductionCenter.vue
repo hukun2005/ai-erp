@@ -5,6 +5,11 @@ import { productApi, productionCenterApi } from '../api'
 import ProductionOrders from './production-center/ProductionOrders.vue'
 import ProductionMaterials from './production-center/ProductionMaterials.vue'
 import ProductionLines from './production-center/ProductionLines.vue'
+import BomVersions from './production-center/BomVersions.vue'
+import EquipmentMaintenance from './production-center/EquipmentMaintenance.vue'
+import ShiftHandover from './production-center/ShiftHandover.vue'
+import BatchTrace from './production-center/BatchTrace.vue'
+import CostProfit from './production-center/CostProfit.vue'
 
 const tab = ref('overview')
 const meta = ref({})
@@ -322,6 +327,26 @@ onMounted(async () => {
 
       <el-tab-pane label="生产线管理" name="lines">
         <ProductionLines />
+      </el-tab-pane>
+
+      <el-tab-pane label="BOM 与工艺" name="bom">
+        <BomVersions />
+      </el-tab-pane>
+
+      <el-tab-pane label="设备维护" name="equipment">
+        <EquipmentMaintenance />
+      </el-tab-pane>
+
+      <el-tab-pane label="批次追溯" name="trace">
+        <BatchTrace />
+      </el-tab-pane>
+
+      <el-tab-pane label="交接班" name="handover">
+        <ShiftHandover />
+      </el-tab-pane>
+
+      <el-tab-pane label="成本与利润" name="cost">
+        <CostProfit />
       </el-tab-pane>
 
       <el-tab-pane label="MRP 与采购协同" name="mrp">

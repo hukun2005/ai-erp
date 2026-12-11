@@ -2272,6 +2272,443 @@ class ProductionAiDecision(Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     operator: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# ================= 全生命周期追溯：原料 / 成品批次 =================
+class ProductionBatch(Base):
+    """统一批次档案：原料批次与成品批次共用一张表，通过 kind 区分。
+
+    批次数量来自真实入库 / 领料 / 消耗 / 出库流水，禁止由 AI 估算写入。
+    """
+
+    __tablename__ = "production_batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_no: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="material", index=True)  # material/finished
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    supplier_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("suppliers.id"), nullable=True, default=None, index=True
+    )
+    supplier_batch_no: Mapped[str] = mapped_column(String(60), default="")
+    purchase_order_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("purchase_orders.id"), nullable=True, default=None, index=True
+    )
+    inbound_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("inbound_orders.id"), nullable=True, default=None, index=True
+    )
+    production_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_orders.id"), nullable=True, default=None, index=True
+    )
+    sales_order_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("sales_orders.id"), nullable=True, default=None, index=True
+    )
+    warehouse_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("warehouses.id"), nullable=True, default=None, index=True
+    )
+    location_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("storage_locations.id"), nullable=True, default=None
+    )
+    quantity_in: Mapped[float] = mapped_column(Float, default=0.0)
+    quantity_remaining: Mapped[float] = mapped_column(Float, default=0.0)
+    quantity_consumed: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="qualified", index=True)
+    # qualified=合格在库 / consumed=已消耗 / shipped=已发货 / hold=待检 / frozen=冻结
+    source_type: Mapped[str] = mapped_column(String(20), default="purchase")  # purchase/production/manual
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    produced_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    expire_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    data_complete: Mapped[bool] = mapped_column(Boolean, default=True)  # 历史数据缺失时显式标记
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+    product: Mapped["Product"] = relationship()
+    supplier: Mapped[Optional["Supplier"]] = relationship()
+    production: Mapped[Optional["ProductionOrder"]] = relationship()
+
+
+class ProductionBatchMovement(Base):
+    """批次流转流水：入库、领料、超领、消耗、退料、损坏、成品入库、销售出库逐笔登记。"""
+
+    __tablename__ = "production_batch_movements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("production_batches.id"), index=True)
+    movement_type: Mapped[str] = mapped_column(String(30), index=True)
+    # purchase_in/issue/overissue_issue/consumption/damage/scrap/return/finished_in/sales_out
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    production_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_orders.id"), nullable=True, default=None, index=True
+    )
+    material_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_materials.id"), nullable=True, default=None
+    )
+    warehouse_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    ref_type: Mapped[str] = mapped_column(String(30), default="")
+    ref_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    ref_no: Mapped[str] = mapped_column(String(60), default="")
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(100), unique=True, nullable=True, default=None
+    )
+    remark: Mapped[str] = mapped_column(String(200), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+    batch: Mapped["ProductionBatch"] = relationship()
+
+
+class ProductionBatchTraceLink(Base):
+    """原料批次 → 生产工单 → 成品批次 的追溯关系，只由真实业务流水生成。"""
+
+    __tablename__ = "production_batch_trace_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    parent_batch_id: Mapped[int] = mapped_column(ForeignKey("production_batches.id"), index=True)
+    child_batch_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_batches.id"), nullable=True, default=None, index=True
+    )
+    production_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_orders.id"), nullable=True, default=None, index=True
+    )
+    relation: Mapped[str] = mapped_column(String(20), default="consume")
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# ================= BOM / 工艺版本管理 =================
+class ProductionBomVersion(Base):
+    """BOM 版本：草稿→审批中→已批准→已生效→已停用，历史版本永不覆盖。"""
+
+    __tablename__ = "production_bom_versions"
+    __table_args__ = (UniqueConstraint("product_id", "version_no", name="uq_bom_version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    version_no: Mapped[str] = mapped_column(String(20), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    # draft/approving/approved/effective/obsolete
+    effective_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    change_reason: Mapped[str] = mapped_column(String(300), default="")
+    base_qty: Mapped[float] = mapped_column(Float, default=1.0)
+    items: Mapped[list] = mapped_column(JSON, default=list)
+    # [{product_id, quantity, loss_rate, substitutes:[...], note}]
+    remark: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    approved_by: Mapped[str] = mapped_column(String(50), default="")
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    product: Mapped["Product"] = relationship()
+
+
+class ProductionRouteVersion(Base):
+    """工艺路线版本：工序顺序、设备、标准工时、产能、换线时间与损耗规则。"""
+
+    __tablename__ = "production_route_versions"
+    __table_args__ = (UniqueConstraint("product_id", "version_no", name="uq_route_version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    version_no: Mapped[str] = mapped_column(String(20), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    effective_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    change_reason: Mapped[str] = mapped_column(String(300), default="")
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    # [{seq, name, equipment_id, line_ids:[], std_hours, std_capacity, changeover_minutes, params, depends_on}]
+    remark: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    approved_by: Mapped[str] = mapped_column(String(50), default="")
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    product: Mapped["Product"] = relationship()
+
+
+class ProductionOrderVersionLock(Base):
+    """工单版本快照：下达时锁定 BOM 与工艺版本，之后正式版本升级不影响本工单。"""
+
+    __tablename__ = "production_order_version_locks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    production_id: Mapped[int] = mapped_column(
+        ForeignKey("production_orders.id"), unique=True, index=True
+    )
+    bom_version_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_bom_versions.id"), nullable=True, default=None
+    )
+    route_version_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_route_versions.id"), nullable=True, default=None
+    )
+    bom_version_no: Mapped[str] = mapped_column(String(20), default="")
+    route_version_no: Mapped[str] = mapped_column(String(20), default="")
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    locked_by: Mapped[str] = mapped_column(String(50), default="")
+    locked_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+# ================= 设备与维护 =================
+class ProductionEquipment(Base):
+    """设备档案：所属产线、产能、状态、维护周期与运行成本。"""
+
+    __tablename__ = "production_equipments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(80), index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None, index=True
+    )
+    category: Mapped[str] = mapped_column(String(40), default="")
+    capacity_per_hour: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="idle", index=True)
+    # running/idle/maintenance/fault/offline
+    commissioned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    maintenance_cycle_days: Mapped[int] = mapped_column(Integer, default=0)
+    hour_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    data_source: Mapped[str] = mapped_column(String(20), default="manual")  # manual/interface
+    remark: Mapped[str] = mapped_column(Text, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    line: Mapped[Optional["ProductionLine"]] = relationship()
+
+
+class ProductionEquipmentRun(Base):
+    """设备运行记录：人工登记或设备接口采集，没有接口时不伪造实时数据。"""
+
+    __tablename__ = "production_equipment_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("production_equipments.id"), index=True)
+    start_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    end_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    run_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    output_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual/interface
+    status: Mapped[str] = mapped_column(String(20), default="running")  # running/stopped/fault
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ProductionEquipmentFault(Base):
+    """设备故障记录：停机时长与维修成本计入工单/产线分析。"""
+
+    __tablename__ = "production_equipment_faults"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("production_equipments.id"), index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None, index=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    fault_type: Mapped[str] = mapped_column(String(40), default="")
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    downtime_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    repair_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    production_impact: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open/resolved
+    reported_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+    equipment: Mapped["ProductionEquipment"] = relationship()
+
+
+class ProductionMaintenancePlan(Base):
+    """维护计划：定期保养 / 预防性维护，按周期生成任务。"""
+
+    __tablename__ = "production_maintenance_plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("production_equipments.id"), index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None
+    )
+    kind: Mapped[str] = mapped_column(String(20), default="periodic")  # periodic/preventive
+    cycle_days: Mapped[int] = mapped_column(Integer, default=30)
+    next_due_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    standard_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    material_note: Mapped[str] = mapped_column(String(300), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ProductionMaintenanceTask(Base):
+    """维修 / 保养任务：例行低风险可自动排，重大维修与停机需审批。"""
+
+    __tablename__ = "production_maintenance_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("production_equipments.id"), index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None, index=True
+    )
+    plan_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_maintenance_plans.id"), nullable=True, default=None
+    )
+    kind: Mapped[str] = mapped_column(String(20), default="periodic")  # periodic/preventive/repair
+    status: Mapped[str] = mapped_column(String(20), default="planned", index=True)
+    # planned/assigned/in_progress/done/cancelled
+    risk_level: Mapped[str] = mapped_column(String(10), default="low")  # low/medium/high
+    approval_status: Mapped[str] = mapped_column(String(20), default="not_required")
+    planned_start: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    planned_end: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    assignee: Mapped[str] = mapped_column(String(50), default="")
+    actual_start: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    actual_end: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    material_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    labor_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    total_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    equipment: Mapped["ProductionEquipment"] = relationship()
+
+
+# ================= 班次与交接班 =================
+class ProductionShift(Base):
+    """班次定义：交接班报告按班次窗口汇总真实业务数据。"""
+
+    __tablename__ = "production_shifts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(40), default="")
+    start_hour: Mapped[int] = mapped_column(Integer, default=8)
+    end_hour: Mapped[int] = mapped_column(Integer, default=20)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ProductionShiftHandover(Base):
+    """交接班报告：汇总数字全部来自正式业务流水，重复生成返回既有报告。"""
+
+    __tablename__ = "production_shift_handovers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    handover_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    shift_code: Mapped[str] = mapped_column(String(20), default="", index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None, index=True
+    )
+    shift_date: Mapped[str] = mapped_column(String(10), default="", index=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime, index=True)
+    window_end: Mapped[datetime] = mapped_column(DateTime, index=True)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    tasks: Mapped[list] = mapped_column(JSON, default=list)
+    exceptions: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="generated", index=True)
+    auto_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+    generated_by: Mapped[str] = mapped_column(String(50), default="")
+    confirmed_by: Mapped[str] = mapped_column(String(50), default="")
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# ================= 实际成本与订单利润 =================
+class ProductionCostItem(Base):
+    """工单成本明细：人工、设备、维修、能源、返工等企业配置成本，材料成本由台账汇总。"""
+
+    __tablename__ = "production_cost_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    production_id: Mapped[int] = mapped_column(ForeignKey("production_orders.id"), index=True)
+    category: Mapped[str] = mapped_column(String(30), index=True)
+    # labor/equipment/repair/energy/rework/other
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    source: Mapped[str] = mapped_column(String(30), default="manual")
+    ref_no: Mapped[str] = mapped_column(String(60), default="")
+    remark: Mapped[str] = mapped_column(String(200), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class ProductionCostSettlement(Base):
+    """工单成本结算：区分预估与最终核算，不能把暂估成本当最终成本。"""
+
+    __tablename__ = "production_cost_settlements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    production_id: Mapped[int] = mapped_column(
+        ForeignKey("production_orders.id"), unique=True, index=True
+    )
+    material_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    overissue_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    damage_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    returned_value: Mapped[float] = mapped_column(Float, default=0.0)
+    labor_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    equipment_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    repair_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    energy_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    rework_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    other_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    total_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    output_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="estimated", index=True)
+    # estimated=暂估 / final=最终核算
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    settled_by: Mapped[str] = mapped_column(String(50), default="")
+    settled_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class ProductionSalesProfit(Base):
+    """销售订单利润：收入 − 实际生产成本 − 费用，未结算时明确标记暂估。"""
+
+    __tablename__ = "production_sales_profit"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sales_order_id: Mapped[int] = mapped_column(
+        ForeignKey("sales_orders.id"), unique=True, index=True
+    )
+    revenue: Mapped[float] = mapped_column(Float, default=0.0)
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    expense: Mapped[float] = mapped_column(Float, default=0.0)
+    profit: Mapped[float] = mapped_column(Float, default=0.0)
+    margin: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="estimated", index=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    calculated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ProductionAutomationRun(Base):
+    """AI 自动化执行记录：任务类型、幂等键、风险等级、执行结果全部留痕。"""
+
+    __tablename__ = "production_automation_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_type: Mapped[str] = mapped_column(String(40), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="success", index=True)
+    # success/failed/skipped
+    risk_level: Mapped[str] = mapped_column(String(10), default="low")
+    auto_executed: Mapped[bool] = mapped_column(Boolean, default=False)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
 # ---------------- 智能文档导入 ----------------
 class DocumentImportTask(Base):
     """一次「文件 × 目标模块」导入任务。
