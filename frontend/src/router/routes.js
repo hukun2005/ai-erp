@@ -437,6 +437,18 @@ export const workspaceRoutes = [
 
   // ── 智能 ──────────────────────────────────────────────
   {
+    path: 'document-import',
+    name: 'document-import',
+    component: () => import('../views/DocumentImport.vue'),
+    meta: {
+      title: '智能文档导入',
+      icon: 'DocumentCopy',
+      perm: 'document:view',
+      group: '智能',
+      desc: 'Word / Excel / CSV 自动识别客户、商品、库存与单据并导入',
+    },
+  },
+  {
     path: 'ai-center',
     name: 'ai-center',
     component: () => import('../views/AiCenter.vue'),
@@ -496,6 +508,18 @@ export const workspaceRoutes = [
       perm: 'warehouse:manage',
       group: '系统',
       desc: '仓库、库位编码维护',
+    },
+  },
+  {
+    path: 'document-center',
+    name: 'document-center',
+    component: () => import('../views/DocumentCenter.vue'),
+    meta: {
+      title: '智能单据中心',
+      icon: 'MagicStick',
+      perm: 'document:view',
+      group: '系统',
+      desc: '模板识别、自动填充、生成与打印',
     },
   },
   {

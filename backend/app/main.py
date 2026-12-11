@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .audit import AuditMiddleware
-from .database import SessionLocal, ensure_schema
+from .database import SessionLocal, backup_before_upgrade, ensure_schema
 from .scheduler import scheduler
 from .seed import seed
 from .services import gl as gl_service
@@ -29,6 +30,8 @@ from .routers import (
     dashboard,
     data_exchange,
     decision,
+    document_center,
+    document_import,
     finance,
     inbox,
     inbounds,
@@ -71,6 +74,14 @@ from .routers import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 版本升级后的首次启动先备份旧库，再执行结构补齐；备份失败不阻断启动（只告警），
+    # 以免因磁盘临时不可写导致整个系统起不来。
+    try:
+        backup = backup_before_upgrade(settings.VERSION)
+        if backup:
+            logging.getLogger("erp.startup").info("升级前已备份数据库：%s", backup)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("erp.startup").exception("升级前数据库备份失败，继续启动")
     ensure_schema()
     db = SessionLocal()
     try:
@@ -133,6 +144,7 @@ app.include_router(inbounds.router)
 app.include_router(outbounds.router)
 app.include_router(print_jobs.router)
 app.include_router(templates.router)
+app.include_router(document_center.router)
 app.include_router(uploads.router)
 app.include_router(receivables.router)
 app.include_router(payables.router)
@@ -142,6 +154,7 @@ app.include_router(public_statements.router)
 app.include_router(dashboard.router)
 app.include_router(decision.router)
 app.include_router(data_exchange.router)
+app.include_router(document_import.router)
 app.include_router(finance.router)
 app.include_router(ledger.router)
 app.include_router(period.router)

@@ -13,7 +13,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 def test_backend_has_no_python_39_only_syntax():
-    """静态扫描 app 与 tests，不允许出现 Python 3.8 无法解析/求值的写法。"""
+    """静态扫描整个 backend，不允许出现 Python 3.8 无法解析/求值的写法。"""
     result = subprocess.run(
         [sys.executable, str(BACKEND_DIR / "scripts" / "check_py38_compat.py")],
         cwd=str(BACKEND_DIR),
@@ -23,3 +23,13 @@ def test_backend_has_no_python_39_only_syntax():
         errors="replace",
     )
     assert result.returncode == 0, f"发现 Python 3.8 不兼容写法：\n{result.stdout}\n{result.stderr}"
+
+
+def test_win7_requirements_are_ascii():
+    """Python 3.8 自带 pip 21.1.1 在中文 Windows 上按 GBK 读取 requirements。
+
+    中文注释会让它在解析阶段抛 UnicodeDecodeError，因此锁定文件必须是纯 ASCII。
+    """
+    for name in ("requirements-win7.txt", "requirements-dev-win7.txt"):
+        text = (BACKEND_DIR / name).read_text(encoding="utf-8")
+        text.encode("ascii")
