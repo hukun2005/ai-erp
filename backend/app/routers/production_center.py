@@ -15,13 +15,27 @@ from ..audit import record
 from ..database import get_db
 from ..deps import require_perm
 from ..models import (
+    ProductionBatch,
+    ProductionBomVersion,
+    ProductionChangeRequest,
+    ProductionCostItem,
     ProductionDamageRecord,
+    ProductionEquipment,
+    ProductionEquipmentFault,
+    ProductionEquipmentRun,
     ProductionLine,
+    ProductionMaintenancePlan,
+    ProductionMaintenanceTask,
     ProductionMaterialAllocation,
     ProductionOrder,
+    ProductionOrderVersionLock,
     ProductionOverissue,
     Product,
     ProductionReturnRecord,
+    ProductionRouteVersion,
+    ProductionSalesProfit,
+    ProductionShift,
+    ProductionShiftHandover,
     SalesOrder,
     SalesOrderItem,
     User,
@@ -29,14 +43,21 @@ from ..models import (
 from ..services.production_center import (
     allocations,
     analytics,
+    automation,
+    bom_versions,
+    costing,
+    equipment as equipment_service,
     exceptions,
     execution,
+    handover,
     lines as line_service,
     materials,
     mrp,
     orders as order_service,
     scheduling,
+    traceability,
 )
+from ..permissions import has_permission
 from ..services.production_center.common import (
     EVENT_LABELS,
     LINE_STATUS_LABELS,
@@ -1179,3 +1200,738 @@ def print_order(
         "doc_no": order.order_no,
         "hint": "请在智能单据中心按生产工单类型生成与打印",
     }
+
+
+# ================= 批次与全生命周期追溯 =================
+@router.get("/batches", summary="原料 / 成品批次列表")
+def list_batches(
+    kind: str = Query(""),
+    status: str = Query(""),
+    product_id: Optional[int] = Query(None),
+    keyword: str = Query(""),
+    page: int = Query(1),
+    page_size: int = Query(20),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return traceability.list_batches(
+        db,
+        {
+            "kind": kind,
+            "status": status,
+            "product_id": product_id,
+            "keyword": keyword,
+            "page": page,
+            "page_size": page_size,
+        },
+    )
+
+
+@router.post("/batches", summary="创建原料 / 成品批次")
+def create_batch(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = traceability.create_batch(db, payload, user)
+    _audit(request, user, "创建批次", f"批次 {row.batch_no}", f"{row.quantity_in:g}")
+    return traceability.serialize_batch(row)
+
+
+@router.get("/batches/{batch_id}", summary="批次详情与流转流水")
+def batch_detail(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return traceability.batch_detail(db, traceability.get_batch(db, batch_id=batch_id))
+
+
+@router.post("/batches/{batch_id}/freeze", summary="冻结批次库存（需审批权限）")
+def freeze_batch(
+    batch_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:approve")),
+):
+    row = traceability.freeze_batch(
+        db, traceability.get_batch(db, batch_id=batch_id), user, str(payload.get("reason") or "")
+    )
+    _audit(request, user, "冻结批次", f"批次 {row.batch_no}", row.note)
+    return traceability.serialize_batch(row)
+
+
+@router.get("/trace/forward", summary="原料批次正向追溯")
+def trace_forward(
+    batch_no: str = Query(""),
+    batch_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return traceability.forward_trace(db, traceability.get_batch(db, batch_no, batch_id))
+
+
+@router.get("/trace/backward", summary="成品批次反向追溯")
+def trace_backward(
+    batch_no: str = Query(""),
+    batch_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return traceability.backward_trace(db, traceability.get_batch(db, batch_no, batch_id))
+
+
+@router.get("/trace/impact", summary="批次异常影响分析")
+def trace_impact(
+    batch_no: str = Query(""),
+    batch_id: Optional[int] = Query(None),
+    reason: str = Query(""),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return traceability.impact_analysis(
+        db, traceability.get_batch(db, batch_no, batch_id), reason
+    )
+
+
+# ================= BOM / 工艺版本 =================
+@router.get("/bom-versions", summary="BOM 版本列表")
+def list_bom_versions(
+    product_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return bom_versions.list_bom_versions(db, product_id)
+
+
+@router.post("/bom-versions", summary="新建 BOM 版本（草稿）")
+def create_bom_version(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = bom_versions.create_bom_version(db, payload, user)
+    _audit(request, user, "新建 BOM 版本", f"BOM {row.product_id} {row.version_no}", row.change_reason)
+    return bom_versions.serialize_bom_version(db, row)
+
+
+@router.post("/bom-versions/{version_id}/status", summary="BOM 版本状态流转")
+def change_bom_version_status(
+    version_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    action = str(payload.get("action") or "")
+    if action in ("approve", "effective", "obsolete") and not has_permission(
+        user.role, "production:approve"
+    ):
+        raise HTTPException(status_code=403, detail="版本批准与生效需要生产审批权限")
+    row = db.get(ProductionBomVersion, version_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="BOM 版本不存在")
+    data = bom_versions.change_version_status(db, row, action, user, str(payload.get("comment") or ""))
+    _audit(request, user, "BOM 版本流转", f"BOM {row.version_no}", f"{action} -> {row.status}")
+    return data
+
+
+@router.get("/bom-versions/compare", summary="BOM 版本对比")
+def compare_bom_versions(
+    product_id: int = Query(...),
+    left_id: int = Query(...),
+    right_id: int = Query(...),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return bom_versions.compare_versions(db, product_id, left_id, right_id)
+
+
+@router.get("/version-cost-analysis", summary="版本成本分析")
+def version_cost(
+    product_id: int = Query(...),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return bom_versions.version_cost_analysis(db, product_id)
+
+
+@router.get("/route-versions", summary="工艺路线版本列表")
+def list_route_versions(
+    product_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return bom_versions.list_route_versions(db, product_id)
+
+
+@router.post("/route-versions", summary="新建工艺路线版本")
+def create_route_version(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = bom_versions.create_route_version(db, payload, user)
+    _audit(request, user, "新建工艺版本", f"工艺 {row.product_id} {row.version_no}", row.change_reason)
+    return bom_versions.serialize_route_version(row)
+
+
+@router.post("/route-versions/{version_id}/status", summary="工艺版本状态流转")
+def change_route_status(
+    version_id: int,
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    action = str(payload.get("action") or "")
+    if action in ("approve", "effective", "obsolete") and not has_permission(
+        user.role, "production:approve"
+    ):
+        raise HTTPException(status_code=403, detail="版本批准与生效需要生产审批权限")
+    row = db.get(ProductionRouteVersion, version_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="工艺版本不存在")
+    return bom_versions.change_version_status(db, row, action, user, str(payload.get("comment") or ""))
+
+
+@router.get("/orders/{order_id}/version-lock", summary="工单版本锁定快照")
+def get_version_lock(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    order = _order(db, order_id)
+    row = db.scalar(
+        select(ProductionOrderVersionLock).where(
+            ProductionOrderVersionLock.production_id == order.id
+        )
+    )
+    return {"lock": bom_versions.serialize_lock(row), "order_no": order.order_no}
+
+
+@router.post("/orders/{order_id}/version-lock", summary="锁定工单 BOM / 工艺版本")
+def lock_version(
+    order_id: int,
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    order = _order(db, order_id)
+    row = bom_versions.lock_order_versions(
+        db, order, user, force=bool((payload or {}).get("force"))
+    )
+    _audit(request, user, "锁定版本", f"工单 {order.order_no}", f"{row.bom_version_no}/{row.route_version_no}")
+    return bom_versions.serialize_lock(row)
+
+
+@router.post("/orders/{order_id}/version-change", summary="提交版本变更申请")
+def request_version_change(
+    order_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    order = _order(db, order_id)
+    row = bom_versions.request_version_change(db, order, payload, user)
+    _audit(request, user, "版本变更申请", f"工单 {order.order_no}", row.request_no)
+    return bom_versions.serialize_change_request(row)
+
+
+@router.get("/version-changes", summary="版本变更申请列表")
+def list_version_changes(
+    status: str = Query(""),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    query = select(ProductionChangeRequest).where(
+        ProductionChangeRequest.change_type == "version_change"
+    )
+    if status:
+        query = query.where(ProductionChangeRequest.status == status)
+    rows = db.scalars(query.order_by(ProductionChangeRequest.id.desc()).limit(100)).all()
+    return [bom_versions.serialize_change_request(row) for row in rows]
+
+
+@router.post("/version-changes/{request_id}/decide", summary="审批版本变更")
+def decide_version_change(
+    request_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:approve")),
+):
+    row = db.get(ProductionChangeRequest, request_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="变更申请不存在")
+    result = bom_versions.decide_version_change(
+        db, row, bool(payload.get("approve")), user, str(payload.get("comment") or "")
+    )
+    _audit(request, user, "审批版本变更", result.request_no, result.status)
+    return bom_versions.serialize_change_request(result)
+
+
+# ================= 设备与维护 =================
+@router.get("/equipments", summary="设备档案列表")
+def list_equipments(
+    line_id: Optional[int] = Query(None),
+    status: str = Query(""),
+    keyword: str = Query(""),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return equipment_service.list_equipments(
+        db, {"line_id": line_id, "status": status, "keyword": keyword}
+    )
+
+
+@router.post("/equipments", summary="新建设备档案")
+def create_equipment(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = equipment_service.create_equipment(db, payload, user)
+    _audit(request, user, "新建设备", f"设备 {row.code}", row.name)
+    return equipment_service.serialize_equipment(row)
+
+
+@router.put("/equipments/{equipment_id}", summary="修改设备档案")
+def update_equipment(
+    equipment_id: int,
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = db.get(ProductionEquipment, equipment_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="设备不存在")
+    return equipment_service.serialize_equipment(
+        equipment_service.update_equipment(db, row, payload, user)
+    )
+
+
+@router.post("/equipments/{equipment_id}/runs/start", summary="设备开始运行")
+def start_equipment_run(
+    equipment_id: int,
+    payload: dict = Body(default={}),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = db.get(ProductionEquipment, equipment_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="设备不存在")
+    run = equipment_service.start_run(db, row, payload or {}, user)
+    data = equipment_service.serialize_equipment(row)
+    data["run_id"] = run.id
+    return data
+
+
+@router.post("/equipments/{equipment_id}/runs/stop", summary="设备结束运行")
+def stop_equipment_run(
+    equipment_id: int,
+    payload: dict = Body(default={}),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = db.get(ProductionEquipment, equipment_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="设备不存在")
+    run = equipment_service.stop_run(db, row, payload or {}, user)
+    return {
+        "run_id": run.id,
+        "run_hours": run.run_hours,
+        "output_qty": run.output_qty,
+        "status": run.status,
+    }
+
+
+@router.get("/equipments/{equipment_id}/runs", summary="设备运行记录")
+def equipment_runs(
+    equipment_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    rows = db.scalars(
+        select(ProductionEquipmentRun)
+        .where(ProductionEquipmentRun.equipment_id == equipment_id)
+        .order_by(ProductionEquipmentRun.id.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "start_at": row.start_at,
+            "end_at": row.end_at,
+            "run_hours": row.run_hours,
+            "output_qty": row.output_qty,
+            "source": row.source,
+            "status": row.status,
+            "note": row.note,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/equipments/{equipment_id}/faults", summary="登记设备故障")
+def register_fault(
+    equipment_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    data = {**payload, "equipment_id": equipment_id}
+    row = equipment_service.register_fault(db, data, user)
+    _audit(request, user, "设备故障", f"设备 #{equipment_id}", row.reason)
+    return equipment_service.serialize_fault(row)
+
+
+@router.get("/equipment-faults", summary="设备故障记录")
+def list_equipment_faults(
+    status: str = Query(""),
+    line_id: Optional[int] = Query(None),
+    equipment_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return equipment_service.list_faults(
+        db, {"status": status, "line_id": line_id, "equipment_id": equipment_id}
+    )
+
+
+@router.post("/equipment-faults/{fault_id}/resolve", summary="处理设备故障")
+def resolve_fault(
+    fault_id: int,
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = db.get(ProductionEquipmentFault, fault_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="故障记录不存在")
+    result = equipment_service.resolve_fault(db, row, payload or {}, user)
+    _audit(request, user, "故障处理完成", f"设备 #{row.equipment_id}", result.reason)
+    return equipment_service.serialize_fault(result)
+
+
+@router.get("/equipment-faults/{fault_id}/schedule-analysis", summary="故障排程影响分析")
+def fault_schedule_analysis(
+    fault_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    row = db.get(ProductionEquipmentFault, fault_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="故障记录不存在")
+    return equipment_service.fault_schedule_analysis(db, row)
+
+
+@router.post("/equipment-faults/{fault_id}/auto-plan", summary="低风险自动转线（未开工工单）")
+def auto_fault_plan(
+    fault_id: int,
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:schedule")),
+):
+    row = db.get(ProductionEquipmentFault, fault_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="故障记录不存在")
+    result = equipment_service.auto_apply_fault_plan(db, row, user)
+    _audit(request, user, "故障自动转线", f"故障 #{fault_id}", f"调整 {result.get('applied', 0)} 张工单")
+    automation.execute(
+        db,
+        task_type="fault_auto_plan",
+        idempotency_key=f"fault-auto:{fault_id}:{result.get('applied', 0)}",
+        user=user,
+        result=result,
+        auto_executed=not result.get("skipped"),
+    )
+    return result
+
+
+@router.get("/maintenance-plans", summary="维护计划列表")
+def list_maintenance_plans(
+    equipment_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return equipment_service.list_plans(db, {"equipment_id": equipment_id})
+
+
+@router.post("/maintenance-plans", summary="新建维护计划")
+def create_maintenance_plan(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = equipment_service.create_plan(db, payload, user)
+    _audit(request, user, "维护计划", f"设备 #{row.equipment_id}", f"周期 {row.cycle_days} 天")
+    return equipment_service.serialize_plan(row)
+
+
+@router.get("/maintenance-tasks", summary="维护任务列表")
+def list_maintenance_tasks(
+    status: str = Query(""),
+    equipment_id: Optional[int] = Query(None),
+    line_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return equipment_service.list_tasks(
+        db, {"status": status, "equipment_id": equipment_id, "line_id": line_id}
+    )
+
+
+@router.post("/maintenance-tasks", summary="新建维护 / 维修任务")
+def create_maintenance_task(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = equipment_service.create_task(db, payload, user)
+    _audit(request, user, "维护任务", row.task_no, row.kind)
+    return equipment_service.serialize_task(row)
+
+
+@router.post("/maintenance-tasks/generate-due", summary="生成到期维护任务")
+def generate_due_tasks(
+    payload: dict = Body(default={}),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    raw_days = (payload or {}).get("lookahead_days")
+    lookahead = int(raw_days) if raw_days is not None else 7
+    return equipment_service.generate_due_tasks(db, user, lookahead)
+
+
+@router.post("/maintenance-tasks/{task_id}/status", summary="维护任务状态流转")
+def update_maintenance_task(
+    task_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = db.get(ProductionMaintenanceTask, task_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="维护任务不存在")
+    if payload.get("action") == "approve" and not has_permission(user.role, "production:approve"):
+        raise HTTPException(status_code=403, detail="维护任务审批需要生产审批权限")
+    result = equipment_service.update_task_status(db, row, payload, user)
+    _audit(request, user, "维护任务流转", result.task_no, result.status)
+    return equipment_service.serialize_task(result)
+
+
+@router.get("/maintenance-calendar", summary="维护日历")
+def maintenance_calendar(
+    days: int = Query(30),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return equipment_service.maintenance_calendar(db, {"days": days})
+
+
+# ================= 班次与交接班 =================
+@router.get("/shifts", summary="班次列表")
+def list_shifts(
+    db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
+):
+    return handover.list_shifts(db)
+
+
+@router.post("/shifts", summary="新建班次")
+def create_shift(
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = handover.create_shift(db, payload, user)
+    return {
+        "id": row.id,
+        "code": row.code,
+        "name": row.name,
+        "start_hour": row.start_hour,
+        "end_hour": row.end_hour,
+    }
+
+
+@router.get("/handovers", summary="交接班报告列表")
+def list_handovers(
+    line_id: Optional[int] = Query(None),
+    shift_code: str = Query(""),
+    shift_date: str = Query(""),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return handover.list_reports(
+        db, {"line_id": line_id, "shift_code": shift_code, "shift_date": shift_date}
+    )
+
+
+@router.post("/handovers/generate", summary="自动生成交接班报告与下一班任务")
+def generate_handover(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = handover.generate_report(db, payload or {}, user)
+    row = result["handover"]
+    _audit(request, user, "交接班报告", row["handover_no"], "重复生成" if result["duplicate"] else "自动生成")
+    automation.execute(
+        db,
+        task_type="shift_handover",
+        idempotency_key=f"handover:{row['handover_no']}",
+        user=user,
+        result={"handover_no": row["handover_no"], "duplicate": result["duplicate"]},
+        auto_executed=True,
+    )
+    return result
+
+
+@router.get("/handovers/{handover_id}", summary="交接班报告详情")
+def handover_detail(
+    handover_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return handover.serialize_handover(handover.get_report(db, handover_id))
+
+
+@router.post("/handovers/{handover_id}/confirm", summary="确认签收交接班")
+def confirm_handover(
+    handover_id: int,
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = handover.confirm_report(db, handover.get_report(db, handover_id), payload or {}, user)
+    _audit(request, user, "确认交接班", row.handover_no, row.shift_date)
+    return handover.serialize_handover(row)
+
+
+# ================= 实际成本与订单利润 =================
+@router.get("/orders/{order_id}/cost-items", summary="工单成本明细")
+def list_cost_items(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    order = _order(db, order_id)
+    return {
+        "items": costing.list_cost_items(db, order.id),
+        "material": costing.material_breakdown(db, order),
+    }
+
+
+@router.post("/orders/{order_id}/cost-items", summary="登记工单成本")
+def add_cost_item(
+    order_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    order = _order(db, order_id)
+    row = costing.add_cost_item(db, order, payload, user)
+    _audit(request, user, "登记成本", f"工单 {order.order_no}", f"{row.category} {row.amount}")
+    return costing.serialize_cost_item(row)
+
+
+@router.get("/orders/{order_id}/cost-settlement", summary="工单成本结算")
+def get_cost_settlement(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    order = _order(db, order_id)
+    return {
+        "settlement": costing.get_settlement(db, order),
+        "material": costing.material_breakdown(db, order),
+        "order_status": order.status,
+    }
+
+
+@router.post("/orders/{order_id}/cost-settle", summary="结算工单实际成本")
+def settle_cost(
+    order_id: int,
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    order = _order(db, order_id)
+    if (payload or {}).get("final") and not has_permission(user.role, "production:approve"):
+        raise HTTPException(status_code=403, detail="最终成本核算需要生产审批权限")
+    data = costing.settle(db, order, payload or {}, user)
+    _audit(request, user, "成本结算", f"工单 {order.order_no}", data["status"])
+    return data
+
+
+@router.get("/orders/{order_id}/cost-variance", summary="理论与实际成本对比")
+def cost_variance(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return costing.variance(db, _order(db, order_id))
+
+
+@router.get("/sales-orders/{sales_order_id}/profit", summary="销售订单利润分析")
+def sales_order_profit(
+    sales_order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    order = db.get(SalesOrder, sales_order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="销售订单不存在")
+    return costing.sales_profit(db, order)
+
+
+@router.get("/profit/overview", summary="利润总览")
+def profit_overview(
+    limit: int = Query(20),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return costing.profit_overview(db, limit)
+
+
+# ================= AI 自动化 =================
+@router.post("/automation/scan", summary="跨模块异常巡检")
+def automation_scan(
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = automation.scan(db, user)
+    _audit(request, user, "AI 巡检", "跨模块", f"新增异常 {result['created']}")
+    return result
+
+
+@router.get("/automation/runs", summary="AI 自动化执行记录")
+def automation_runs(
+    limit: int = Query(50),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return automation.list_runs(db, limit)
+
+
+@router.get("/automation/brief", summary="经营简报")
+def automation_brief(
+    db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
+):
+    return automation.brief(db)

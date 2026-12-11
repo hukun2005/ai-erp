@@ -17,7 +17,7 @@ from ...models import (
     Warehouse,
 )
 from .. import stock as stock_service
-from . import materials
+from . import materials, traceability
 from .common import money, round_qty
 
 
@@ -251,6 +251,7 @@ def complete(db: Session, order: ProductionOrder, payload: dict, user) -> dict:
         created_by=user.username,
     )
     db.add(receipt)
+    db.flush()
 
     cost = _material_cost(db, order)
     expense_cost = sum(float(expense.amount or 0) for expense in order.expenses)
@@ -262,6 +263,7 @@ def complete(db: Session, order: ProductionOrder, payload: dict, user) -> dict:
     order.completed_at = datetime.now()
     if good_qty > 0 and total_cost > 0:
         order.product.cost_price = round(total_cost / good_qty, 2)
+    traceability.register_finished_batch(db, order, receipt, user)
     db.commit()
     db.refresh(receipt)
     return {

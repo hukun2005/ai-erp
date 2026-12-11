@@ -30,6 +30,7 @@ from .common import (
     round_qty,
 )
 from .mrp import stock_on_hand
+from . import traceability
 
 LINE_EVENTS = ("issue", "overissue_issue", "return")
 CONSUME_EVENTS = ("consumption", "damage", "scrap")
@@ -86,6 +87,7 @@ def append_ledger(
     )
     db.add(row)
     db.flush()
+    traceability.hook_ledger(db, row)
     return row
 
 
@@ -266,6 +268,8 @@ def issue(
                 ),
             )
         batch_no = str(entry.get("batch_no") or "")[:60]
+        if not batch_no:
+            batch_no = traceability.pick_batch_no(db, material.product_id, warehouse.id, qty)
         location_id = entry.get("location_id")
         result = stock_service.apply_stock_change(
             db,
@@ -415,6 +419,7 @@ def consume(
             unit_cost=unit_cost,
             ref_type="consumption",
             ref_no=order.order_no,
+            batch_no=traceability.last_issue_batch_no(db, order.id, material.product_id),
             remark=remark or f"按投产 {qty:g} 计算消耗",
             username=user.username,
             idempotency_key=f"{idempotency_key}:{material.product_id}" if idempotency_key else None,
@@ -617,6 +622,8 @@ def issue_overissue(
         db.get(stock_service.Warehouse, warehouse_id) if warehouse_id else None
     ) or (db.get(stock_service.Warehouse, row.warehouse_id) if row.warehouse_id else None) or stock_service.default_warehouse(db)
     batch = (batch_no or row.batch_no or "").strip()[:60]
+    if not batch:
+        batch = traceability.pick_batch_no(db, material.product_id, warehouse.id, qty)
     result = stock_service.apply_stock_change(
         db,
         material.product,
@@ -826,6 +833,8 @@ def return_material(
         raise HTTPException(status_code=409, detail="该退料单已登记，请勿重复提交")
     warehouse = db.get(stock_service.Warehouse, payload.get("warehouse_id") or material.warehouse_id or order.warehouse_id)
     batch = str(payload.get("batch_no") or (overissue.batch_no if overissue else "") or "")[:60]
+    if not batch:
+        batch = traceability.last_issue_batch_no(db, order.id, material.product_id)
     entered = False
     if quality == "qualified":
         _ensure_integer(qty)
