@@ -30,9 +30,15 @@ TASK_TYPES = [
 ]
 
 
-def _get_task(db: Session, task_id: int) -> AutonomousTask:
+def _tenant(user: User) -> str:
+    """当前用户所属租户；缺省视为 default，避免老账号读不到历史任务。"""
+    return (getattr(user, "tenant_id", "") or "default")[:40]
+
+
+def _get_task(db: Session, task_id: int, tenant_id: str = "") -> AutonomousTask:
     task = db.get(AutonomousTask, task_id)
-    if task is None:
+    # 跨租户一律按「不存在」处理，不泄露其他企业是否存在该任务
+    if task is None or (tenant_id and task.tenant_id != tenant_id):
         raise HTTPException(status_code=404, detail="任务不存在")
     return task
 
@@ -53,8 +59,9 @@ def overview(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:view")),
 ):
-    data = engine.summary(db)
-    data["metrics"] = engine.metrics_history(db, 14)
+    tenant = _tenant(user)
+    data = engine.summary(db, tenant)
+    data["metrics"] = engine.metrics_history(db, 14, tenant)
     data["ai"] = _model_status(db)
     data["task_types"] = TASK_TYPES
     return data
@@ -72,7 +79,7 @@ def list_tasks(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:view")),
 ):
-    stmt = select(AutonomousTask)
+    stmt = select(AutonomousTask).where(AutonomousTask.tenant_id == _tenant(user))
     if status:
         values = [item.strip().upper() for item in status.split(",") if item.strip()]
         if values:
@@ -113,7 +120,7 @@ def get_task(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:view")),
 ):
-    task = _get_task(db, task_id)
+    task = _get_task(db, task_id, _tenant(user))
     data = engine.serialize_task(task, with_steps=True, with_events=True)
     data["attempts"] = engine.attempt_rows(db, task.id)
     return data
@@ -138,7 +145,7 @@ def cancel_task(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:manage")),
 ):
-    task = _get_task(db, task_id)
+    task = _get_task(db, task_id, _tenant(user))
     try:
         engine.cancel(db, task, actor=user.username, reason=comment or "人工取消")
     except engine.TaskError as exc:
@@ -157,7 +164,7 @@ def retry_task(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:manage")),
 ):
-    task = _get_task(db, task_id)
+    task = _get_task(db, task_id, _tenant(user))
     try:
         engine.retry(db, task, actor=user.username)
     except engine.TaskError as exc:
@@ -177,7 +184,7 @@ def resume_task(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:manage")),
 ):
-    task = _get_task(db, task_id)
+    task = _get_task(db, task_id, _tenant(user))
     try:
         engine.renew_waiting(db, task, actor=user.username, reason=comment or "人工确认继续执行")
     except engine.TaskError as exc:
@@ -197,7 +204,7 @@ def takeover_task(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:manage")),
 ):
-    task = _get_task(db, task_id)
+    task = _get_task(db, task_id, _tenant(user))
     try:
         engine.takeover(db, task, actor=user.username, note=comment)
     except engine.TaskError as exc:
@@ -237,7 +244,7 @@ def list_outbox(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:view")),
 ):
-    stmt = select(AutonomousOutbox)
+    stmt = select(AutonomousOutbox).where(AutonomousOutbox.tenant_id == _tenant(user))
     if status:
         stmt = stmt.where(AutonomousOutbox.status == status)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
@@ -270,7 +277,25 @@ def metrics(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:view")),
 ):
-    return {"items": engine.metrics_history(db, days)}
+    return {"items": engine.metrics_history(db, days, _tenant(user))}
+
+
+@router.get("/health", summary="调度健康度（队列积压/超时执行者/死信）")
+def scheduling_health(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("autonomous:view")),
+):
+    return engine.health(db, _tenant(user))
+
+
+@router.get("/dead-letters", summary="死信列表（失败任务与投递失败事件）")
+def dead_letters(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("autonomous:view")),
+):
+    return engine.dead_letters(db, _tenant(user), page=page, page_size=page_size)
 
 
 @router.get("/policies", summary="L1-L4 自动化等级与任务策略")
@@ -290,7 +315,14 @@ def list_anomalies(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:view")),
 ):
-    return anomaly.list_anomalies(db, category=category, keyword=keyword, page=page, page_size=page_size)
+    return anomaly.list_anomalies(
+        db,
+        category=category,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+        tenant_id=_tenant(user),
+    )
 
 
 @router.post("/anomalies/repair", summary="处理异常（重试/恢复/重新校验）")
@@ -306,7 +338,7 @@ def repair_anomaly(
     intake_id = int((payload or {}).get("intake_id") or 0)
     try:
         if task_id:
-            task = _get_task(db, task_id)
+            task = _get_task(db, task_id, _tenant(user))
             data = anomaly.repair_task(db, task, action, user.username, note)
             label = "任务 %s" % task.task_no
         elif intake_id:
@@ -412,7 +444,7 @@ def approve_plan(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("autonomous:manage")),
 ):
-    task = _get_task(db, task_id)
+    task = _get_task(db, task_id, _tenant(user))
     if task.task_type != "autonomous.plan":
         raise HTTPException(status_code=400, detail="该任务不是 AI 计划任务")
     planner.approve_plan(db, task, user.username)

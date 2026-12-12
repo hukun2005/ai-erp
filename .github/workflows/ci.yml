@@ -70,6 +70,7 @@ jobs:
           tests/test_py38_compat.py
           tests/test_autonomous_engine.py
           tests/test_autonomous_security.py
+          tests/test_autonomous_reliability.py
           tests/test_order_intake.py
           tests/test_order_workflow.py
           tests/test_order_knowledge.py
