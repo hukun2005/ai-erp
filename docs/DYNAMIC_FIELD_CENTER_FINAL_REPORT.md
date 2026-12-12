@@ -23,7 +23,7 @@
 | 打印 | 独立字段选择、模板 CRUD/版本/默认/复制、PDF、历史快照（SHA-256、草稿标记）、打印标题、标签、自动分页 |
 | 字段权限 | 后端裁剪，六维权限（查看/修改/打印/导出/筛选/排序），敏感字段过系统基线 |
 | 租户隔离 | 所有配置表带 `tenant_id`，读写按租户过滤 |
-| 自动化测试 | 新增 `tests/test_dynamic_field_center.py`（10 个用例），与既有 11 个动态视图用例全部通过 |
+| 自动化测试 | 新增 `tests/test_dynamic_field_center.py`（11 个用例），与既有 11 个动态视图用例全部通过 |
 
 ---
 
@@ -101,8 +101,8 @@
 新组件 `frontend/src/components/FieldConfigurator.vue`，一个组件服务全部业务模块：
 
 - 左栏：按分类树筛选 + 关键字搜索（名称/编码/说明）+ 勾选/取消 + 待接入字段（划线并显示原因）；
-- 中栏：已选字段支持 **拖拽排序**、显示名称修改（选择生效层级）、列宽调整、左右固定、上移/下移、移除；默认多字段排序配置；
-- 右栏：**真实业务记录**示例预览，按当前用户字段权限过滤，空值显示「—」；
+- 中栏：已选字段支持 **拖拽排序**、显示名称修改（选择生效层级）、列宽调整、左右固定、对齐方式、上移/下移、移除；支持全选/仅必填/清空批量操作；默认多字段排序配置；
+- 右栏：**真实业务记录**示例预览，按当前用户字段权限过滤，空值显示「—」，并展示该记录的系统/企业标签样式；
 - 岗位推荐：输入岗位（如「仓管员」「财务主管」）→ 规则推荐草稿，AI 可用时润色，结果仍要过权限过滤。
 
 ### 3.2 接入位置
@@ -180,19 +180,22 @@
 
 | 套件 | 结果 |
 |---|---|
-| `tests/test_dynamic_field_center.py`（新增） | 10 passed |
+| `tests/test_dynamic_field_center.py`（新增） | 11 passed |
 | `tests/test_dynamic_view.py` | 11 passed |
-| `tests/test_data_permission.py`、`tests/test_print.py` | 全部通过 |
-| 全量 `python -m pytest -q` | 见 CI 结果（Linux job） |
+| 全量 `python -m pytest -q`（CI Linux job） | 全部通过（5 分 31 秒） |
+| `backend-win7` 关键路径（Python 3.8 静态检查 + BOM/权限/动态视图/字段中心用例） | 通过（15 分 54 秒） |
 | 前端 `npm run build` | 构建成功 |
+| 前端 Win7 / Chromium 108 构建 | 构建成功 |
+
+CI 运行：[run 48980215411](https://github.com/hukun2005/ai-erp/actions/runs/48980215411)，5 个 job 全部通过。
 
 ---
 
 ## 9. PR 与 CI
 
-- 分支：`feature/dynamic-view-print`，在既有 PR #21 上追加提交（不新建重复 PR）。
-- CI job：后端全量、后端 Win7 关键路径（含新增用例）、前端构建、Win7 前端构建、桌面端配置检查。
-- 真实 CI 结论见 PR 页面；本地已通过 py38 检查、前端构建与相关测试子集。
+- 分支：`feature/dynamic-view-print`，在既有 PR #21 上追加提交（未新建重复 PR）。
+- PR #21：open / MERGEABLE，base 为 `main`，未强制推送、未合并。
+- CI job 结果（run 48980215411）：后端测试 ✓、后端 Win7 关键路径 ✓、前端构建 ✓、前端 Win7 构建 ✓、桌面端配置检查 ✓。
 
 ---
 
