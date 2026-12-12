@@ -231,6 +231,26 @@ export const aiApi = {
   decideAction: (id, data) => http.post(`/ai/actions/${id}/decide`, data),
 }
 
+/** AI 模型接入中心：服务商目录、模型配置、能力检测、预算与调用记录 */
+export const aiModelApi = {
+  catalog: () => http.get('/ai/models/catalog'),
+  status: () => http.get('/ai/models/status'),
+  list: () => http.get('/ai/models'),
+  create: (data) => http.post('/ai/models', data, { timeout: 120000 }),
+  update: (id, data) => http.patch(`/ai/models/${id}`, data, { timeout: 120000 }),
+  remove: (id) => http.delete(`/ai/models/${id}`),
+  // 能力探测要连打多个接口，单独放宽超时，避免前端先超时
+  test: (id) => http.post(`/ai/models/${id}/test`, null, { timeout: 120000 }),
+  setRole: (id, role) => http.post(`/ai/models/${id}/role`, null, { params: { role } }),
+  usage: (days = 30) => http.get('/ai/models/usage', { params: { days } }),
+  logs: (params) => http.get('/ai/models/logs', { params }),
+  fallbacks: (params) => http.get('/ai/models/fallbacks', { params }),
+  budget: () => http.get('/ai/models/budget'),
+  saveBudget: (data) => http.put('/ai/models/budget', data),
+  tasks: () => http.get('/ai/models/tasks'),
+  updateTask: (key, data) => http.put(`/ai/models/tasks/${key}`, data),
+}
+
 /** AI 经营决策中心：驾驶舱、健康评分、异常、现金流、客户/供应商/需求智能 */
 export const decisionApi = {
   ranges: () => http.get('/decision/ranges'),

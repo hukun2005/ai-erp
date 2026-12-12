@@ -24,6 +24,8 @@ from sqlalchemy.orm import Session
 
 from ..ai.tools import available_tools, execute
 from ..ai.tools.base import ToolContext, ToolResult
+from ..ai_models import router as ai_task_router
+from ..ai_models import service as ai_model_service
 from ..config import settings
 from ..models import (
     Product,
@@ -844,9 +846,28 @@ def _llm_answer(
 
     轮次或调用次数用尽时不直接放弃，而是追加一条「禁止再调工具」的指令，让模型基于已取到的
     数据收口；否则一个已经查到一半的问题会被甩给规则引擎，答非所问。
+
+    模型来源优先走「AI 模型接入中心」的任务路由（能力检测 + 预算 + 主备切换）；
+    客户还没在界面上配置模型时，回落到 .env 的兼容通道，保证老部署行为不变。
     """
-    if not settings.llm_enabled:
+    use_router = ai_model_service.has_enabled_model(db)
+    if not use_router and not settings.llm_enabled:
         return None
+
+    def call_model(messages: List[dict], tools: List[dict], tool_choice: str = "auto"):
+        if use_router:
+            return ai_task_router.run_openai_payload(
+                db,
+                "ai.chat",
+                {
+                    "messages": messages,
+                    "tools": tools or None,
+                    "tool_choice": tool_choice,
+                    "temperature": settings.LLM_TEMPERATURE,
+                },
+                user=user,
+            )
+        return _post_chat(messages, tools, tool_choice)
 
     messages: List[dict] = [{"role": "system", "content": _system_prompt(role, owner)}]
     history_window = settings.LLM_MAX_HISTORY
@@ -866,7 +887,7 @@ def _llm_answer(
     executed = 0
 
     for _round in range(settings.LLM_MAX_TOOL_ROUNDS):
-        data = _post_chat(messages, specs)
+        data = call_model(messages, specs)
         if data is None:
             return None
         reply = ((data.get("choices") or [{}])[0]).get("message") or {}
@@ -909,7 +930,7 @@ def _llm_answer(
             "数据不足就说明缺少哪项数据。",
         }
     )
-    data = _post_chat(messages, specs, "none")
+    data = call_model(messages, specs, "none")
     if data is None:
         return None
     reply = ((data.get("choices") or [{}])[0]).get("message") or {}

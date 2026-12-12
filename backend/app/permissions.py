@@ -75,6 +75,8 @@ ALL_PERMISSIONS = [
     "ai:insight",
     "ai:replenish",
     "ai:forecast",
+    "ai:model:view",
+    "ai:model:manage",
     "user:manage",
     "audit:view",
     "notify:manage",

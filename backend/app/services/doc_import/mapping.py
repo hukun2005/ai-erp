@@ -16,6 +16,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...ai_models import router as ai_task_router
 from ...config import settings
 from ...models import DocumentImportMappingRule
 from . import registry
@@ -100,7 +101,11 @@ def _match_header(header: str, aliases: Dict[str, List[str]]) -> Optional[Tuple[
 def _llm_mapping(
     module: str, headers: List[str], warnings: List[str]
 ) -> Dict[str, Tuple[str, float]]:
-    if not settings.llm_enabled or not headers:
+    """AI 字段映射：优先走模型接入中心（要求结构化输出已验证），否则用 .env 兼容通道。"""
+    legacy_enabled = settings.llm_enabled
+    if not headers:
+        return {}
+    if not legacy_enabled and not ai_task_router.detached_available("ai.doc.map"):
         return {}
     fields = {
         field: registry.field_label(module, field)
@@ -122,23 +127,35 @@ def _llm_mapping(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps({"headers": headers[:30]}, ensure_ascii=False)},
         ],
+        "response_format": {"type": "json_object"},
     }
-    url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
+    data = ai_task_router.run_openai_payload_detached("ai.doc.map", payload)
+    if data is None:
+        if not legacy_enabled:
+            warnings.append("AI 字段映射暂不可用，已使用本地规则映射")
+            return {}
+        url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
+        try:
+            with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
+                response = client.post(
+                    url,
+                    headers={"Authorization": "Bearer %s" % settings.LLM_API_KEY},
+                    json=payload,
+                )
+                response.raise_for_status()
+                data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("字段映射大模型调用失败，使用本地规则：%s", exc)
+            warnings.append("AI 字段映射暂不可用，已使用本地规则映射")
+            return {}
+
     try:
-        with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
-            response = client.post(
-                url,
-                headers={"Authorization": "Bearer %s" % settings.LLM_API_KEY},
-                json=payload,
-            )
-            response.raise_for_status()
-            data = response.json()
         content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
         content = re.sub(r"^```(?:json)?|```$", "", content, flags=re.MULTILINE).strip()
         parsed = json.loads(content)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        logger.warning("字段映射大模型调用失败，使用本地规则：%s", exc)
-        warnings.append("AI 字段映射暂不可用，已使用本地规则映射")
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.warning("字段映射大模型返回无法解析：%s", exc)
+        warnings.append("AI 字段映射返回结构不合法，已忽略")
         return {}
 
     mappings = parsed.get("mappings") if isinstance(parsed, dict) else None

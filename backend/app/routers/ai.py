@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..ai.tools import available_tools, execute
 from ..ai.tools.base import ToolContext
+from ..ai_models import service as ai_model_service
 from ..config import settings
 from ..database import get_db
 from ..deps import get_current_user, require_perm
@@ -23,12 +24,30 @@ router = APIRouter(prefix="/api/ai", tags=["AI 智能"])
 
 
 @router.get("/status", summary="AI 能力状态")
-def status(user: User = Depends(get_current_user)):
+def status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """同时返回「模型接入中心」的状态，前端据此提示未配置/不可用原因。
+
+    兼容字段 llm_enabled / mode 保留：老部署仍然只看 .env 里的 LLM_API_KEY。
+    """
+    models = ai_model_service.list_models(db, enabled_only=True)
+    center_ready = bool(models)
     return {
-        "llm_enabled": settings.llm_enabled,
-        "mode": "大模型 + 数据洞察" if settings.llm_enabled else "内置规则引擎（可在 .env 配置大模型）",
+        "llm_enabled": settings.llm_enabled or center_ready,
+        "mode": (
+            "模型接入中心 + 数据洞察"
+            if center_ready
+            else ("大模型 + 数据洞察" if settings.llm_enabled else "内置规则引擎（可配置 AI 模型）")
+        ),
         "role": user.role,
         "insight_types": sorted(insight_types_for(user.role)),
+        "model_center": {
+            "configured": bool(ai_model_service.list_models(db)),
+            "enabled_count": len(models),
+            "mode": "dual" if len(models) >= 2 else ("single" if models else "none"),
+            "primary": (models[0].display_name or models[0].model_id) if models else "",
+            "backup": (models[1].display_name or models[1].model_id) if len(models) > 1 else "",
+            "blocking_reasons": ai_model_service.blocking_reasons(db, models),
+        },
     }
 
 

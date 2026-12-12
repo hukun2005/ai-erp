@@ -3031,3 +3031,200 @@ class ProductionSimulationScenario(Base):
     note: Mapped[str] = mapped_column(String(300), default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+
+# ==================== AI 模型接入中心 ====================
+# 设计原则：平台不提供共享 Key、不承担调用费用。每个企业用自己的 Key，
+# 凭证加密落库，模型能力通过真实探测写入能力表，任务路由只认「已验证」的能力。
+
+
+class AiProviderConfig(Base):
+    """模型服务商接入配置（一个服务商 = 一套 Base URL + 一枚 API Key）。
+
+    provider_key 对应内置目录（openai / deepseek / qwen / glm / kimi / minimax /
+    gemini / anthropic / groq / openrouter ...），自定义服务商用 custom:* 前缀。
+    adapter 决定请求/响应/工具调用的转换方式，业务层不直接依赖任何厂商协议。
+    """
+
+    __tablename__ = "ai_provider_configs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    provider_key: Mapped[str] = mapped_column(String(60), default="custom", index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    adapter: Mapped[str] = mapped_column(String(30), default="openai_compatible")
+    base_url: Mapped[str] = mapped_column(String(300), default="")
+    api_key_encrypted: Mapped[str] = mapped_column(Text, default="")
+    api_key_hint: Mapped[str] = mapped_column(String(20), default="")
+    api_key_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    extra_headers: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class AiModelConfig(Base):
+    """一个具体模型配置：provider + Model ID + 主力/备用角色 + 费用信息。
+
+    默认最多启用两条（主力 + 备用）。fee_status 只表示「费用状态」，不是账单：
+    FREE_VERIFIED 必须来自真实探测结果，UNKNOWN 不允许在零费用策略下调用。
+    """
+
+    __tablename__ = "ai_model_configs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("ai_provider_configs.id"), index=True)
+    model_id: Mapped[str] = mapped_column(String(120), default="")
+    display_name: Mapped[str] = mapped_column(String(120), default="")
+    role: Mapped[str] = mapped_column(String(10), default="primary", index=True)  # primary / backup
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    fee_status: Mapped[str] = mapped_column(String(20), default="UNKNOWN", index=True)
+    # FREE_VERIFIED / PAID / UNKNOWN / NOT_AVAILABLE
+    fee_note: Mapped[str] = mapped_column(String(200), default="")
+    price_currency: Mapped[str] = mapped_column(String(8), default="CNY")
+    input_price_per_1k: Mapped[float] = mapped_column(Float, default=0.0)
+    output_price_per_1k: Mapped[float] = mapped_column(Float, default=0.0)
+    price_source: Mapped[str] = mapped_column(String(20), default="unknown")
+    # provider / estimate / user / unknown
+    context_window: Mapped[int] = mapped_column(Integer, default=0)
+    max_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    max_output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    timeout_seconds: Mapped[float] = mapped_column(Float, default=45.0)
+    last_test_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    last_test_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class AiModelCapability(Base):
+    """能力探测结果：SUPPORTED / UNSUPPORTED / UNKNOWN / FAILED，一条能力一行。
+
+    只记录真实探测到的结论；没有探测过就是 UNKNOWN，绝不因为「能聊天」就推断
+    支持图片或工具调用。
+    """
+
+    __tablename__ = "ai_model_capabilities"
+    __table_args__ = (
+        UniqueConstraint("model_config_id", "capability", name="uq_ai_model_capability"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model_config_id: Mapped[int] = mapped_column(ForeignKey("ai_model_configs.id"), index=True)
+    capability: Mapped[str] = mapped_column(String(30), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="UNKNOWN", index=True)
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    tested_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class AiModelHealthCheck(Base):
+    """连接健康检查流水：每次测试连接/探测能力留一条，用于判断故障趋势。"""
+
+    __tablename__ = "ai_model_health_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model_config_id: Mapped[int] = mapped_column(ForeignKey("ai_model_configs.id"), index=True)
+    ok: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    status_code: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error_kind: Mapped[str] = mapped_column(String(30), default="")
+    message: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class AiTaskRoute(Base):
+    """AI 任务路由规则：每种 AI 任务需要什么能力、能不能调工具、能否切换备用模型。"""
+
+    __tablename__ = "ai_task_routes"
+    __table_args__ = (UniqueConstraint("task_key", name="uq_ai_task_route_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_key: Mapped[str] = mapped_column(String(60), index=True)
+    label: Mapped[str] = mapped_column(String(80), default="")
+    description: Mapped[str] = mapped_column(String(300), default="")
+    required_capability: Mapped[str] = mapped_column(String(30), default="text")
+    allow_tools: Mapped[bool] = mapped_column(Boolean, default=False)
+    allow_fallback: Mapped[bool] = mapped_column(Boolean, default=True)
+    timeout_seconds: Mapped[float] = mapped_column(Float, default=45.0)
+    daily_cost_limit: Mapped[float] = mapped_column(Float, default=0.0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class AiBudgetPolicy(Base):
+    """费用与用量预算（全局单行）：默认「费用不明确即停止」，不自动充值、不自动转付费。"""
+
+    __tablename__ = "ai_budget_policies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", unique=True)
+    daily_call_limit: Mapped[int] = mapped_column(Integer, default=0)
+    monthly_call_limit: Mapped[int] = mapped_column(Integer, default=0)
+    daily_cost_limit: Mapped[float] = mapped_column(Float, default=0.0)
+    monthly_cost_limit: Mapped[float] = mapped_column(Float, default=0.0)
+    max_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    max_output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    allow_paid: Mapped[bool] = mapped_column(Boolean, default=True)
+    require_free_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    fallback_mode: Mapped[str] = mapped_column(String(20), default="service_only")
+    # never=禁止自动切换 / service_only=仅服务故障切换 / budget=预算范围内也允许
+    currency: Mapped[str] = mapped_column(String(8), default="CNY")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class AiUsageRecord(Base):
+    """每次模型调用的流水：谁、用什么任务、哪个模型、多少 token、多少钱、是否切换。"""
+
+    __tablename__ = "ai_usage_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(40), default="", index=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    task_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    username: Mapped[str] = mapped_column(String(50), default="", index=True)
+    role: Mapped[str] = mapped_column(String(20), default="")
+    provider_key: Mapped[str] = mapped_column(String(60), default="")
+    model_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    model_config_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    backup_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="success", index=True)
+    # success / failed / blocked
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_source: Mapped[str] = mapped_column(String(20), default="unknown")
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error_kind: Mapped[str] = mapped_column(String(30), default="", index=True)
+    error_message: Mapped[str] = mapped_column(String(300), default="")
+    fallback_from: Mapped[str] = mapped_column(String(120), default="")
+    tools_used: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class AiFallbackEvent(Base):
+    """主备切换事件：无论允许还是拒绝都留痕，回答「为什么切/为什么不切」。"""
+
+    __tablename__ = "ai_fallback_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(40), default="", index=True)
+    task_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    from_model: Mapped[str] = mapped_column(String(120), default="")
+    to_model: Mapped[str] = mapped_column(String(120), default="")
+    allowed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    category: Mapped[str] = mapped_column(String(20), default="service", index=True)
+    # service / cost / capability / auth / policy
+    reason: Mapped[str] = mapped_column(String(60), default="")
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

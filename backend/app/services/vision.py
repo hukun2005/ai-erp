@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
+from ..ai_models import router as ai_task_router
 from ..config import settings
 from ..models import Customer, Product, Supplier
 from . import matching
@@ -132,10 +133,11 @@ def recognize_images(
     spec = DOC_SPECS.get(doc_type)
     if not spec:
         raise HTTPException(status_code=400, detail=f"不支持的单据类型：{doc_type}")
-    if not settings.vision_enabled:
+    if not settings.vision_enabled and not ai_task_router.detached_available("ai.vision.ocr"):
         raise HTTPException(
             status_code=400,
-            detail="未配置视觉模型 Key，请在 .env 填写 LLM_API_KEY 或 VISION_API_KEY 后重启后端",
+            detail="未配置视觉模型 Key：请在「AI 模型接入中心」添加支持图片输入的模型，"
+            "或在 .env 填写 LLM_API_KEY / VISION_API_KEY",
         )
     if not images:
         raise HTTPException(status_code=400, detail="请至少上传一张单据照片")
@@ -425,6 +427,17 @@ def _call_model(data: bytes, mime: str, prompt: str) -> str:
 
 
 def _post_completion(payload: dict) -> dict:
+    """优先走 AI 任务路由（会用客户自己配置的、具备图片能力的模型）。
+
+    没有可用模型时回落到 .env 的兼容通道，保证老部署行为不变。
+    """
+    routed = ai_task_router.run_openai_payload_detached("ai.vision.ocr", payload)
+    if routed is not None:
+        return routed
+    return _post_completion_legacy(payload)
+
+
+def _post_completion_legacy(payload: dict) -> dict:
     """带一次重试的模型调用：429/5xx 与连接错误才重试，鉴权错误直接报。"""
     url = f"{settings.VISION_BASE_URL.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {settings.VISION_API_KEY}"}
