@@ -87,7 +87,32 @@ def _place(
     return start, start + timedelta(minutes=duration_minutes)
 
 
-def _duration(line: ProductionLine, capability, quantity: float) -> float:
+def _duration(
+    db: Session,
+    line: ProductionLine,
+    capability,
+    quantity: float,
+    *,
+    product_id: Optional[int] = None,
+    bom_version: str = "",
+) -> float:
+    """工期：优先使用真实工单学习到的产能，其次企业配置的标准产能。"""
+    if product_id:
+        from . import knowledge
+
+        learned = knowledge.effective_speed(
+            db, product_id, line, capability, bom_version=bom_version
+        )
+        speed = float(learned.get("speed_per_hour") or 0)
+        if speed > 0:
+            return round(changeover_minutes(line, capability) + float(quantity) / speed * 60, 2)
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"生产线「{line.name}」没有学习到的产能，也未配置标准产能（件/小时），"
+                "无法计算排程，请先维护产能参数或完成试生产"
+            ),
+        )
     speed = effective_speed(line, capability)
     if speed <= 0:
         raise HTTPException(
@@ -185,7 +210,14 @@ def schedule(
             skipped.append({"order_no": order.order_no, "reason": "产品没有适配的生产线"})
             continue
         try:
-            duration = _duration(line, capability, float(order.quantity or 0))
+            duration = _duration(
+                db,
+                line,
+                capability,
+                float(order.quantity or 0),
+                product_id=order.product_id,
+                bom_version=order.bom_version or "",
+            )
         except HTTPException as exc:
             skipped.append({"order_no": order.order_no, "reason": exc.detail})
             continue
@@ -488,7 +520,7 @@ def _simulate_insert(
     for capability in capability_rows:
         line = capability.line
         try:
-            duration = _duration(line, capability, quantity)
+            duration = _duration(db, line, capability, quantity, product_id=product_id)
         except HTTPException:
             continue
         protected = list(

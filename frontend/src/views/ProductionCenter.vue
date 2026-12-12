@@ -10,6 +10,7 @@ import EquipmentMaintenance from './production-center/EquipmentMaintenance.vue'
 import ShiftHandover from './production-center/ShiftHandover.vue'
 import BatchTrace from './production-center/BatchTrace.vue'
 import CostProfit from './production-center/CostProfit.vue'
+import KnowledgeCenter from './production-center/KnowledgeCenter.vue'
 
 const tab = ref('overview')
 const meta = ref({})
@@ -390,6 +391,10 @@ onMounted(async () => {
             </template>
           </el-table-column>
         </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="AI 生产知识" name="knowledge">
+        <KnowledgeCenter />
       </el-tab-pane>
 
       <el-tab-pane label="AI 学习与分析" name="learning">
