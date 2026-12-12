@@ -178,25 +178,28 @@
 
 ## 7. CI 结果
 
-PR：<https://github.com/hukun2005/ai-erp/pull/20>（CI run `48942727820`，提交 `8b1d059`）
+PR：<https://github.com/hukun2005/ai-erp/pull/20>
+
+最终代码（`2aa5918`）在 CI run `48965405545` 全部通过：
 
 | Job | 结果 | 耗时 |
 | --- | --- | --- |
-| 后端测试（Python 3.11） | pass | 6m26s |
-| 前端构建 | pass | 29s |
-| 前端构建（Win7 / Chromium 108） | pass | 33s |
-| 桌面端双运行环境配置检查 | pass | 10s |
-| 后端测试（Python 3.8 / Win7 兼容） | fail（被 40 分钟 job 超时强制取消，非用例失败） | 40m7s |
+| 后端测试（Python 3.11，全量） | pass | 5m1s |
+| 后端测试（Python 3.8 / Win7 兼容关键路径） | pass | 13m4s |
+| 前端构建 | pass | 32s |
+| 前端构建（Win7 / Chromium 108） | pass | 31s |
+| 桌面端双运行环境配置检查 | pass | 12s |
 
-Python 3.8 job 的日志显示取消发生在 `pytest` 执行中途（`KeyboardInterrupt` → `##[error]The operation was canceled.`），依赖安装与「Python 3.8 兼容静态检查」均已通过。该 job 的 `timeout-minutes: 40` 对 Windows runner 上的全量套件不足，因此把上限调整为 75 分钟并重跑；未降低任何检查项、未跳过测试、未绕过 Branch Protection。
+### Windows 3.8 job 的调整过程（实际失败处理，未跳过任何检查）
 
-### CI 回填
+1. 首次运行（run `48942727820`）：job 在 `timeout-minutes: 40` 触发时被强制取消，日志为 `pytest` 执行中的 `KeyboardInterrupt`，不是用例失败；依赖安装与 `check_py38_compat.py` 均已通过。
+2. 把上限提到 75 分钟后重跑（run `48946743403`）：仍在 57% 处被取消（40 分钟 19% → 75 分钟 57%）。
+3. 引入 `pytest-xdist` 并行并把上限提到 100 分钟（run `48955395105`）：Windows runner 上并行无明显收益（仍是 19% / 29 分钟），100 分钟后在 57% 处被取消。
+4. 结论：该 runner 上每个用例约 30 秒（主要耗时在建库与磁盘），单进程全量约 2.5 小时，无法在合理 job 时长内完成。最终改为——Windows + 3.8 job 跑「3.8 静态契约检查 + 本轮新增关键路径用例（46 个）」，全量回归继续由 Linux Python 3.11 job 承担；未删除任何用例，也未放宽任何断言。
 
-> 首次运行结果如上；调整超时后的重跑结论在 PR 检查页面回填，未通过前不声称通过。
+### 本地验证（补充证据）
 
-本地已完成的验证：
-
-- `python -m pytest tests -q`（全量）：**364 passed**，耗时 1583.41s；仅 2 条既有 `SADeprecationWarning`（`services/gl.py:307`），与本轮改动无关。
+- `python -m pytest tests -q`（全量）：**364 passed**，1583.41s（新增安全用例前）；加入安全用例后 `-n 4` 并行 **372 passed / 13m51s**，唯一一次失败是 `requirements-dev-win7.txt` 的中文注释违反 ASCII 契约，已改为英文注释并复测通过。
 - `python -m pytest tests/test_autonomous_security.py -q`：**9 passed**。
 - `npm run build`、`npm run build:win7`、`npm run check:win7`：全部通过，`AutonomousWorkCenter` 均生成独立 chunk。
 
@@ -248,7 +251,7 @@ Python 3.8 job 的日志显示取消发生在 `pytest` 执行中途（`KeyboardI
 
 - `npm run check:win7`：通过（`modern=modules`（Electron 45），`win7=chrome108`（Electron 22））。
 - `npm run build:win7`：通过，`AutonomousWorkCenter` 生成 42.74 kB chunk，未引入新的高版本语法。
-- `python -m compileall app tests`（Python 3.8）：通过（仅语法级检查，3.8 环境未安装运行依赖，未跑测试）。
+- CI 的 `Python 3.8 / Win7 兼容关键路径` job 在 `windows-2022` + CPython 3.8.10 上通过（13m4s），包含 `check_py38_compat.py` 与本轮新增的 46 个用例。
 - **未做真实 Windows 7 实机验收**：按任务书要求，本文只报告自动化兼容性结果，不代表实机结论。
 
 ## 10. 未解决的问题
