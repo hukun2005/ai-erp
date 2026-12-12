@@ -78,6 +78,7 @@ def list_anomalies(
     keyword: str = "",
     page: int = 1,
     page_size: int = 20,
+    tenant_id: str = "",
 ) -> dict:
     """异常列表：任务失败/阻塞 + 待确认订单阻塞，按更新时间倒序。"""
     items: List[dict] = []
@@ -87,11 +88,11 @@ def list_anomalies(
             statuses.append("FAILED")
         if category in ("", "task_blocked"):
             statuses.append("BLOCKED")
+        stmt = select(AutonomousTask).where(AutonomousTask.status.in_(statuses))
+        if tenant_id:
+            stmt = stmt.where(AutonomousTask.tenant_id == tenant_id)
         tasks = db.scalars(
-            select(AutonomousTask)
-            .where(AutonomousTask.status.in_(statuses))
-            .order_by(AutonomousTask.updated_at.desc(), AutonomousTask.id.desc())
-            .limit(500)
+            stmt.order_by(AutonomousTask.updated_at.desc(), AutonomousTask.id.desc()).limit(500)
         ).all()
         items.extend(_task_item(task) for task in tasks)
     if category in ("", "intake_blocked"):

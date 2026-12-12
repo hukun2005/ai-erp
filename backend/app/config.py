@@ -136,6 +136,8 @@ class Settings:
     AUTONOMOUS_RETRY_BASE_SECONDS: int = int(os.getenv("AUTONOMOUS_RETRY_BASE_SECONDS", "30"))
     AUTONOMOUS_MAX_TASKS_PER_TICK: int = int(os.getenv("AUTONOMOUS_MAX_TASKS_PER_TICK", "10"))
     AUTONOMOUS_MAX_OUTBOX_PER_TICK: int = int(os.getenv("AUTONOMOUS_MAX_OUTBOX_PER_TICK", "20"))
+    # 任务最大执行时长（秒）：超过即判定卡死并回收，0 表示不限制
+    AUTONOMOUS_TASK_TIMEOUT_SECONDS: int = int(os.getenv("AUTONOMOUS_TASK_TIMEOUT_SECONDS", "3600"))
     # 指标口径：一条自动完成的任务折算节省的人工操作分钟数
     AUTONOMOUS_SAVED_MINUTES_PER_TASK: int = int(os.getenv("AUTONOMOUS_SAVED_MINUTES_PER_TASK", "6"))
 

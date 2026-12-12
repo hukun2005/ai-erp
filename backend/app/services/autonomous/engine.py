@@ -268,20 +268,25 @@ def create_task(
     max_attempts: int = 0,
     status: str = QUEUED,
     next_run_at: Optional[datetime] = None,
+    tenant_id: str = "default",
 ) -> Tuple[AutonomousTask, bool]:
     """创建任务；命中幂等键时返回既有任务（created=False）。
 
     注意：幂等键冲突会回滚当前事务后重新查询。因此调用方应先把业务数据 flush
     到同一事务里再调用本函数；本函数只作为「业务提交 + 任务入队」的最后一步。
     """
+    tenant = (tenant_id or "default")[:40]
     key = (idempotency_key or "").strip()[:160] or None
+    # 幂等键在库里全局唯一：非默认租户加前缀，避免两个租户用同一业务键互相覆盖
+    if key and tenant != "default":
+        key = ("%s:%s" % (tenant, key))[:160]
     if key:
         existing = db.scalar(select(AutonomousTask).where(AutonomousTask.idempotency_key == key))
         if existing is not None:
             return existing, False
 
     task = AutonomousTask(
-        tenant_id="default",
+        tenant_id=tenant,
         task_no=gen_task_no(),
         task_type=task_type,
         title=(title or task_type)[:160],
@@ -622,9 +627,23 @@ def renew_waiting(db: Session, task: AutonomousTask, actor: str = "", reason: st
     db.flush()
 
 
-def recover_stale(db: Session, now: Optional[datetime] = None) -> int:
-    """回收租约过期的任务：进程崩溃/被杀后，下一次 tick 会重新安排执行。"""
+def recover_stale(
+    db: Session,
+    now: Optional[datetime] = None,
+    *,
+    timeout_seconds: int = 0,
+) -> int:
+    """回收异常任务：租约过期（进程崩溃）与执行超时（任务卡死）两种。
+
+    - 租约过期：执行者心跳中断，任务重新排队或按次数判定失败；
+    - 执行超时：即使执行者仍在续租，任务从开始执行起超过 `timeout_seconds`
+      也不再无限占用，按失败处理并写事件，避免「看起来在跑、实际永远不结束」。
+
+    返回被回收的任务数。
+    """
     now = now or datetime.now()
+    recovered = 0
+    handled: set = set()
     rows = db.scalars(
         select(AutonomousTask)
         .where(AutonomousTask.status == RUNNING)
@@ -638,9 +657,47 @@ def recover_stale(db: Session, now: Optional[datetime] = None) -> int:
         else:
             _set_status(db, task, RETRYING, reason="执行者失联，重新排队")
             task.next_run_at = now + retry_delay(task.attempt_count)
-    if rows:
+        handled.add(task.id)
+        recovered += 1
+
+    timeout = int(timeout_seconds or settings.AUTONOMOUS_TASK_TIMEOUT_SECONDS)
+    timed_out = 0
+    if timeout > 0:
+        deadline = now - timedelta(seconds=timeout)
+        stmt = (
+            select(AutonomousTask)
+            .where(AutonomousTask.status == RUNNING)
+            .where(AutonomousTask.started_at != None)  # noqa: E711
+            .where(AutonomousTask.started_at < deadline)
+        )
+        if handled:
+            stmt = stmt.where(AutonomousTask.id.notin_(handled))
+        stuck = db.scalars(stmt).all()
+        for task in stuck:
+            _event(
+                db,
+                task,
+                "task_timeout",
+                "任务执行超过 %d 秒，判定超时" % timeout,
+                level="error",
+            )
+            if int(task.attempt_count) < int(task.max_attempts or 1):
+                _set_status(db, task, RETRYING, reason="执行超时，重新排队")
+                task.next_run_at = now + retry_delay(task.attempt_count)
+            else:
+                fail(
+                    db,
+                    task,
+                    "task_timeout",
+                    "任务执行超过 %d 秒且已用完重试次数" % timeout,
+                    retryable=False,
+                )
+            timed_out += 1
+        recovered += timed_out
+
+    if recovered:
         db.commit()
-    return len(rows)
+    return recovered
 
 
 def _execute_task(db: Session, task: AutonomousTask, worker: str) -> dict:
@@ -733,6 +790,7 @@ def emit(
     payload: Optional[dict] = None,
     *,
     event_key: str = "",
+    tenant_id: str = "default",
 ) -> Tuple[AutonomousOutbox, bool]:
     """在同一事务里登记一个待投递事件；相同 event_key 只登记一次。"""
     key = (event_key or "").strip()[:160] or ("evt-%s" % uuid.uuid4().hex)
@@ -740,7 +798,7 @@ def emit(
     if existing is not None:
         return existing, False
     row = AutonomousOutbox(
-        tenant_id="default",
+        tenant_id=(tenant_id or "default")[:40],
         event_key=key,
         topic=(topic or "")[:60],
         payload_json=_dumps(payload or {}),
@@ -800,51 +858,66 @@ def dispatch(db: Session, limit: int = 20, *, now: Optional[datetime] = None) ->
 
 
 # ---------------- 统计 ----------------
-def summary(db: Session) -> dict:
+def _scoped(stmt, tenant_id: str, column):
+    """按租户过滤查询；tenant_id 为空表示不做限制（后台调度/内部统计）。"""
+    return stmt.where(column == tenant_id) if tenant_id else stmt
+
+
+def summary(db: Session, tenant_id: str = "") -> dict:
     """工作总览指标；全部按数据库真实记录计算，不做估算。"""
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     counts: Dict[str, int] = {}
     for status in (QUEUED, RUNNING, RETRYING, WAITING_CONFIRMATION, WAITING_APPROVAL, COMPLETED, FAILED, CANCELLED, BLOCKED):
-        counts[status] = (
-            db.scalar(
-                select(func.count())
-                .select_from(AutonomousTask)
-                .where(AutonomousTask.status == status)
-            )
-            or 0
-        )
+        stmt = select(func.count()).select_from(AutonomousTask).where(AutonomousTask.status == status)
+        counts[status] = db.scalar(_scoped(stmt, tenant_id, AutonomousTask.tenant_id)) or 0
     created_today = (
         db.scalar(
-            select(func.count())
-            .select_from(AutonomousTask)
-            .where(AutonomousTask.created_at >= today)
+            _scoped(
+                select(func.count())
+                .select_from(AutonomousTask)
+                .where(AutonomousTask.created_at >= today),
+                tenant_id,
+                AutonomousTask.tenant_id,
+            )
         )
         or 0
     )
     completed_today = (
         db.scalar(
-            select(func.count())
-            .select_from(AutonomousTask)
-            .where(AutonomousTask.status == COMPLETED)
-            .where(AutonomousTask.finished_at >= today)
+            _scoped(
+                select(func.count())
+                .select_from(AutonomousTask)
+                .where(AutonomousTask.status == COMPLETED)
+                .where(AutonomousTask.finished_at >= today),
+                tenant_id,
+                AutonomousTask.tenant_id,
+            )
         )
         or 0
     )
     failed_today = (
         db.scalar(
-            select(func.count())
-            .select_from(AutonomousTask)
-            .where(AutonomousTask.status == FAILED)
-            .where(AutonomousTask.finished_at >= today)
+            _scoped(
+                select(func.count())
+                .select_from(AutonomousTask)
+                .where(AutonomousTask.status == FAILED)
+                .where(AutonomousTask.finished_at >= today),
+                tenant_id,
+                AutonomousTask.tenant_id,
+            )
         )
         or 0
     )
     manual_today = (
         db.scalar(
-            select(func.count())
-            .select_from(AutonomousTask)
-            .where(AutonomousTask.status == BLOCKED)
-            .where(AutonomousTask.updated_at >= today)
+            _scoped(
+                select(func.count())
+                .select_from(AutonomousTask)
+                .where(AutonomousTask.status == BLOCKED)
+                .where(AutonomousTask.updated_at >= today),
+                tenant_id,
+                AutonomousTask.tenant_id,
+            )
         )
         or 0
     )
@@ -854,7 +927,11 @@ def summary(db: Session) -> dict:
     saved_minutes = completed_today * max(int(settings.AUTONOMOUS_SAVED_MINUTES_PER_TASK), 0)
     pending_outbox = (
         db.scalar(
-            select(func.count()).select_from(AutonomousOutbox).where(AutonomousOutbox.status == "pending")
+            _scoped(
+                select(func.count()).select_from(AutonomousOutbox).where(AutonomousOutbox.status == "pending"),
+                tenant_id,
+                AutonomousOutbox.tenant_id,
+            )
         )
         or 0
     )
@@ -877,17 +954,25 @@ def summary(db: Session) -> dict:
     }
 
 
-def snapshot_metrics(db: Session, day: Optional[str] = None) -> AutonomousTaskMetric:
+def snapshot_metrics(
+    db: Session, day: Optional[str] = None, tenant_id: str = "default"
+) -> AutonomousTaskMetric:
     """把当天的任务指标固化一行，供趋势图与「节省工时」累计。"""
     day = day or datetime.now().strftime("%Y-%m-%d")
+    tenant_id = (tenant_id or "default")[:40]
     start = datetime.strptime(day, "%Y-%m-%d")
     end = start + timedelta(days=1)
     created = db.scalar(
-        select(func.count()).select_from(AutonomousTask).where(AutonomousTask.created_at >= start).where(AutonomousTask.created_at < end)
+        select(func.count())
+        .select_from(AutonomousTask)
+        .where(AutonomousTask.tenant_id == tenant_id)
+        .where(AutonomousTask.created_at >= start)
+        .where(AutonomousTask.created_at < end)
     ) or 0
     completed = db.scalar(
         select(func.count())
         .select_from(AutonomousTask)
+        .where(AutonomousTask.tenant_id == tenant_id)
         .where(AutonomousTask.status == COMPLETED)
         .where(AutonomousTask.finished_at >= start)
         .where(AutonomousTask.finished_at < end)
@@ -895,6 +980,7 @@ def snapshot_metrics(db: Session, day: Optional[str] = None) -> AutonomousTaskMe
     failed = db.scalar(
         select(func.count())
         .select_from(AutonomousTask)
+        .where(AutonomousTask.tenant_id == tenant_id)
         .where(AutonomousTask.status == FAILED)
         .where(AutonomousTask.finished_at >= start)
         .where(AutonomousTask.finished_at < end)
@@ -902,18 +988,19 @@ def snapshot_metrics(db: Session, day: Optional[str] = None) -> AutonomousTaskMe
     manual = db.scalar(
         select(func.count())
         .select_from(AutonomousTask)
+        .where(AutonomousTask.tenant_id == tenant_id)
         .where(AutonomousTask.status == BLOCKED)
         .where(AutonomousTask.updated_at >= start)
         .where(AutonomousTask.updated_at < end)
     ) or 0
     saved = completed * max(int(settings.AUTONOMOUS_SAVED_MINUTES_PER_TASK), 0)
     row = db.scalar(
-        select(AutonomousTaskMetric).where(AutonomousTaskMetric.stat_date == day).where(
-            AutonomousTaskMetric.tenant_id == "default"
-        )
+        select(AutonomousTaskMetric)
+        .where(AutonomousTaskMetric.stat_date == day)
+        .where(AutonomousTaskMetric.tenant_id == tenant_id)
     )
     if row is None:
-        row = AutonomousTaskMetric(tenant_id="default", stat_date=day)
+        row = AutonomousTaskMetric(tenant_id=tenant_id, stat_date=day)
         db.add(row)
     row.created_count = created
     row.completed_count = completed
@@ -924,12 +1011,11 @@ def snapshot_metrics(db: Session, day: Optional[str] = None) -> AutonomousTaskMe
     return row
 
 
-def metrics_history(db: Session, days: int = 14) -> List[dict]:
+def metrics_history(db: Session, days: int = 14, tenant_id: str = "") -> List[dict]:
+    stmt = select(AutonomousTaskMetric)
+    stmt = _scoped(stmt, tenant_id, AutonomousTaskMetric.tenant_id)
     rows = db.scalars(
-        select(AutonomousTaskMetric)
-        .where(AutonomousTaskMetric.tenant_id == "default")
-        .order_by(AutonomousTaskMetric.stat_date.desc())
-        .limit(max(int(days), 1))
+        stmt.order_by(AutonomousTaskMetric.stat_date.desc()).limit(max(int(days), 1))
     ).all()
     return [
         {
@@ -942,6 +1028,131 @@ def metrics_history(db: Session, days: int = 14) -> List[dict]:
         }
         for row in reversed(rows)
     ]
+
+
+def dead_letters(
+    db: Session,
+    tenant_id: str = "",
+    *,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """死信列表：失败/需人工处理的任务，以及投递彻底失败的 Outbox 事件。
+
+    这些记录不会自动消失，必须能在界面上看到并人工重试或接管；
+    接口只读，重试仍走既有的 `/tasks/{id}/retry`。
+    """
+    base = select(AutonomousTask).where(AutonomousTask.status.in_((FAILED, BLOCKED)))
+    base = _scoped(base, tenant_id, AutonomousTask.tenant_id)
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = db.scalars(
+        base.order_by(AutonomousTask.updated_at.desc())
+        .offset((max(int(page), 1) - 1) * max(int(page_size), 1))
+        .limit(max(int(page_size), 1))
+    ).all()
+    items = []
+    for row in rows:
+        attempts = (
+            db.scalar(
+                select(func.count())
+                .select_from(AutonomousTaskAttempt)
+                .where(AutonomousTaskAttempt.task_id == row.id)
+            )
+            or 0
+        )
+        item = serialize_task(row)
+        item["attempt_total"] = attempts
+        item["dead_letter_kind"] = "task"
+        items.append(item)
+
+    outbox_stmt = select(AutonomousOutbox).where(AutonomousOutbox.status == "failed")
+    outbox_stmt = _scoped(outbox_stmt, tenant_id, AutonomousOutbox.tenant_id)
+    outbox_total = db.scalar(select(func.count()).select_from(outbox_stmt.subquery())) or 0
+    outbox_rows = db.scalars(outbox_stmt.order_by(AutonomousOutbox.id.desc()).limit(20)).all()
+    outbox_items = [
+        {
+            "id": row.id,
+            "dead_letter_kind": "outbox",
+            "event_key": row.event_key,
+            "topic": row.topic,
+            "status": row.status,
+            "attempts": row.attempts,
+            "last_error": row.last_error,
+            "next_run_at": row.next_run_at,
+            "created_at": row.created_at,
+            "payload": _loads(row.payload_json, {}),
+        }
+        for row in outbox_rows
+    ]
+    return {
+        "total": int(total) + int(outbox_total),
+        "task_total": total,
+        "outbox_total": outbox_total,
+        "items": items,
+        "outbox_items": outbox_items,
+    }
+
+
+def health(db: Session, tenant_id: str = "") -> dict:
+    """调度健康度：队列积压、超时执行者、死信与 Outbox 积压。
+
+    指标全部来自数据库真实记录；`healthy` 只代表「没有卡死或死信」，
+    不代表业务数据正确。
+    """
+    now = datetime.now()
+    counts = summary(db, tenant_id)["counts"]
+    queue_stmt = select(func.min(AutonomousTask.created_at)).where(
+        AutonomousTask.status.in_(RUNNABLE_STATUSES)
+    )
+    queue_stmt = _scoped(queue_stmt, tenant_id, AutonomousTask.tenant_id)
+    oldest_queued = db.scalar(queue_stmt)
+    oldest_queued_seconds = int((now - oldest_queued).total_seconds()) if oldest_queued else 0
+
+    stale_stmt = (
+        select(func.count())
+        .select_from(AutonomousTask)
+        .where(AutonomousTask.status == RUNNING)
+        .where(AutonomousTask.lease_expires_at != None)  # noqa: E711
+        .where(AutonomousTask.lease_expires_at < now)
+    )
+    stale_running = db.scalar(_scoped(stale_stmt, tenant_id, AutonomousTask.tenant_id)) or 0
+
+    worker_stmt = (
+        select(AutonomousTask.lease_owner)
+        .where(AutonomousTask.status == RUNNING)
+        .where(AutonomousTask.lease_owner != "")
+        .where(AutonomousTask.lease_expires_at > now)
+        .distinct()
+    )
+    worker_stmt = _scoped(worker_stmt, tenant_id, AutonomousTask.tenant_id)
+    workers = [item for item in db.scalars(worker_stmt).all() if item]
+
+    outbox_failed_stmt = select(func.count()).select_from(AutonomousOutbox).where(
+        AutonomousOutbox.status == "failed"
+    )
+    outbox_failed = db.scalar(_scoped(outbox_failed_stmt, tenant_id, AutonomousOutbox.tenant_id)) or 0
+    outbox_pending_stmt = select(func.count()).select_from(AutonomousOutbox).where(
+        AutonomousOutbox.status == "pending"
+    )
+    outbox_pending = db.scalar(_scoped(outbox_pending_stmt, tenant_id, AutonomousOutbox.tenant_id)) or 0
+
+    dead_letter_tasks = counts[FAILED] + counts[BLOCKED]
+    return {
+        "generated_at": now,
+        "tenant_id": tenant_id or "*",
+        "queue": {
+            "queued": counts[QUEUED],
+            "retrying": counts[RETRYING],
+            "running": counts[RUNNING],
+            "waiting": counts[WAITING_CONFIRMATION] + counts[WAITING_APPROVAL],
+            "oldest_queued_seconds": oldest_queued_seconds,
+        },
+        "workers": {"active": workers, "count": len(workers), "stale_running": int(stale_running)},
+        "dead_letters": {"tasks": dead_letter_tasks, "outbox": int(outbox_failed)},
+        "outbox": {"pending": int(outbox_pending), "failed": int(outbox_failed)},
+        "healthy": bool(stale_running == 0 and outbox_failed == 0),
+        "timeout_seconds": int(settings.AUTONOMOUS_TASK_TIMEOUT_SECONDS),
+    }
 
 
 # ---------------- 序列化 ----------------
