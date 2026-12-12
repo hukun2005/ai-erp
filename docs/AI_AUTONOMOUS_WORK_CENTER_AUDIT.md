@@ -98,7 +98,7 @@
 | `ai_models/catalog.py` | 新增任务 key：`ai.order.kind`（文件类型判定）、`ai.order.extract`（字段提取）、`ai.autonomous.plan`（任务规划） |
 | `doc_import/security.py` | 扩展允许类型到 PDF/JPG/JPEG/PNG/TIFF（在收件箱自己的安全模块内复用其 ZIP/路径逻辑，避免影响既有导入） |
 | `services/inbox.py` / `feishu.py` | 由 Outbox 投递，记录发送状态与重试，失败不回滚业务 |
-| `models.py` | 追加 14 张新表；`SalesOrder` 增加 3 个溯源列 |
+| `models.py` | 追加 13 张新表；`SalesOrder` 增加 3 个溯源列 |
 
 ## 7. 数据库迁移计划
 
@@ -118,10 +118,9 @@
 8. `sales_order_intakes` — 待确认订单（状态、客户、订单号、日期、风险、版本、正式订单关联）。
 9. `sales_order_intake_fields` — 字段六要素溯源（原始值/AI 值/来源位置/置信度/人工修改/最终值）。
 10. `sales_order_intake_versions` — 版本快照与变更人/原因。
-11. `sales_order_customer_mappings` — 客户别名/编码映射（含来源与置信度）。
-12. `sales_order_product_mappings` — 客户商品编码 → ERP SKU 映射（含单位换算）。
-13. `customer_order_knowledge` — 客户订单知识（版本、状态、来源、隔离）。
-14. `autonomous_task_metrics` — 按日汇总指标（自动完成数、失败数、节省工时估算）。
+11. `sales_order_product_mappings` — 客户商品编码 → ERP SKU 映射（含单位换算、版本与回滚；客户别名沿用既有 `doc_import` 别名学习，不重复建表）。
+12. `customer_order_knowledge` — 客户订单知识（版本、状态、来源、隔离）。
+13. `autonomous_task_metrics` — 按日汇总指标（自动完成数、失败数、节省工时估算）。
 
 ## 8. API 修改计划
 

@@ -38,7 +38,8 @@ jobs:
   backend-win7:
     name: 后端测试（Python 3.8 / Win7 兼容）
     runs-on: windows-2022
-    timeout-minutes: 40
+    # Windows runner 上 3.8 全量套件比 Linux 慢约一倍，40 分钟会在测试中途被强制取消
+    timeout-minutes: 75
     env:
       SCHEDULER_ENABLED: "0"
       JWT_SECRET: ci-test-secret

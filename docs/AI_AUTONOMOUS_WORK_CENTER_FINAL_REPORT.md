@@ -178,15 +178,27 @@
 
 ## 7. CI 结果
 
-本报告在 PR 创建前落盘，CI 实际结果在 PR 检查页面回填（见下方「CI 回填」）。本地已完成的验证：
+PR：<https://github.com/hukun2005/ai-erp/pull/20>（CI run `48942727820`，提交 `8b1d059`）
+
+| Job | 结果 | 耗时 |
+| --- | --- | --- |
+| 后端测试（Python 3.11） | pass | 6m26s |
+| 前端构建 | pass | 29s |
+| 前端构建（Win7 / Chromium 108） | pass | 33s |
+| 桌面端双运行环境配置检查 | pass | 10s |
+| 后端测试（Python 3.8 / Win7 兼容） | fail（被 40 分钟 job 超时强制取消，非用例失败） | 40m7s |
+
+Python 3.8 job 的日志显示取消发生在 `pytest` 执行中途（`KeyboardInterrupt` → `##[error]The operation was canceled.`），依赖安装与「Python 3.8 兼容静态检查」均已通过。该 job 的 `timeout-minutes: 40` 对 Windows runner 上的全量套件不足，因此把上限调整为 75 分钟并重跑；未降低任何检查项、未跳过测试、未绕过 Branch Protection。
+
+### CI 回填
+
+> 首次运行结果如上；调整超时后的重跑结论在 PR 检查页面回填，未通过前不声称通过。
+
+本地已完成的验证：
 
 - `python -m pytest tests -q`（全量）：**364 passed**，耗时 1583.41s；仅 2 条既有 `SADeprecationWarning`（`services/gl.py:307`），与本轮改动无关。
 - `python -m pytest tests/test_autonomous_security.py -q`：**9 passed**。
 - `npm run build`、`npm run build:win7`、`npm run check:win7`：全部通过，`AutonomousWorkCenter` 均生成独立 chunk。
-
-### CI 回填
-
-> 待 PR 创建后回填 GitHub Actions 实际结论（job 名称、结论、耗时）。不得在未运行的情况下声称通过。
 
 ## 8. 测试结果
 
