@@ -251,8 +251,64 @@ export const aiModelApi = {
   updateTask: (key, data) => http.put(`/ai/models/tasks/${key}`, data),
 }
 
-/** AI 经营决策中心：驾驶舱、健康评分、异常、现金流、客户/供应商/需求智能 */
-export const decisionApi = {
+/** AI 自动工作中心：持久化任务引擎、异常处理、AI 计划与 L1-L4 策略 */
+export const autonomousApi = {
+  overview: () => http.get('/autonomous/overview'),
+  tasks: (params) => http.get('/autonomous/tasks', { params }),
+  task: (id) => http.get(`/autonomous/tasks/${id}`),
+  cancel: (id, comment = '') => http.post(`/autonomous/tasks/${id}/cancel`, null, { params: { comment } }),
+  retry: (id) => http.post(`/autonomous/tasks/${id}/retry`),
+  resume: (id, comment = '') => http.post(`/autonomous/tasks/${id}/resume`, null, { params: { comment } }),
+  takeover: (id, comment = '') => http.post(`/autonomous/tasks/${id}/takeover`, null, { params: { comment } }),
+  tick: () => http.post('/autonomous/tick', null, { timeout: 120000 }),
+  outbox: (params) => http.get('/autonomous/outbox', { params }),
+  metrics: (days = 14) => http.get('/autonomous/metrics', { params: { days } }),
+  policies: () => http.get('/autonomous/policies'),
+  anomalies: (params) => http.get('/autonomous/anomalies', { params }),
+  repair: (data) => http.post('/autonomous/anomalies/repair', data),
+  autoHeal: (limit = 5) => http.post('/autonomous/anomalies/auto-heal', null, { params: { limit } }),
+  repairs: (limit = 50) => http.get('/autonomous/repairs', { params: { limit } }),
+  planPreview: (data) => http.post('/autonomous/plans', data, { timeout: 60000 }),
+  planCreate: (data) => http.post('/autonomous/plans/tasks', data, { timeout: 60000 }),
+  approvePlan: (id, comment = '') =>
+    http.post(`/autonomous/plans/${id}/approve`, null, { params: { comment } }),
+}
+
+/** 客户销售订单智能收件箱：上传、识别、确认建单、映射与知识 */
+export const orderIntakeApi = {
+  upload: (data) =>
+    http.post('/order-intake/upload', data, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
+    }),
+  files: (params) => http.get('/order-intake/files', { params }),
+  download: (id) =>
+    http.get(`/order-intake/files/${id}/download`, { responseType: 'blob', timeout: 60000 }),
+  reprocess: (fileId) =>
+    http.post(`/order-intake/files/${fileId}/reprocess`, null, { timeout: 120000 }),
+  intakes: (params) => http.get('/order-intake/intakes', { params }),
+  intake: (id) => http.get(`/order-intake/intakes/${id}`),
+  update: (id, data) => http.put(`/order-intake/intakes/${id}`, data),
+  revalidate: (id) => http.post(`/order-intake/intakes/${id}/revalidate`),
+  confirm: (id, comment = '') =>
+    http.post(`/order-intake/intakes/${id}/confirm`, null, {
+      params: { confirm: true, comment },
+      timeout: 120000,
+    }),
+  reject: (id, reason = '') =>
+    http.post(`/order-intake/intakes/${id}/reject`, null, { params: { reason } }),
+  cancel: (id, reason = '') =>
+    http.post(`/order-intake/intakes/${id}/cancel`, null, { params: { reason } }),
+  versions: (id) => http.get(`/order-intake/intakes/${id}/versions`),
+  mappings: (params) => http.get('/order-intake/mappings', { params }),
+  createMapping: (data) => http.post('/order-intake/mappings', data),
+  rollbackMapping: (id) => http.post(`/order-intake/mappings/${id}/rollback`),
+  knowledge: (params) => http.get('/order-intake/knowledge', { params }),
+  createKnowledge: (data) => http.post('/order-intake/knowledge', data),
+  rollbackKnowledge: (id) => http.post(`/order-intake/knowledge/${id}/rollback`),
+}
+
+/** AI 经营决策中心：驾驶舱、健康评分、异常、现金流、客户/供应商/需求智能 */export const decisionApi = {
   ranges: () => http.get('/decision/ranges'),
   overview: (params) => http.get('/decision/overview', { params }),
   health: () => http.get('/decision/health'),
