@@ -102,3 +102,30 @@ def unassign_tag(
     user: User = Depends(require_perm("view:config:view")),
 ):
     return tag_service.unassign_tag(db, user, payload)
+
+
+@router.post("/batch", summary="批量打标 / 取消 / 替换（add/remove/replace）")
+def batch_tags(
+    payload: dict,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:config:view")),
+):
+    try:
+        result = tag_service.batch_assign(db, user, payload)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    record(
+        username=user.username,
+        role=user.role,
+        action="批量维护业务标签",
+        resource=f"{result['module_key']}:{','.join(result['tag_keys'])}"[:100],
+        detail="%s %d 条单据，新增 %d，移除 %d"
+        % (result["action"], result["biz_count"], result["assigned"], result["removed"]),
+        request=request,
+    )
+    return result

@@ -75,6 +75,8 @@ jobs:
           tests/test_order_knowledge.py
           tests/test_dynamic_view.py
           tests/test_dynamic_field_center.py
+          tests/test_template_bridge.py
+          tests/test_business_tags_batch.py
 
   frontend-win7:
     name: 前端构建（Win7 / Chromium 108）

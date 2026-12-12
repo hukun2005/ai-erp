@@ -136,6 +136,19 @@ def _sanitize_options(payload: dict) -> dict:
     options["show_barcode"] = bool(payload.get("show_barcode", True))
     options["show_tags"] = bool(payload.get("show_tags", True))
     options["logo"] = _safe_logo(payload.get("logo"))
+    # 从旧单据模板迁移时保留来源信息，便于追溯；不是模板排版参数，只在存在时写入
+    legacy_id = payload.get("legacy_template_id")
+    if legacy_id:
+        try:
+            options["legacy_template_id"] = int(legacy_id)
+        except (TypeError, ValueError):
+            pass
+    legacy_doc_type = str(payload.get("legacy_doc_type") or "")[:30]
+    if legacy_doc_type:
+        options["legacy_doc_type"] = legacy_doc_type
+    legacy_name = str(payload.get("legacy_template_name") or "")[:80]
+    if legacy_name:
+        options["legacy_template_name"] = legacy_name
     return options
 
 

@@ -5,6 +5,7 @@ import {
   businessTagApi,
   fieldRegistryApi,
   printCenterApi,
+  templateCenterApi,
   viewConfigApi,
 } from '../api'
 import FieldConfigurator from '../components/FieldConfigurator.vue'
@@ -30,6 +31,7 @@ const viewForm = reactive({
   hidden: [],
   locked: [],
   sorts: [],
+  detail_groups: [],
 })
 const tplForm = reactive({
   id: null,
@@ -73,6 +75,14 @@ const aiBusy = ref(false)
 const pendingFields = ref([])
 const tags = ref([])
 const tagBusy = ref(false)
+const batchTagAction = ref('add')
+const batchTagIds = ref('')
+const batchTagKeys = ref([])
+const batchTagBusy = ref(false)
+const unified = ref({ items: [], summary: {} })
+const migration = ref(null)
+const migrationVisible = ref(false)
+const migrationBusy = ref(false)
 const aliasLevel = ref('personal')
 const aliasDraft = reactive({})
 const aliasLevelKey = ref('')
@@ -122,9 +132,86 @@ async function refreshAll() {
     await loadPermissions()
     await loadPending()
     await loadTags()
+    await loadUnified()
   } finally {
     loading.value = false
   }
+}
+
+async function loadUnified() {
+  try {
+    unified.value = await templateCenterApi.list({ module_key: moduleKey.value })
+  } catch (error) {
+    unified.value = { items: [], summary: {} }
+  }
+}
+
+async function applyBatchTags() {
+  const ids = batchTagIds.value
+    .split(/[\s,，]+/)
+    .map((item) => Number(item))
+    .filter((item) => Number.isInteger(item) && item > 0)
+  if (!ids.length) {
+    ElMessage.warning('请填写至少一个单据 ID')
+    return
+  }
+  batchTagBusy.value = true
+  try {
+    const result = await businessTagApi.batch({
+      action: batchTagAction.value,
+      module_key: moduleKey.value,
+      biz_ids: ids,
+      tag_keys: batchTagKeys.value,
+    })
+    ElMessage.success(
+      `已处理 ${result.biz_count} 条单据：新增 ${result.assigned}，移除 ${result.removed}`,
+    )
+    batchTagIds.value = ''
+    await loadTags()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '批量操作失败')
+  } finally {
+    batchTagBusy.value = false
+  }
+}
+
+async function openMigration(row) {
+  migrationBusy.value = true
+  try {
+    migration.value = await templateCenterApi.draft(row.id)
+    migrationVisible.value = true
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '无法生成迁移草案')
+  } finally {
+    migrationBusy.value = false
+  }
+}
+
+async function confirmMigration() {
+  if (!migration.value) return
+  migrationBusy.value = true
+  try {
+    const draft = migration.value
+    const result = await templateCenterApi.convert({
+      template_id: draft.template.id,
+      name: draft.name,
+      header: draft.header,
+      items: draft.items,
+      level_type: 'personal',
+    })
+    ElMessage.success(`已生成字段级打印模板：${result.template.name}`)
+    migrationVisible.value = false
+    await loadUnified()
+    await loadViews()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '转换失败，请检查字段权限')
+  } finally {
+    migrationBusy.value = false
+  }
+}
+
+function fieldLabelOf(key) {
+  return fields.value.find((field) => field.field_key === key)?.label || key
 }
 
 async function loadPending() {
@@ -209,9 +296,11 @@ async function onDesignerSave(payload) {
         align: payload.align,
       },
       sorts: payload.sorts,
+      detail: payload.detail || { groups: [] },
       is_default: true,
     })
     ElMessage.success('视图已保存')
+    viewForm.detail_groups = (payload.detail?.groups || []).slice()
     await loadViews()
     viewForm.id = saved.id
   } catch (error) {
@@ -555,9 +644,58 @@ onMounted(async () => {
             :module-key="moduleKey"
             :module-name="modules.find((item) => item.key === moduleKey)?.name || moduleKey"
             :initial-columns="viewForm.columns"
+            :initial-detail-groups="viewForm.detail_groups"
             :show-level="true"
             @save="onDesignerSave"
           />
+        </el-tab-pane>
+
+        <el-tab-pane label="模板统一视图" name="unified">
+          <div class="hint">
+            智能单据中心（原始 Word/Excel/PDF 版式）与打印配置中心（字段级模板）是两套并存的真实能力。
+            这里只做统一查看与迁移草案：旧模板不会被删除或改写，转换只是按确认字段新建一个字段级打印模板。
+          </div>
+          <el-table :data="unified.items" size="small" max-height="520">
+            <el-table-column label="来源" width="180">
+              <template #default="{ row }">
+                <el-tag :type="row.source === 'print_center' ? 'success' : 'info'" size="small">
+                  {{ row.source_label }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="name" label="模板名称" min-width="200" />
+            <el-table-column prop="module_name" label="业务模块" width="110" />
+            <el-table-column prop="doc_type_label" label="单据类型" width="120" />
+            <el-table-column prop="version" label="版本" width="70" align="center" />
+            <el-table-column label="状态" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
+                  {{ row.enabled ? '启用' : '停用' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="migration_note" label="说明" min-width="240" show-overflow-tooltip />
+            <el-table-column label="操作" width="170" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.source === 'document_center' && row.print_ready"
+                  link
+                  type="primary"
+                  :loading="migrationBusy"
+                  @click="openMigration(row)"
+                >
+                  生成打印模板草案
+                </el-button>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="hint" style="margin-top: 8px">
+            统计：共 {{ unified.summary.total || 0 }} 套模板，单据中心
+            {{ unified.summary.document_center || 0 }} 套，字段级打印
+            {{ unified.summary.print_center || 0 }} 套，可迁移
+            {{ unified.summary.legacy_print_ready || 0 }} 套。
+          </div>
         </el-tab-pane>
 
         <el-tab-pane label="标签管理" name="tags">
@@ -566,6 +704,37 @@ onMounted(async () => {
             不能手工勾选；企业标签只做展示标记，不改变任何单据状态。
           </div>
           <el-button type="primary" size="small" :loading="tagBusy" @click="createTag">新建企业标签</el-button>
+          <div class="batch-tag-box">
+            <el-select v-model="batchTagAction" size="small" style="width: 120px">
+              <el-option label="批量打标" value="add" />
+              <el-option label="批量取消" value="remove" />
+              <el-option label="批量替换" value="replace" />
+            </el-select>
+            <el-input
+              v-model="batchTagIds"
+              size="small"
+              placeholder="单据 ID，逗号分隔，如 1,2,3"
+              style="width: 230px"
+            />
+            <el-select
+              v-model="batchTagKeys"
+              multiple
+              collapse-tags
+              size="small"
+              placeholder="选择企业标签"
+              style="width: 240px"
+            >
+              <el-option
+                v-for="tag in tags.filter((item) => item.kind !== 'system')"
+                :key="tag.tag_key"
+                :label="tag.name"
+                :value="tag.tag_key"
+              />
+            </el-select>
+            <el-button size="small" type="primary" :loading="batchTagBusy" @click="applyBatchTags">
+              执行
+            </el-button>
+          </div>
           <el-table :data="tags" size="small" style="margin-top: 12px">
             <el-table-column label="标签" width="160">
               <template #default="{ row }">
@@ -946,6 +1115,73 @@ onMounted(async () => {
       <template #footer>
         <el-button @click="tplDialog = false">取消</el-button>
         <el-button type="primary" @click="saveTemplate">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="migrationVisible" title="生成字段级打印模板草案" width="660px">
+      <div v-if="migration">
+        <p class="hint">
+          来源模板 #{{ migration.template.id }} · {{ migration.template.name }}（{{
+            migration.template.doc_type_label
+          }}）
+        </p>
+        <el-form label-width="92px" size="small">
+          <el-form-item label="模板名称">
+            <el-input v-model="migration.name" />
+          </el-form-item>
+          <el-form-item label="表头字段">
+            <el-tag
+              v-for="key in migration.header"
+              :key="key"
+              size="small"
+              style="margin: 0 6px 6px 0"
+            >
+              {{ fieldLabelOf(key) }}
+            </el-tag>
+            <span v-if="!migration.header.length">—</span>
+          </el-form-item>
+          <el-form-item label="明细字段">
+            <el-tag
+              v-for="key in migration.items"
+              :key="key"
+              size="small"
+              type="success"
+              style="margin: 0 6px 6px 0"
+            >
+              {{ fieldLabelOf(key) }}
+            </el-tag>
+            <span v-if="!migration.items.length">—</span>
+          </el-form-item>
+          <el-form-item label="未匹配">
+            <div v-if="migration.unmatched.length">
+              <el-tag
+                v-for="label in migration.unmatched"
+                :key="label"
+                size="small"
+                type="warning"
+                style="margin: 0 6px 6px 0"
+              >
+                {{ label }}
+              </el-tag>
+            </div>
+            <span v-else>全部匹配</span>
+          </el-form-item>
+          <el-form-item v-if="migration.notes.length" label="说明">
+            <div>
+              <div v-for="note in migration.notes" :key="note" class="hint">{{ note }}</div>
+            </div>
+          </el-form-item>
+        </el-form>
+        <p class="hint">
+          草案来自旧模板字段标签与注册表的匹配，不会猜测字段；确认后保存为个人打印模板，
+          旧模板与旧接口保持不变。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="migrationVisible = false">取消</el-button>
+        <el-button type="primary" :loading="migrationBusy" @click="confirmMigration">
+          确认生成
+        </el-button>
       </template>
     </el-dialog>
 

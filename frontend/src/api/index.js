@@ -913,6 +913,13 @@ export const businessTagApi = {
   remove: (id) => http.delete(`/business-tags/${id}`),
   assign: (data) => http.post('/business-tags/assign', data),
   unassign: (data) => http.post('/business-tags/unassign', data),
+  batch: (data) => http.post('/business-tags/batch', data),
+}
+
+export const templateCenterApi = {
+  list: (params) => http.get('/template-center/templates', { params }),
+  draft: (templateId) => http.get('/template-center/migration/draft', { params: { template_id: templateId } }),
+  convert: (data) => http.post('/template-center/migration/convert', data),
 }
 
 export const dynamicViewApi = {

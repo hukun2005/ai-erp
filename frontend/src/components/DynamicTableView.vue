@@ -98,6 +98,7 @@ async function onSaveView(payload) {
         align: payload.align,
       },
       sorts: payload.sorts,
+      detail: payload.detail || { groups: [] },
       is_default: true,
     })
     ElMessage.success('视图已保存并设为默认')
@@ -267,6 +268,7 @@ defineExpose({ load, restoreDefault })
         :initial-fixed="Object.fromEntries(view.columns.filter((c) => c.fixed).map((c) => [c.field_key, c.fixed]))"
         :initial-align="Object.fromEntries(view.columns.map((c) => [c.field_key, c.align]))"
         :initial-sorts="view.sorts || []"
+        :initial-detail-groups="view.detail_groups || []"
         :locked-fields="view.locked_fields || []"
         :show-level="false"
         @save="onSaveView"
