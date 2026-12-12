@@ -275,6 +275,33 @@ TASKS: List[dict] = [
         "allow_fallback": False,
         "timeout": 45.0,
     },
+    {
+        "task_key": "ai.order.kind",
+        "label": "客户订单文件分类",
+        "description": "判断上传文件是采购订单、询价、报价、修改或取消通知",
+        "capability": "structured_output",
+        "allow_tools": False,
+        "allow_fallback": False,
+        "timeout": 40.0,
+    },
+    {
+        "task_key": "ai.order.extract",
+        "label": "客户订单字段提取",
+        "description": "从文本片段补全客户、订单号、日期等表头字段（不编造）",
+        "capability": "structured_output",
+        "allow_tools": False,
+        "allow_fallback": False,
+        "timeout": 60.0,
+    },
+    {
+        "task_key": "ai.autonomous.plan",
+        "label": "自动任务规划",
+        "description": "把业务目标拆成可执行步骤，仅规划不直接写库",
+        "capability": "structured_output",
+        "allow_tools": False,
+        "allow_fallback": False,
+        "timeout": 60.0,
+    },
 ]
 
 TASK_MAP: Dict[str, dict] = {item["task_key"]: item for item in TASKS}

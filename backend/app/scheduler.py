@@ -152,6 +152,30 @@ def _auto_backup(db) -> None:
     logger.info("数据自动备份完成")
 
 
+def _autonomous_tick(db) -> None:
+    """自动工作中心 tick：回收失联任务、投递 Outbox、执行到期任务、固化当日指标。
+
+    任务状态全部落库，所以进程重启后这里能接着跑；单次失败只影响当前任务，
+    不会阻塞其他任务（引擎内部已按任务隔离失败）。
+    """
+    from .services.autonomous import engine
+
+    if not settings.AUTONOMOUS_ENABLED:
+        return
+    recovered = engine.recover_stale(db)
+    engine.dispatch(db, settings.AUTONOMOUS_MAX_OUTBOX_PER_TICK)
+    outcomes = engine.run_due(db, limit=settings.AUTONOMOUS_MAX_TASKS_PER_TICK)
+    engine.snapshot_metrics(db)
+    db.commit()
+    if recovered or outcomes:
+        logger.info(
+            "自动化任务 tick：回收 %d 条，执行 %d 条（%s）",
+            recovered,
+            len(outcomes),
+            "、".join("%s=%s" % (row["task_no"], row["status"]) for row in outcomes),
+        )
+
+
 def build_scheduler() -> Scheduler:
     """装配默认任务；周期都来自配置，部署时可改 .env 调整。"""
     scheduler = Scheduler()
@@ -159,6 +183,11 @@ def build_scheduler() -> Scheduler:
     scheduler.every("效期定时巡检", settings.EXPIRY_SCAN_MINUTES, _expiry_alert_scan)
     scheduler.every("自动化规则求值", settings.AUTOMATION_INTERVAL_MINUTES, _automation_scan)
     scheduler.every("审批超时巡检", max(settings.APPROVAL_SLA_SCAN_MINUTES, 5), _approval_sla_scan)
+    if settings.AUTONOMOUS_ENABLED:
+        # 引擎按分钟巡检；租约与退避都在引擎内部按秒计算
+        scheduler.every(
+            "自动化任务引擎", max(int(settings.AUTONOMOUS_TICK_SECONDS), 60) // 60, _autonomous_tick
+        )
     if settings.BACKUP_AUTO_ENABLED:
         scheduler.every(
             "数据自动备份", max(settings.BACKUP_AUTO_INTERVAL_HOURS, 1) * 60, _auto_backup
