@@ -57,6 +57,57 @@ def list_fields(
     }
 
 
+@router.get("/pending", summary="待接入字段清单（数据源暂缺，附原因）")
+def list_pending(
+    module_key: str = Query(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:config:view")),
+):
+    return {
+        "module_key": module_key,
+        "items": service.pending_fields(db, module_key, service.tenant_of(user)),
+    }
+
+
+@router.get("/aliases", summary="字段显示名称配置与解析结果")
+def list_aliases(
+    module_key: str = Query(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:config:view")),
+):
+    if not catalog.module_of(module_key):
+        raise HTTPException(status_code=404, detail="业务模块未注册")
+    return {
+        "module_key": module_key,
+        "items": service.list_aliases(db, user, module_key),
+        "resolved": service.alias_map(db, user, module_key),
+    }
+
+
+@router.put("/aliases", summary="设置字段显示名称（四级，alias 传空即恢复默认）")
+def save_alias(
+    payload: dict,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:config:view")),
+):
+    try:
+        result = service.set_alias(db, user, payload)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    record(
+        username=user.username,
+        role=user.role,
+        action="修改字段显示名称",
+        resource=f"{payload.get('module_key')}.{payload.get('field_key')}",
+        detail=f"{payload.get('level_type')} → {payload.get('alias') or '(恢复默认)'}",
+        request=request,
+    )
+    return result
+
+
 @router.get("/permissions", summary="字段权限配置列表")
 def list_permissions(
     module_key: str = Query(""),

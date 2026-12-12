@@ -1,5 +1,13 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import DynamicTableView from '../components/DynamicTableView.vue'
+
+// 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
+const dynMode = ref(localStorage.getItem('dyn-mode:payable') === '1')
+function toggleDynMode() {
+  dynMode.value = !dynMode.value
+  localStorage.setItem('dyn-mode:payable', dynMode.value ? '1' : '0')
+}
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { payablesApi, supplierApi, templateApi } from '../api'
 import { saveBlob } from '../utils/download'
@@ -332,6 +340,13 @@ onMounted(async () => {
 
 <template>
   <div class="page">
+    <div style="margin-bottom: 12px">
+      <el-button size="small" @click="toggleDynMode">
+        {{ dynMode ? '切换到经典视图' : '切换到动态字段视图' }}
+      </el-button>
+    </div>
+    <DynamicTableView v-if="dynMode" module-key="payable" />
+    <div v-show="!dynMode">
     <div class="page-header">
       <div>
         <h1 class="page-title">应付与付款</h1>
@@ -626,6 +641,7 @@ onMounted(async () => {
         <el-button plain @click="printStatement(statementDetail)">打印对账单</el-button>
       </div>
     </el-drawer>
+  </div>
   </div>
 </template>
 

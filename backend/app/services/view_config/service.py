@@ -76,9 +76,21 @@ def _view_dict(row: BusinessViewConfig) -> dict:
 
 
 def system_default(db: Session, user: User, module_key: str) -> dict:
-    """系统默认视图：注册表里可列表字段按目录顺序，确保没有配置时页面照旧可用。"""
+    """系统默认视图：注册表里可列表字段按目录顺序，确保没有配置时页面照旧可用。
+
+    销售订单等模块在目录里声明了「任务书默认字段顺序」（`catalog.DEFAULT_LIST`），
+    系统默认列按该顺序生成，等于把 24 个指定字段里的可用项作为初始示范视图。
+    """
     fields = field_service.user_fields(db, user, module_key, scope="header")
-    columns = [field["field_key"] for field in fields if field["listable"]]
+    by_key = {field["field_key"]: field for field in fields}
+    if module_key in catalog.DEFAULT_LIST:
+        columns = [
+            key
+            for key in catalog.DEFAULT_LIST[module_key]
+            if key in by_key and by_key[key]["listable"]
+        ]
+    else:
+        columns = [field["field_key"] for field in fields if field["listable"]]
     widths = {field["field_key"]: field["default_width"] for field in fields}
     groups: List[dict] = []
     seen = {}
@@ -128,6 +140,16 @@ def _sanitize_payload(payload: dict, module_key: str) -> dict:
         for key, value in (columns.get("widths") or {}).items()
         if key in allowed and isinstance(value, (int, float)) and 60 <= int(value) <= 600
     }
+    fixed = {
+        key: str(value)
+        for key, value in (columns.get("fixed") or {}).items()
+        if key in allowed and str(value) in ("left", "right")
+    }
+    aligns = {
+        key: str(value)
+        for key, value in (columns.get("align") or {}).items()
+        if key in allowed and str(value) in ("left", "center", "right")
+    }
     detail = payload.get("detail") or {}
     groups = []
     for group in detail.get("groups") or []:
@@ -165,6 +187,8 @@ def _sanitize_payload(payload: dict, module_key: str) -> dict:
             "columns": _clean_keys(raw_columns, allowed),
             "hidden": _clean_keys(columns.get("hidden"), allowed),
             "widths": widths,
+            "fixed": fixed,
+            "align": aligns,
         },
         "detail": {"groups": groups},
         "filters": filters,
@@ -492,6 +516,8 @@ def effective_view(
     columns = list(base["columns"]["columns"])
     hidden: List[str] = []
     widths: Dict[str, int] = dict(base["columns"]["widths"])
+    fixed: Dict[str, str] = {}
+    aligns: Dict[str, str] = {}
     groups = list(base["detail"]["groups"])
     filters = dict(base["filters"])
     sorts = list(base["sorts"])
@@ -511,6 +537,14 @@ def effective_view(
         merged_widths = dict(widths)
         merged_widths.update(layer_widths)
         widths = merged_widths
+        if spec.get("fixed"):
+            merged_fixed = dict(fixed)
+            merged_fixed.update(spec["fixed"])
+            fixed = merged_fixed
+        if spec.get("align"):
+            merged_aligns = dict(aligns)
+            merged_aligns.update(spec["align"])
+            aligns = merged_aligns
         groups = _merge_detail(groups, layer.get("detail") or {})
         filters.update(layer.get("filters") or {})
         if layer.get("sorts"):
@@ -554,8 +588,9 @@ def effective_view(
                 "label": visible[key]["label"],
                 "field_type": visible[key]["field_type"],
                 "format": visible[key]["format"],
-                "align": visible[key]["align"],
+                "align": aligns.get(key, visible[key]["align"]),
                 "width": widths.get(key, visible[key]["default_width"]),
+                "fixed": fixed.get(key, ""),
                 "sortable": visible[key]["sortable"],
                 "filterable": visible[key]["filterable"],
                 "group_key": visible[key]["group_key"],

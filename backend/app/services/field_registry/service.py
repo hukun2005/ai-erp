@@ -15,12 +15,17 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...models import (
+    BusinessFieldAlias,
     BusinessFieldDefinition,
     BusinessFieldPermission,
     BusinessFieldRegistryVersion,
     User,
 )
-from ...permissions import has_permission, sensitive_baseline_ok
+from ...permissions import (
+    can_manage_view_config,
+    has_permission,
+    sensitive_baseline_ok,
+)
 from . import catalog
 
 TENANT_DEFAULT = "default"
@@ -35,6 +40,7 @@ CAP_COLUMNS = {
 }
 # 同步时覆盖的「结构型」属性；label / description / enabled 属于管理员可改内容，不覆盖
 STRUCTURAL_KEYS = (
+    "business_object",
     "field_type",
     "group_key",
     "group_label",
@@ -48,8 +54,14 @@ STRUCTURAL_KEYS = (
     "exportable",
     "filterable",
     "sortable",
+    "searchable",
     "aggregatable",
     "editable",
+    "is_custom_field",
+    "is_required",
+    "permission_code",
+    "status",
+    "unavailable_reason",
     "format",
     "enum_options",
     "default_width",
@@ -60,6 +72,7 @@ STRUCTURAL_KEYS = (
 CACHE_TTL = 30.0
 _DEF_CACHE: Dict[tuple, tuple] = {}
 _PERM_CACHE: Dict[tuple, tuple] = {}
+_ALIAS_CACHE: Dict[tuple, tuple] = {}
 
 
 def tenant_of(user: Optional[User]) -> str:
@@ -69,6 +82,7 @@ def tenant_of(user: Optional[User]) -> str:
 def invalidate_cache() -> None:
     _DEF_CACHE.clear()
     _PERM_CACHE.clear()
+    _ALIAS_CACHE.clear()
     # 字段权限变化会改变「生效视图」的可见列，顺带清掉视图缓存；
     # 延迟导入避免与 view_config 形成循环依赖。
     try:
@@ -99,6 +113,7 @@ def _definition_dict(row: BusinessFieldDefinition) -> dict:
         "id": row.id,
         "tenant_id": row.tenant_id,
         "module_key": row.module_key,
+        "business_object": row.business_object,
         "field_key": row.field_key,
         "label": row.label,
         "field_type": row.field_type,
@@ -115,8 +130,14 @@ def _definition_dict(row: BusinessFieldDefinition) -> dict:
         "exportable": bool(row.exportable),
         "filterable": bool(row.filterable),
         "sortable": bool(row.sortable),
+        "searchable": bool(row.searchable),
         "aggregatable": bool(row.aggregatable),
         "editable": bool(row.editable),
+        "is_custom_field": bool(row.is_custom_field),
+        "is_required": bool(row.is_required),
+        "permission_code": row.permission_code,
+        "status": row.status,
+        "unavailable_reason": row.unavailable_reason,
         "format": row.format,
         "enum_options": list(row.enum_options or []),
         "default_width": row.default_width,
@@ -324,6 +345,51 @@ def caps_for(user: User, field: dict, rows: Dict[tuple, dict]) -> dict:
     return caps
 
 
+ALIAS_LEVELS = ("enterprise", "department", "position", "personal")
+
+
+def alias_map(db: Session, user: User, module_key: str) -> Dict[str, str]:
+    """字段显示名称：按 企业 → 部门 → 岗位 → 个人 逐层覆盖，返回 field_key → 显示名。
+
+    只覆盖 label 文案，field_key / source / 权限完全不变，改名不能成为提权通道。
+    """
+    tenant = tenant_of(user)
+    key = (
+        "alias",
+        tenant,
+        user.username,
+        user.department or "",
+        user.position or "",
+        module_key,
+        catalog.field_catalog_version(),
+    )
+    cached = _cache_get(_ALIAS_CACHE, key)
+    if cached is not None:
+        return cached
+    rows = db.scalars(
+        select(BusinessFieldAlias)
+        .where(BusinessFieldAlias.tenant_id == tenant)
+        .where(BusinessFieldAlias.module_key == module_key)
+    ).all()
+    result: Dict[str, str] = {}
+    chain = (
+        ("enterprise", ""),
+        ("department", user.department or ""),
+        ("position", user.position or ""),
+        ("personal", user.username),
+    )
+    for level_type, level_key in chain:
+        for row in rows:
+            if row.level_type != level_type:
+                continue
+            if (row.level_key or "") != level_key:
+                continue
+            alias = (row.alias or "").strip()
+            if alias:
+                result[row.field_key] = alias
+    return _cache_set(_ALIAS_CACHE, key, result)
+
+
 def user_fields(
     db: Session,
     user: User,
@@ -333,15 +399,132 @@ def user_fields(
 ) -> List[dict]:
     """当前用户在某模块下可见（且具备指定能力）的字段。"""
     rows = permission_rows(db, tenant_of(user))
+    aliases = alias_map(db, user, module_key)
     result = []
     for field in definitions(db, tenant_of(user), module_key):
         if scope and field["scope"] != scope:
             continue
+        if field["status"] != "available":
+            # 待接入字段永远不进入可用字段列表（界面另有待接入清单）
+            continue
         caps = caps_for(user, field, rows)
         if not caps.get(capability):
             continue
-        result.append({**field, "permissions": caps, "locked": caps["locked"]})
+        alias = aliases.get(field["field_key"], "")
+        result.append(
+            {
+                **field,
+                "default_label": field["label"],
+                "label": alias or field["label"],
+                "alias": alias,
+                "permissions": caps,
+                "locked": caps["locked"],
+            }
+        )
     return result
+
+
+def pending_fields(
+    db: Session, module_key: str = "", tenant_id: str = TENANT_DEFAULT
+) -> List[dict]:
+    """待接入字段：数据源暂缺，界面展示原因，不参与任何页面/打印/导出。"""
+    _ensure_seeded(db, tenant_id)
+    rows = definitions(db, tenant_id, module_key or None, only_enabled=False)
+    return [row for row in rows if row["status"] != "available"]
+
+
+def list_aliases(db: Session, user: User, module_key: str) -> List[dict]:
+    """当前租户某模块的别名配置 + 解析后的最终显示名。"""
+    tenant = tenant_of(user)
+    resolved = alias_map(db, user, module_key)
+    rows = db.scalars(
+        select(BusinessFieldAlias)
+        .where(BusinessFieldAlias.tenant_id == tenant)
+        .where(BusinessFieldAlias.module_key == module_key)
+        .order_by(BusinessFieldAlias.field_key, BusinessFieldAlias.id)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "module_key": row.module_key,
+            "field_key": row.field_key,
+            "level_type": row.level_type,
+            "level_key": row.level_key,
+            "alias": row.alias,
+            "display_label": resolved.get(row.field_key, ""),
+            "updated_by": row.updated_by,
+            "updated_at": row.updated_at,
+        }
+        for row in rows
+    ]
+
+
+def set_alias(db: Session, user: User, payload: dict) -> dict:
+    """设置/恢复字段显示名；alias 传空即删除该层配置（恢复上级或系统名称）。"""
+    module_key = str(payload.get("module_key") or "")
+    field_key = str(payload.get("field_key") or "")
+    if not catalog.field_of(module_key, field_key):
+        raise ValueError("字段未注册，不能改名")
+    level_type = str(payload.get("level_type") or "personal")
+    if level_type not in ALIAS_LEVELS:
+        raise ValueError("level_type 只能是 enterprise / department / position / personal")
+    level_key = str(payload.get("level_key") or "").strip()
+    tenant = tenant_of(user)
+    if level_type == "personal":
+        level_key = user.username
+    elif level_type == "enterprise":
+        if not has_permission(user.role, "field:permission:manage") and not has_permission(
+            user.role, "user:manage"
+        ):
+            raise PermissionError("只有企业管理员可以维护企业级字段名称")
+        level_key = ""
+    else:
+        if not can_manage_view_config(user.role) and not has_permission(user.role, "user:manage"):
+            raise PermissionError("当前角色不能维护部门/岗位字段名称")
+        if not level_key:
+            level_key = (user.department if level_type == "department" else user.position) or ""
+        if not level_key:
+            raise ValueError("请填写部门或岗位名称")
+        if not has_permission(user.role, "user:manage"):
+            own = user.department if level_type == "department" else user.position
+            if own != level_key:
+                raise PermissionError("只能维护自己所属部门/岗位的字段名称")
+    alias = str(payload.get("alias") or "").strip()[:40]
+    row = db.scalar(
+        select(BusinessFieldAlias)
+        .where(BusinessFieldAlias.tenant_id == tenant)
+        .where(BusinessFieldAlias.module_key == module_key)
+        .where(BusinessFieldAlias.field_key == field_key)
+        .where(BusinessFieldAlias.level_type == level_type)
+        .where(BusinessFieldAlias.level_key == level_key)
+    )
+    if not alias:
+        if row:
+            db.delete(row)
+            db.commit()
+            invalidate_cache()
+        return {"module_key": module_key, "field_key": field_key, "alias": "", "reset": True}
+    if row is None:
+        row = BusinessFieldAlias(
+            tenant_id=tenant,
+            module_key=module_key,
+            field_key=field_key,
+            level_type=level_type,
+            level_key=level_key,
+        )
+        db.add(row)
+    row.alias = alias
+    row.updated_by = user.username
+    db.commit()
+    invalidate_cache()
+    return {
+        "module_key": module_key,
+        "field_key": field_key,
+        "level_type": level_type,
+        "level_key": level_key,
+        "alias": alias,
+        "reset": False,
+    }
 
 
 def user_field_map(db: Session, user: User, module_key: str) -> Dict[str, dict]:
@@ -409,6 +592,12 @@ def modules_for_user(db: Session, user: User) -> List[dict]:
                 "field_count": len(fields),
                 "listable_count": len([f for f in fields if f["listable"]]),
                 "printable_count": len([f for f in fields if f["printable"]]),
+                "pending_count": len(
+                    [
+                        item
+                        for item in catalog.pending_fields(module["key"])
+                    ]
+                ),
                 "item_scope": bool(module.get("item_scope")),
                 "groups": item_groups,
             }

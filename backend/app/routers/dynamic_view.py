@@ -22,17 +22,21 @@ def list_rows(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     view_id: Optional[int] = Query(None),
+    tag: str = Query("", description="按标签筛选：系统标签 key 或企业自定义标签 key"),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("view:config:view")),
 ):
     try:
         return dynamic_service.fetch_rows(
-            db, user, module_key, keyword=keyword, page=page, page_size=page_size, view_id=view_id
+            db, user, module_key, keyword=keyword, page=page, page_size=page_size,
+            view_id=view_id, tag=tag,
         )
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.get("/{module_key}/export", summary="按字段导出权限导出 xlsx")
@@ -56,6 +60,23 @@ def export_rows(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/{module_key}/preview", summary="字段配置器示例数据（真实记录 + 字段权限）")
+def preview(
+    module_key: str,
+    biz_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:config:view")),
+):
+    try:
+        return dynamic_service.preview_values(db, user, module_key, biz_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @router.get("/{module_key}/{biz_id}", summary="按生效视图返回单据详情")

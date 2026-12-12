@@ -51,6 +51,7 @@ from .routers import (
     period,
     pipeline,
     print_center,
+    business_tags,
     print_jobs,
     production,
     production_center,
@@ -96,6 +97,11 @@ async def lifespan(app: FastAPI):
         gl_service.seed_accounts(db)
         # 字段注册表为空时按代码目录初始化一次；有记录则保留管理员改动
         field_registry_service.ensure_registry(db)
+        # 系统标准标签按代码目录同步：只补新增/更新规则，不动企业自定义标签
+        from .services import tags as tag_service
+        from .services.field_registry import service as field_registry
+
+        tag_service.sync_system_tags(db, field_registry.TENANT_DEFAULT)
     finally:
         db.close()
     # 后台巡检与自动化规则求值；没有它，没人动库存时系统永远不预警
@@ -184,6 +190,7 @@ app.include_router(field_registry.router)
 app.include_router(view_config.router)
 app.include_router(dynamic_view.router)
 app.include_router(print_center.router)
+app.include_router(business_tags.router)
 app.include_router(settings_router.router)
 app.include_router(backup.router)
 

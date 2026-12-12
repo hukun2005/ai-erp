@@ -3594,6 +3594,7 @@ class BusinessFieldDefinition(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
     module_key: Mapped[str] = mapped_column(String(40), index=True)
+    business_object: Mapped[str] = mapped_column(String(60), default="")
     field_key: Mapped[str] = mapped_column(String(80), index=True)
     label: Mapped[str] = mapped_column(String(60), default="")
     field_type: Mapped[str] = mapped_column(String(20), default="text")
@@ -3610,8 +3611,15 @@ class BusinessFieldDefinition(Base):
     exportable: Mapped[bool] = mapped_column(Boolean, default=True)
     filterable: Mapped[bool] = mapped_column(Boolean, default=False)
     sortable: Mapped[bool] = mapped_column(Boolean, default=False)
+    searchable: Mapped[bool] = mapped_column(Boolean, default=False)
     aggregatable: Mapped[bool] = mapped_column(Boolean, default=False)
     editable: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_custom_field: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    permission_code: Mapped[str] = mapped_column(String(60), default="")
+    # available=可直接使用；pending=数据源暂缺（待接入），不会返回任何数据
+    status: Mapped[str] = mapped_column(String(20), default="available", index=True)
+    unavailable_reason: Mapped[str] = mapped_column(String(200), default="")
     format: Mapped[str] = mapped_column(String(20), default="text")
     enum_options: Mapped[list] = mapped_column(JSON, default=list)
     default_width: Mapped[int] = mapped_column(Integer, default=140)
@@ -3667,6 +3675,79 @@ class BusinessFieldRegistryVersion(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     operator: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class BusinessFieldAlias(Base):
+    """字段显示名称（四级）：同一个 field_key 可以按企业/部门/岗位/个人显示不同名称。
+
+    只影响展示文案，不改变字段编码、来源、权限与接口语义；敏感字段改名后仍按
+    原字段判权，改名不能成为越权通道。
+    """
+
+    __tablename__ = "business_field_aliases"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "module_key", "field_key", "level_type", "level_key",
+            name="uq_business_field_alias",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), index=True)
+    field_key: Mapped[str] = mapped_column(String(80), index=True)
+    level_type: Mapped[str] = mapped_column(String(20), default="personal", index=True)
+    level_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    alias: Mapped[str] = mapped_column(String(60), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class BusinessTagDefinition(Base):
+    """业务标签定义：系统标准标签（rule_json 描述真实计算规则）与企业自定义标签。
+
+    系统标签只描述「从真实业务数据算出来的状态」，不能被普通员工改规则；
+    企业标签是纯展示标记，勾选它不会改变任何业务表的状态字段。
+    """
+
+    __tablename__ = "business_tag_definitions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "module_key", "tag_key", name="uq_business_tag"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), default="", index=True)
+    tag_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    name: Mapped[str] = mapped_column(String(40), default="")
+    color: Mapped[str] = mapped_column(String(20), default="")
+    kind: Mapped[str] = mapped_column(String(10), default="custom", index=True)  # system / custom
+    rule_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    description: Mapped[str] = mapped_column(String(200), default="")
+    shared: Mapped[bool] = mapped_column(Boolean, default=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class BusinessTagAssignment(Base):
+    """标签分配：企业自定义标签挂在具体单据上，一条记录一个标签（可多条）。"""
+
+    __tablename__ = "business_tag_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "module_key", "biz_id", "tag_key", name="uq_business_tag_assignment"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), index=True)
+    biz_id: Mapped[int] = mapped_column(Integer, index=True)
+    tag_key: Mapped[str] = mapped_column(String(60), index=True)
+    assigned_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class BusinessViewConfig(Base):

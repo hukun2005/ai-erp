@@ -187,6 +187,29 @@ def _ensure_dynamic_view_columns(conn, tables: Set[str]) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_tenant_id ON users (tenant_id)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_department ON users (department)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_position ON users (position)"))
+    _ensure_field_center_columns(conn, tables)
+
+
+def _ensure_field_center_columns(conn, tables: Set[str]) -> None:
+    """字段与标签配置中心的增量列：老库升级只补列，不重建表、不动已有数据。"""
+    field_columns = _columns(conn, tables, "business_field_definitions")
+    if field_columns:
+        for name, ddl in (
+            ("business_object", "VARCHAR(60) DEFAULT ''"),
+            ("searchable", "BOOLEAN DEFAULT 0"),
+            ("is_custom_field", "BOOLEAN DEFAULT 0"),
+            ("is_required", "BOOLEAN DEFAULT 0"),
+            ("permission_code", "VARCHAR(60) DEFAULT ''"),
+            ("status", "VARCHAR(20) DEFAULT 'available'"),
+            ("unavailable_reason", "VARCHAR(200) DEFAULT ''"),
+        ):
+            if name not in field_columns:
+                conn.execute(
+                    text(f"ALTER TABLE business_field_definitions ADD COLUMN {name} {ddl}")
+                )
+    if "business_print_templates" in tables:
+        # 打印标题/分页等选项走 options_json，无需补列；保留占位以便后续扩展。
+        pass
 
 
 def _sqlite_db_path() -> Path | None:

@@ -194,6 +194,33 @@ def ai_draft(
     return result
 
 
+@router.get("/recommend", summary="岗位智能字段推荐（规则优先，AI 可选润色）")
+def recommend(
+    module_key: str = Query(...),
+    position: str = Query(""),
+    use_ai: bool = Query(False),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:config:view")),
+):
+    from ..services.view_config import recommend as recommend_service
+
+    try:
+        return recommend_service.recommend(db, user, module_key, position, use_ai)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/positions", summary="推荐可用的岗位选项")
+def positions(
+    user: User = Depends(require_perm("view:config:view")),
+):
+    from ..services.view_config import recommend as recommend_service
+
+    return {"items": recommend_service.position_options()}
+
+
 @router.get("/views/{view_id}/versions", summary="视图历史版本")
 def list_versions(
     view_id: int,

@@ -44,9 +44,11 @@ DEFAULT_OPTIONS = {
     "watermark": "",
     "font_size": 9,
     "company": "",
+    "title": "",
     "footer": "",
     "signs": DEFAULT_SIGNS,
     "show_barcode": True,
+    "show_tags": True,
     "logo": "",
 }
 PAPER_MM = {"A4": (210, 297), "A5": (148, 210)}
@@ -127,10 +129,12 @@ def _sanitize_options(payload: dict) -> dict:
         options["font_size"] = 9.0
     options["watermark"] = str(payload.get("watermark") or "")[:20]
     options["company"] = str(payload.get("company") or "")[:60]
+    options["title"] = str(payload.get("title") or "")[:60]
     options["footer"] = str(payload.get("footer") or "")[:300]
     signs = [str(item)[:20] for item in (payload.get("signs") or DEFAULT_SIGNS) if str(item).strip()]
     options["signs"] = signs[:6] or DEFAULT_SIGNS
     options["show_barcode"] = bool(payload.get("show_barcode", True))
+    options["show_tags"] = bool(payload.get("show_tags", True))
     options["logo"] = _safe_logo(payload.get("logo"))
     return options
 
@@ -526,11 +530,24 @@ def build_print_data(
         totals.append((f"{column['label']}合计", f"¥ {total:,.2f}", False))
 
     module = catalog.module_of(module_key)
+    record_tags = []
+    if merged_options.get("show_tags"):
+        try:
+            from .. import tags as tag_service
+
+            record_tags = tag_service.record_tags(db, user, module_key, record)
+        except Exception:  # noqa: BLE001 标签失败不影响打印主流程
+            record_tags = []
+    print_title = (
+        str(merged_options.get("title") or "").strip()
+        or f"{merged_options.get('company') or ''}{module['name']}打印单".strip()
+    )
     return {
         "module_key": module_key,
         "module_name": module["name"],
         "biz_id": biz_id,
-        "title": str(merged_options.get("company") or "") or f"{module['name']}",
+        "title": print_title,
+        "tags": record_tags,
         "doc_no": str(record.get("bom_no") or record.get("order_no") or record.get("sku") or ""),
         "header": header,
         "item_columns": item_columns,
@@ -587,10 +604,11 @@ def render_pdf(db: Session, user: User, payload: dict) -> tuple:
         barcode=options["show_barcode"],
     )
     spec = {
-        "title": f"{data['module_name']}打印",
+        "title": options.get("title") or f"{data['module_name']}打印",
         "doc_no": data["doc_no"],
         "company": options["company"],
-        "meta": [(item["label"], item["display"]) for item in data["header"]],
+        "meta": [(item["label"], item["display"]) for item in data["header"]]
+        + ([("标签", "、".join(tag["name"] for tag in data.get("tags") or []))] if data.get("tags") else []),
         "columns": [
             {
                 "key": column["key"],
@@ -618,6 +636,9 @@ def record_print(db: Session, user: User, data: dict, is_draft: Optional[bool] =
         "module_key": data["module_key"],
         "biz_id": data["biz_id"],
         "doc_no": data["doc_no"],
+        "title": data.get("title") or "",
+        "options": data.get("options") or {},
+        "tags": [tag["name"] for tag in data.get("tags") or []],
         "header": [
             {"field_key": item["field_key"], "label": item["label"], "display": item["display"]}
             for item in data["header"]

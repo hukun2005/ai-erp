@@ -2,10 +2,12 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  businessTagApi,
   fieldRegistryApi,
   printCenterApi,
   viewConfigApi,
 } from '../api'
+import FieldConfigurator from '../components/FieldConfigurator.vue'
 
 const tab = ref('fields')
 const modules = ref([])
@@ -68,6 +70,12 @@ const aiKind = ref('view')
 const aiDraft = ref(null)
 const aiNotes = ref([])
 const aiBusy = ref(false)
+const pendingFields = ref([])
+const tags = ref([])
+const tagBusy = ref(false)
+const aliasLevel = ref('personal')
+const aliasDraft = reactive({})
+const aliasLevelKey = ref('')
 
 const headerFields = computed(() => fields.value.filter((field) => field.scope === 'header'))
 const itemFields = computed(() => fields.value.filter((field) => field.scope === 'item'))
@@ -112,8 +120,102 @@ async function refreshAll() {
     await loadFields()
     await loadViews()
     await loadPermissions()
+    await loadPending()
+    await loadTags()
   } finally {
     loading.value = false
+  }
+}
+
+async function loadPending() {
+  try {
+    const data = await fieldRegistryApi.pending({ module_key: moduleKey.value })
+    pendingFields.value = data.items || []
+  } catch (error) {
+    pendingFields.value = []
+  }
+}
+
+async function loadTags() {
+  try {
+    const data = await businessTagApi.list({ module_key: moduleKey.value })
+    tags.value = data.items || []
+  } catch (error) {
+    tags.value = []
+  }
+}
+
+async function createTag() {
+  const name = await ElMessageBox.prompt('标签名称，例如：重点客户 / 急单', '新建企业标签', {
+    inputPattern: /\S+/,
+    inputErrorMessage: '名称不能为空',
+  }).catch(() => null)
+  if (!name) return
+  tagBusy.value = true
+  try {
+    await businessTagApi.create({
+      module_key: moduleKey.value,
+      name: name.value,
+      color: '#409eff',
+      shared: true,
+    })
+    ElMessage.success('标签已创建')
+    await loadTags()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '创建失败：需要企业授权')
+  } finally {
+    tagBusy.value = false
+  }
+}
+
+async function toggleTag(row) {
+  try {
+    await businessTagApi.update(row.id, { enabled: !row.enabled })
+    await loadTags()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '系统标准标签不能修改')
+  }
+}
+
+async function saveAliasRow(field) {
+  const value = (aliasDraft[field.field_key] || '').trim()
+  try {
+    await fieldRegistryApi.saveAlias({
+      module_key: moduleKey.value,
+      field_key: field.field_key,
+      level_type: aliasLevel.value,
+      level_key: aliasLevelKey.value,
+      alias: value,
+    })
+    ElMessage.success(value ? '显示名称已保存' : '已恢复系统名称')
+    await loadFields()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '保存失败：当前角色无此层级权限')
+  }
+}
+
+async function onDesignerSave(payload) {
+  try {
+    const saved = await viewConfigApi.create({
+      module_key: moduleKey.value,
+      level_type: payload.level_type,
+      level_key: payload.level_key,
+      name: payload.name,
+      columns: {
+        columns: payload.columns,
+        hidden: payload.hidden,
+        widths: payload.widths,
+        fixed: payload.fixed,
+        align: payload.align,
+      },
+      sorts: payload.sorts,
+      is_default: true,
+    })
+    ElMessage.success('视图已保存')
+    await loadViews()
+    viewForm.id = saved.id
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '保存失败：请检查层级权限')
   }
 }
 
@@ -433,6 +535,97 @@ onMounted(async () => {
             <el-table-column label="启用" width="80" align="center">
               <template #default="{ row }">
                 <el-switch :model-value="row.enabled" @change="(value) => toggleField(row, value)" />
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="pendingFields.length" class="pending-box">
+            <div class="hint">
+              待接入字段（{{ pendingFields.length }}）：数据库里没有真实来源，界面不展示、接口不返回，避免出现永远为空或编造的数据。
+            </div>
+            <el-table :data="pendingFields" size="small">
+              <el-table-column prop="label" label="字段" width="150" />
+              <el-table-column prop="field_key" label="编码" width="180" />
+              <el-table-column prop="unavailable_reason" label="不可用原因" min-width="280" />
+            </el-table>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="字段配置器" name="designer">
+          <FieldConfigurator
+            :module-key="moduleKey"
+            :module-name="modules.find((item) => item.key === moduleKey)?.name || moduleKey"
+            :initial-columns="viewForm.columns"
+            :show-level="true"
+            @save="onDesignerSave"
+          />
+        </el-tab-pane>
+
+        <el-tab-pane label="标签管理" name="tags">
+          <div class="hint">
+            系统标准标签按真实业务数据自动计算（订单状态、出入库数量、应收余额、库存与安全库存等），
+            不能手工勾选；企业标签只做展示标记，不改变任何单据状态。
+          </div>
+          <el-button type="primary" size="small" :loading="tagBusy" @click="createTag">新建企业标签</el-button>
+          <el-table :data="tags" size="small" style="margin-top: 12px">
+            <el-table-column label="标签" width="160">
+              <template #default="{ row }">
+                <el-tag :color="row.color" effect="dark" size="small">{{ row.name }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="tag_key" label="编码" width="170" />
+            <el-table-column label="类型" width="100">
+              <template #default="{ row }">
+                <el-tag :type="row.kind === 'system' ? 'info' : 'success'" size="small">
+                  {{ row.kind === 'system' ? '系统标准' : '企业自定义' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="description" label="说明" min-width="240" />
+            <el-table-column label="启用" width="90" align="center">
+              <template #default="{ row }">
+                <el-switch
+                  :model-value="row.enabled"
+                  :disabled="row.kind === 'system'"
+                  @change="() => toggleTag(row)"
+                />
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="字段显示名称" name="aliases">
+          <div class="hint">
+            改名只影响显示文案，字段编码、数据来源与权限完全不变；敏感字段改名后仍然按原字段判权。
+          </div>
+          <el-form inline size="small" style="margin-bottom: 10px">
+            <el-form-item label="生效层级">
+              <el-select v-model="aliasLevel" style="width: 160px">
+                <el-option label="仅自己（个人）" value="personal" />
+                <el-option label="本岗位" value="position" />
+                <el-option label="本部门" value="department" />
+                <el-option label="全企业" value="enterprise" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="aliasLevel === 'department' || aliasLevel === 'position'" label="名称">
+              <el-input v-model="aliasLevelKey" placeholder="部门/岗位名称" style="width: 180px" />
+            </el-form-item>
+          </el-form>
+          <el-table :data="fields.filter((item) => item.scope === 'header')" size="small">
+            <el-table-column prop="field_key" label="字段编码" width="190" />
+            <el-table-column prop="default_label" label="系统名称" width="160" />
+            <el-table-column prop="label" label="当前显示" width="170" />
+            <el-table-column label="设为" width="220">
+              <template #default="{ row }">
+                <el-input
+                  v-model="aliasDraft[row.field_key]"
+                  size="small"
+                  placeholder="留空恢复默认"
+                  @keyup.enter="saveAliasRow(row)"
+                >
+                  <template #append>
+                    <el-button @click="saveAliasRow(row)">保存</el-button>
+                  </template>
+                </el-input>
               </template>
             </el-table-column>
           </el-table>
@@ -786,6 +979,11 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--text-muted);
   margin-bottom: 10px;
+}
+.pending-box {
+  margin-top: 16px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 12px;
 }
 .form-box {
   margin-bottom: 14px;

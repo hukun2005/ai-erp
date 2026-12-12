@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { dynamicViewApi, fieldRegistryApi, viewConfigApi } from '../api'
+import { dynamicViewApi, viewConfigApi } from '../api'
+import FieldConfigurator from './FieldConfigurator.vue'
 import PrintConfigDialog from './PrintConfigDialog.vue'
 
 const props = defineProps({
@@ -14,13 +15,14 @@ const rows = ref([])
 const total = ref(0)
 const page = ref(1)
 const keyword = ref('')
+const tagFilter = ref('')
+const tagOptions = ref([])
 const view = ref({ columns: [], detail_groups: [], layers: [], locked_fields: [], sorts: [] })
 const activeViewId = ref(null)
 const views = ref([])
-const fields = ref([])
 const drawer = ref(false)
-const draft = reactive({ columns: [], hidden: [], widths: {}, sorts: [] })
 const saving = ref(false)
+const exporting = ref(false)
 
 const detailVisible = ref(false)
 const detail = ref(null)
@@ -29,6 +31,9 @@ const printTarget = ref({ id: null, no: '' })
 
 const columnCount = computed(() => view.value.columns?.length || 0)
 const itemColumns = computed(() => detail.value?.item_columns || [])
+const filterableTags = computed(() =>
+  (tagOptions.value || []).filter((tag) => tag.enabled !== false),
+)
 
 async function load() {
   loading.value = true
@@ -38,13 +43,16 @@ async function load() {
       page: page.value,
       page_size: props.pageSize,
       view_id: activeViewId.value || undefined,
+      tag: tagFilter.value || undefined,
     })
     rows.value = data.rows
     total.value = data.total
     view.value = data.view
+    tagOptions.value = data.tag_options || []
   } catch (error) {
-    // 动态视图不可用时提示，但不影响页面其他功能
-    ElMessage.warning('动态视图暂不可用，请稍后重试')
+    if (error?.response?.status !== 404) {
+      ElMessage.warning('动态视图暂不可用，请稍后重试')
+    }
   } finally {
     loading.value = false
   }
@@ -70,105 +78,49 @@ function search() {
   load()
 }
 
-async function openDrawer() {
-  const data = await fieldRegistryApi.fields({ module_key: props.moduleKey })
-  fields.value = data.fields
-  draft.columns = view.value.columns.map((column) => column.field_key)
-  draft.hidden = fields.value
-    .filter((field) => field.listable && !draft.columns.includes(field.field_key))
-    .map((field) => field.field_key)
-  draft.widths = Object.fromEntries(view.value.columns.map((column) => [column.field_key, column.width]))
-  draft.sorts = (view.value.sorts || []).map((item) => ({ ...item }))
+function openDrawer() {
   drawer.value = true
 }
 
-function toggleColumn(field, checked) {
-  if (checked) {
-    if (!draft.columns.includes(field.field_key)) draft.columns.push(field.field_key)
-    draft.hidden = draft.hidden.filter((key) => key !== field.field_key)
-  } else {
-    if ((view.value.locked_fields || []).includes(field.field_key)) {
-      ElMessage.warning('该字段已被企业锁定，不能隐藏')
-      return
-    }
-    draft.columns = draft.columns.filter((key) => key !== field.field_key)
-    if (!draft.hidden.includes(field.field_key)) draft.hidden.push(field.field_key)
-  }
-}
-
-function move(index, offset) {
-  const target = index + offset
-  if (target < 0 || target >= draft.columns.length) return
-  const next = draft.columns.slice()
-  ;[next[index], next[target]] = [next[target], next[index]]
-  draft.columns = next
-}
-
-function addSort() {
-  const candidate = fields.value.find((field) => field.sortable)
-  if (!candidate) return
-  draft.sorts.push({ field: candidate.field_key, order: 'desc' })
-}
-
-function removeSort(index) {
-  draft.sorts.splice(index, 1)
-}
-
-function fieldLabel(key) {
-  const hit = fields.value.find((field) => field.field_key === key)
-  return hit ? hit.label : key
-}
-
-const sortableFields = computed(() => fields.value.filter((field) => field.sortable))
-
-async function saveView() {
-  if (!draft.columns.length) {
-    ElMessage.warning('请至少保留一个字段')
-    return
-  }
-  const name = await ElMessageBox.prompt('给这个视图起个名字', '保存个人视图', {
-    inputValue: '我的 ' + (view.value.module_name || '') + ' 视图',
-    inputPattern: /\S+/,
-    inputErrorMessage: '名称不能为空',
-  }).catch(() => null)
-  if (!name) return
+async function onSaveView(payload) {
   saving.value = true
   try {
-    const payload = {
+    const saved = await viewConfigApi.create({
       module_key: props.moduleKey,
-      level_type: 'personal',
-      name: name.value,
+      level_type: payload.level_type || 'personal',
+      level_key: payload.level_key || '',
+      name: payload.name,
       columns: {
-        columns: draft.columns,
-        hidden: draft.hidden,
-        widths: Object.fromEntries(
-          draft.columns
-            .filter((key) => draft.widths[key])
-            .map((key) => [key, Number(draft.widths[key])]),
-        ),
+        columns: payload.columns,
+        hidden: payload.hidden,
+        widths: payload.widths,
+        fixed: payload.fixed,
+        align: payload.align,
       },
-      detail: view.value.detail_groups?.length
-        ? { groups: view.value.detail_groups.map((group) => ({ ...group })) }
-        : {},
-      sorts: draft.sorts.filter((item) => item.field),
+      sorts: payload.sorts,
       is_default: true,
-    }
-    const saved = await viewConfigApi.create(payload)
+    })
     ElMessage.success('视图已保存并设为默认')
     drawer.value = false
     await loadViews()
     await switchView(saved.id)
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.detail || '保存失败，请检查权限')
   } finally {
     saving.value = false
   }
 }
 
 async function restoreDefault() {
-  await ElMessageBox.confirm('恢复默认后，个人默认视图将被取消，回到上级继承的字段配置。', '恢复默认', {
-    type: 'warning',
-  }).catch(() => null)
+  const confirmed = await ElMessageBox.confirm(
+    '恢复默认后，个人默认视图将被取消，回到上级继承的字段配置。',
+    '恢复默认',
+    { type: 'warning' },
+  ).catch(() => null)
+  if (!confirmed) return
   await viewConfigApi.restore(props.moduleKey)
   activeViewId.value = null
+  tagFilter.value = ''
   ElMessage.success('已恢复默认视图')
   await load()
 }
@@ -188,6 +140,27 @@ function openPrint(row) {
   printVisible.value = true
 }
 
+async function exportRows() {
+  exporting.value = true
+  try {
+    const blob = await dynamicViewApi.exportXlsx(props.moduleKey, {
+      keyword: keyword.value,
+      view_id: activeViewId.value || undefined,
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${view.value.module_name || props.moduleKey}.xlsx`
+    link.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('已按字段导出权限导出')
+  } catch (error) {
+    ElMessage.error('导出失败：当前角色没有可导出字段或权限不足')
+  } finally {
+    exporting.value = false
+  }
+}
+
 onMounted(async () => {
   await load()
   loadViews()
@@ -203,11 +176,19 @@ defineExpose({ load, restoreDefault })
         v-model="keyword"
         placeholder="搜索"
         clearable
-        style="width: 220px"
+        style="width: 200px"
         @keyup.enter="search"
         @clear="search"
       />
       <el-button @click="search">查询</el-button>
+      <el-select v-model="tagFilter" placeholder="按标签筛选" clearable style="width: 170px" @change="search">
+        <el-option
+          v-for="tag in filterableTags"
+          :key="tag.tag_key"
+          :label="`${tag.name}${tag.kind === 'system' ? '（系统）' : ''}`"
+          :value="tag.tag_key"
+        />
+      </el-select>
       <el-select
         :model-value="activeViewId"
         placeholder="切换视图"
@@ -224,6 +205,7 @@ defineExpose({ load, restoreDefault })
         />
       </el-select>
       <el-button @click="openDrawer">自定义显示（{{ columnCount }} 列）</el-button>
+      <el-button :loading="exporting" @click="exportRows">导出</el-button>
       <el-button @click="restoreDefault">恢复默认</el-button>
     </div>
 
@@ -234,10 +216,26 @@ defineExpose({ load, restoreDefault })
         :label="column.label"
         :width="column.width || undefined"
         :min-width="column.width ? undefined : 130"
+        :fixed="column.fixed || false"
+        :align="column.align || 'left'"
         show-overflow-tooltip
       >
         <template #default="{ row }">
           <span>{{ row.cells[column.field_key] ?? '' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="标签" width="180">
+        <template #default="{ row }">
+          <el-tag
+            v-for="tag in row.tags || []"
+            :key="tag.tag_key"
+            size="small"
+            :color="tag.color"
+            effect="dark"
+            style="margin: 2px 4px 2px 0"
+          >
+            {{ tag.name }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="230" fixed="right">
@@ -259,78 +257,36 @@ defineExpose({ load, restoreDefault })
       />
     </div>
 
-    <el-drawer v-model="drawer" title="自定义显示" size="560px">
-      <div class="hint">只显示你有权限查看的字段；企业锁定的字段不能隐藏。</div>
-      <div class="cols">
-        <div v-for="field in fields.filter((f) => f.listable)" :key="field.field_key" class="col-row">
-          <el-checkbox
-            :model-value="draft.columns.includes(field.field_key)"
-            @change="(value) => toggleColumn(field, value)"
-          >
-            {{ field.label }}
-            <el-tag v-if="field.sensitive" size="small" type="warning" style="margin-left: 6px">敏感</el-tag>
-            <el-tag
-              v-if="(view.locked_fields || []).includes(field.field_key)"
-              size="small"
-              type="info"
-              style="margin-left: 6px"
-              >已锁定</el-tag
-            >
-          </el-checkbox>
-          <div class="col-ops">
-            <el-input-number
-              v-model="draft.widths[field.field_key]"
-              :min="60"
-              :max="600"
-              :step="10"
-              size="small"
-              :controls="false"
-              style="width: 76px"
-            />
-            <el-button
-              link
-              :disabled="!draft.columns.includes(field.field_key)"
-              @click="move(draft.columns.indexOf(field.field_key), -1)"
-              >上移</el-button
-            >
-            <el-button
-              link
-              :disabled="!draft.columns.includes(field.field_key)"
-              @click="move(draft.columns.indexOf(field.field_key), 1)"
-              >下移</el-button
-            >
-          </div>
-        </div>
-      </div>
-
-      <div class="sort-box">
-        <div class="hint">默认排序（可多字段，按顺序生效）</div>
-        <div v-for="(item, index) in draft.sorts" :key="index" class="sort-row">
-          <el-select v-model="item.field" filterable style="width: 220px">
-            <el-option
-              v-for="field in sortableFields"
-              :key="field.field_key"
-              :label="field.label"
-              :value="field.field_key"
-            />
-          </el-select>
-          <el-select v-model="item.order" style="width: 100px">
-            <el-option label="升序" value="asc" />
-            <el-option label="降序" value="desc" />
-          </el-select>
-          <el-button link type="danger" @click="removeSort(index)">移除</el-button>
-        </div>
-        <el-button link type="primary" @click="addSort">+ 添加排序字段</el-button>
-      </div>
-
-      <template #footer>
-        <el-button @click="drawer = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveView">保存为我的视图</el-button>
-      </template>
+    <el-drawer v-model="drawer" title="自定义显示" size="1180px">
+      <FieldConfigurator
+        v-if="drawer"
+        :module-key="moduleKey"
+        :module-name="view.module_name"
+        :initial-columns="view.columns.map((column) => column.field_key)"
+        :initial-widths="Object.fromEntries(view.columns.map((column) => [column.field_key, column.width]))"
+        :initial-fixed="Object.fromEntries(view.columns.filter((c) => c.fixed).map((c) => [c.field_key, c.fixed]))"
+        :initial-align="Object.fromEntries(view.columns.map((c) => [c.field_key, c.align]))"
+        :initial-sorts="view.sorts || []"
+        :locked-fields="view.locked_fields || []"
+        :show-level="false"
+        @save="onSaveView"
+        @cancel="drawer = false"
+      />
     </el-drawer>
 
-    <el-drawer v-model="detailVisible" :title="detail?.title || '详情'" size="620px">
+    <el-drawer v-model="detailVisible" :title="detail?.title || '详情'" size="640px">
       <div v-if="detail">
+        <div v-if="detail.tags?.length" class="detail-tags">
+          <el-tag
+            v-for="tag in detail.tags"
+            :key="tag.tag_key"
+            size="small"
+            :color="tag.color"
+            effect="dark"
+          >
+            {{ tag.name }}
+          </el-tag>
+        </div>
         <div v-for="group in detail.groups" :key="group.key" class="detail-group">
           <div class="group-name">{{ group.name }}</div>
           <div class="group-fields">
@@ -376,31 +332,10 @@ defineExpose({ load, restoreDefault })
   display: flex;
   justify-content: flex-end;
 }
-.hint {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 10px;
-}
-.col-row {
+.detail-tags {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 4px 0;
-  border-bottom: 1px dashed var(--border-color);
-}
-.col-ops {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.sort-box {
-  margin-top: 18px;
-}
-.sort-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin-bottom: 14px;
 }
 .detail-group {
   margin-bottom: 18px;

@@ -884,6 +884,9 @@ export const fieldRegistryApi = {
   permissions: (params) => http.get('/field-registry/permissions', { params }),
   savePermission: (data) => http.put('/field-registry/permissions', data),
   removePermission: (id) => http.delete(`/field-registry/permissions/${id}`),
+  pending: (params) => http.get('/field-registry/pending', { params }),
+  aliases: (params) => http.get('/field-registry/aliases', { params }),
+  saveAlias: (data) => http.put('/field-registry/aliases', data),
 }
 
 export const viewConfigApi = {
@@ -899,11 +902,25 @@ export const viewConfigApi = {
   versions: (id) => http.get(`/view-config/views/${id}/versions`),
   restoreVersion: (versionId) => http.post(`/view-config/versions/${versionId}/restore`),
   aiDraft: (data) => http.post('/view-config/ai/draft', data),
+  recommend: (params) => http.get('/view-config/recommend', { params }),
+  positions: () => http.get('/view-config/positions'),
+}
+
+export const businessTagApi = {
+  list: (params) => http.get('/business-tags', { params }),
+  create: (data) => http.post('/business-tags', data),
+  update: (id, data) => http.put(`/business-tags/${id}`, data),
+  remove: (id) => http.delete(`/business-tags/${id}`),
+  assign: (data) => http.post('/business-tags/assign', data),
+  unassign: (data) => http.post('/business-tags/unassign', data),
 }
 
 export const dynamicViewApi = {
   rows: (moduleKey, params) => http.get(`/dynamic-view/${moduleKey}`, { params }),
   detail: (moduleKey, id, params) => http.get(`/dynamic-view/${moduleKey}/${id}`, { params }),
+  preview: (moduleKey, params) => http.get(`/dynamic-view/${moduleKey}/preview`, { params }),
+  exportXlsx: (moduleKey, params) =>
+    http.get(`/dynamic-view/${moduleKey}/export`, { params, responseType: 'blob' }),
 }
 
 export const printCenterApi = {

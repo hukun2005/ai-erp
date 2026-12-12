@@ -31,17 +31,34 @@ const options = reactive({
   font_size: 9,
   watermark: '',
   company: '',
+  title: '',
   footer: '',
   signs: '制单,审核,客户签收',
   show_barcode: true,
+  show_tags: true,
   logo: '',
 })
 
 const selected = reactive({ header: [], items: [] })
+const fieldSearch = ref('')
 
-const headerFields = computed(() => fields.value.filter((field) => field.scope === 'header'))
-const itemFields = computed(() => fields.value.filter((field) => field.scope === 'item'))
-const hasItemScope = computed(() => itemFields.value.length > 0)
+const _match = (field) => {
+  const term = fieldSearch.value.trim().toLowerCase()
+  if (!term) return true
+  return (
+    field.label.toLowerCase().includes(term) ||
+    field.field_key.toLowerCase().includes(term)
+  )
+}
+const headerFields = computed(() =>
+  fields.value.filter((field) => field.scope === 'header' && _match(field)),
+)
+const itemFields = computed(() =>
+  fields.value.filter((field) => field.scope === 'item' && _match(field)),
+)
+const hasItemScope = computed(() =>
+  fields.value.some((field) => field.scope === 'item'),
+)
 
 function applyTemplate(template) {
   if (!template) return
@@ -279,10 +296,33 @@ watch(
             </el-form-item>
           </el-col>
         </el-row>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="打印标题">
+              <el-input v-model="options.title" placeholder="选填，例如：车间领料单" maxlength="60" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="打印标签">
+              <el-switch v-model="options.show_tags" active-text="附带业务标签" />
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-form-item label="页脚">
           <el-input v-model="options.footer" placeholder="选填，打印在明细下方" />
         </el-form-item>
       </el-form>
+
+      <div class="field-search">
+        <el-input
+          v-model="fieldSearch"
+          placeholder="搜索打印字段（名称或编码）"
+          clearable
+          size="small"
+          style="width: 260px"
+        />
+        <span class="hint">明细表格按纸张自动分页，字段按上面的顺序打印</span>
+      </div>
 
       <div class="field-panels">
         <div class="panel">
@@ -331,6 +371,13 @@ watch(
   grid-template-columns: 1fr 1fr;
   gap: 14px;
   margin-top: 6px;
+}
+.field-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 .panel {
   border: 1px solid var(--border-color);
