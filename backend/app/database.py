@@ -168,6 +168,50 @@ def _ensure_autonomous_columns(conn, tables: Set[str]) -> None:
     )
 
 
+def _ensure_dynamic_view_columns(conn, tables: Set[str]) -> None:
+    """动态视图四级配置依赖的归属列：租户、部门、岗位。
+
+    系统目前是单租户部署，缺省统一为 default；部门/岗位用文本名作为配置键，
+    不新建完整组织架构模块，避免与既有权限体系重复。
+    """
+    columns = _columns(conn, tables, "users")
+    if not columns:
+        return
+    for name, ddl in (
+        ("tenant_id", "VARCHAR(40) DEFAULT 'default'"),
+        ("department", "VARCHAR(60) DEFAULT ''"),
+        ("position", "VARCHAR(60) DEFAULT ''"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_tenant_id ON users (tenant_id)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_department ON users (department)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_position ON users (position)"))
+    _ensure_field_center_columns(conn, tables)
+
+
+def _ensure_field_center_columns(conn, tables: Set[str]) -> None:
+    """字段与标签配置中心的增量列：老库升级只补列，不重建表、不动已有数据。"""
+    field_columns = _columns(conn, tables, "business_field_definitions")
+    if field_columns:
+        for name, ddl in (
+            ("business_object", "VARCHAR(60) DEFAULT ''"),
+            ("searchable", "BOOLEAN DEFAULT 0"),
+            ("is_custom_field", "BOOLEAN DEFAULT 0"),
+            ("is_required", "BOOLEAN DEFAULT 0"),
+            ("permission_code", "VARCHAR(60) DEFAULT ''"),
+            ("status", "VARCHAR(20) DEFAULT 'available'"),
+            ("unavailable_reason", "VARCHAR(200) DEFAULT ''"),
+        ):
+            if name not in field_columns:
+                conn.execute(
+                    text(f"ALTER TABLE business_field_definitions ADD COLUMN {name} {ddl}")
+                )
+    if "business_print_templates" in tables:
+        # 打印标题/分页等选项走 options_json，无需补列；保留占位以便后续扩展。
+        pass
+
+
 def _sqlite_db_path() -> Path | None:
     """取当前 SQLite 数据库文件路径；非 SQLite 或内存库返回 None。"""
     url = settings.DATABASE_URL
@@ -229,6 +273,7 @@ def ensure_schema(target_engine=None) -> None:
         tables = set(inspect(conn).get_table_names())
         _ensure_inventory_columns(conn, tables)
         _ensure_autonomous_columns(conn, tables)
+        _ensure_dynamic_view_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

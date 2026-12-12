@@ -10,6 +10,7 @@ from ..database import get_db
 from ..deps import require_perm
 from ..models import BillOfMaterials, BomItem, Product, ProductionOrder, User
 from ..schemas import BomIn
+from ..services.field_registry import service as field_service
 from ..services.product_type import ensure_product_type
 from ..utils import gen_order_no
 
@@ -78,7 +79,7 @@ def list_boms(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
-    _: User = Depends(require_perm("bom:view")),
+    user: User = Depends(require_perm("bom:view")),
 ):
     stmt = select(BillOfMaterials).join(Product, Product.id == BillOfMaterials.product_id)
     if keyword:
@@ -92,14 +93,19 @@ def list_boms(
     rows = db.scalars(
         stmt.order_by(BillOfMaterials.id.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
-    return {"total": total, "items": [serialize_bom(row) for row in rows]}
+    return {
+        "total": total,
+        "items": [
+            field_service.narrow_record(db, user, "bom", serialize_bom(row)) for row in rows
+        ],
+    }
 
 
 @router.get("/active/{product_id}", summary="成品当前启用的 BOM")
 def active_bom_for(
     product_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_perm("bom:view")),
+    user: User = Depends(require_perm("bom:view")),
 ):
     bom = db.scalar(
         select(BillOfMaterials)
@@ -107,12 +113,16 @@ def active_bom_for(
         .where(BillOfMaterials.status == "active")
         .order_by(BillOfMaterials.id.desc())
     )
-    return serialize_bom(bom) if bom else None
+    return field_service.narrow_record(db, user, "bom", serialize_bom(bom)) if bom else None
 
 
 @router.get("/{bom_id}", summary="BOM 详情")
-def get_bom(bom_id: int, db: Session = Depends(get_db), _: User = Depends(require_perm("bom:view"))):
-    return serialize_bom(_get(db, bom_id))
+def get_bom(
+    bom_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("bom:view")),
+):
+    return field_service.narrow_record(db, user, "bom", serialize_bom(_get(db, bom_id)))
 
 
 @router.post("", summary="新建 BOM", dependencies=[Depends(require_perm("bom:manage"))])

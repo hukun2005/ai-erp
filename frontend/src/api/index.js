@@ -872,3 +872,69 @@ export const systemSettingsApi = {
   get: () => http.get('/settings'),
   save: (data) => http.put('/settings', data),
 }
+
+// ── 企业级动态业务视图与打印配置中心 ─────────────────────────
+export const fieldRegistryApi = {
+  modules: () => http.get('/field-registry/modules'),
+  fields: (params) => http.get('/field-registry/fields', { params }),
+  updateField: (moduleKey, fieldKey, data) =>
+    http.put(`/field-registry/fields/${moduleKey}/${fieldKey}`, data),
+  sync: () => http.post('/field-registry/sync'),
+  versions: (params) => http.get('/field-registry/versions', { params }),
+  permissions: (params) => http.get('/field-registry/permissions', { params }),
+  savePermission: (data) => http.put('/field-registry/permissions', data),
+  removePermission: (id) => http.delete(`/field-registry/permissions/${id}`),
+  pending: (params) => http.get('/field-registry/pending', { params }),
+  aliases: (params) => http.get('/field-registry/aliases', { params }),
+  saveAlias: (data) => http.put('/field-registry/aliases', data),
+}
+
+export const viewConfigApi = {
+  modules: () => http.get('/view-config/modules'),
+  effective: (params) => http.get('/view-config/effective', { params }),
+  views: (params) => http.get('/view-config/views', { params }),
+  create: (data) => http.post('/view-config/views', data),
+  update: (id, data) => http.put(`/view-config/views/${id}`, data),
+  remove: (id) => http.delete(`/view-config/views/${id}`),
+  duplicate: (id, data = {}) => http.post(`/view-config/views/${id}/duplicate`, data),
+  setDefault: (id) => http.post(`/view-config/views/${id}/default`),
+  restore: (moduleKey) => http.post('/view-config/restore', null, { params: { module_key: moduleKey } }),
+  versions: (id) => http.get(`/view-config/views/${id}/versions`),
+  restoreVersion: (versionId) => http.post(`/view-config/versions/${versionId}/restore`),
+  aiDraft: (data) => http.post('/view-config/ai/draft', data),
+  recommend: (params) => http.get('/view-config/recommend', { params }),
+  positions: () => http.get('/view-config/positions'),
+}
+
+export const businessTagApi = {
+  list: (params) => http.get('/business-tags', { params }),
+  create: (data) => http.post('/business-tags', data),
+  update: (id, data) => http.put(`/business-tags/${id}`, data),
+  remove: (id) => http.delete(`/business-tags/${id}`),
+  assign: (data) => http.post('/business-tags/assign', data),
+  unassign: (data) => http.post('/business-tags/unassign', data),
+}
+
+export const dynamicViewApi = {
+  rows: (moduleKey, params) => http.get(`/dynamic-view/${moduleKey}`, { params }),
+  detail: (moduleKey, id, params) => http.get(`/dynamic-view/${moduleKey}/${id}`, { params }),
+  preview: (moduleKey, params) => http.get(`/dynamic-view/${moduleKey}/preview`, { params }),
+  exportXlsx: (moduleKey, params) =>
+    http.get(`/dynamic-view/${moduleKey}/export`, { params, responseType: 'blob' }),
+}
+
+export const printCenterApi = {
+  templates: (params) => http.get('/print-center/templates', { params }),
+  createTemplate: (data) => http.post('/print-center/templates', data),
+  updateTemplate: (id, data) => http.put(`/print-center/templates/${id}`, data),
+  removeTemplate: (id) => http.delete(`/print-center/templates/${id}`),
+  duplicateTemplate: (id, data = {}) => http.post(`/print-center/templates/${id}/duplicate`, data),
+  setDefaultTemplate: (id) => http.post(`/print-center/templates/${id}/default`),
+  templateVersions: (id) => http.get(`/print-center/templates/${id}/versions`),
+  restoreTemplateVersion: (versionId) => http.post(`/print-center/versions/${versionId}/restore`),
+  data: (params) => http.get('/print-center/data', { params }),
+  pdf: (payload) => http.post('/print-center/pdf', payload, { responseType: 'blob' }),
+  history: (params) => http.get('/print-center/history', { params }),
+  historyDetail: (id) => http.get(`/print-center/history/${id}`),
+}
+

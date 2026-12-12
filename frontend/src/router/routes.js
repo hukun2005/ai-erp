@@ -547,6 +547,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'view-config',
+    name: 'view-config',
+    component: () => import('../views/ViewConfigCenter.vue'),
+    meta: {
+      title: '个性化与显示配置',
+      icon: 'SetUp',
+      perm: 'view:config:view',
+      group: '系统',
+      desc: '四级视图、字段权限与独立打印模板',
+    },
+  },
+  {
     path: 'templates',
     name: 'templates',
     component: () => import('../views/Template.vue'),

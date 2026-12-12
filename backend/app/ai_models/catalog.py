@@ -302,6 +302,15 @@ TASKS: List[dict] = [
         "allow_fallback": False,
         "timeout": 60.0,
     },
+    {
+        "task_key": "ai.view.config",
+        "label": "视图与打印模板草稿",
+        "description": "把自然语言需求转成页面视图/打印模板草稿，只选已授权字段且不直接写库",
+        "capability": "structured_output",
+        "allow_tools": False,
+        "allow_fallback": False,
+        "timeout": 60.0,
+    },
 ]
 
 TASK_MAP: Dict[str, dict] = {item["task_key"]: item for item in TASKS}

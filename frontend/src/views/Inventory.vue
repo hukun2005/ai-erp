@@ -1,5 +1,13 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import DynamicTableView from '../components/DynamicTableView.vue'
+
+// 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
+const dynMode = ref(localStorage.getItem('dyn-mode:inventory') === '1')
+function toggleDynMode() {
+  dynMode.value = !dynMode.value
+  localStorage.setItem('dyn-mode:inventory', dynMode.value ? '1' : '0')
+}
 import { useRouteKeyword } from '../utils/routeQuery'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -408,6 +416,13 @@ onMounted(refreshAll)
 
 <template>
   <div class="page">
+    <div style="margin-bottom: 12px">
+      <el-button size="small" @click="toggleDynMode">
+        {{ dynMode ? '切换到经典视图' : '切换到动态字段视图' }}
+      </el-button>
+    </div>
+    <DynamicTableView v-if="dynMode" module-key="inventory" />
+    <div v-show="!dynMode">
     <div class="page-header">
       <div>
         <h1 class="page-title">库存管理</h1>
@@ -815,6 +830,7 @@ onMounted(refreshAll)
     >
       <StockDetailPanel v-if="detailProductId" :product-id="detailProductId" />
     </el-drawer>
+  </div>
   </div>
 </template>
 
