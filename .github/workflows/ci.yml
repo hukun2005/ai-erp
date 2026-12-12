@@ -38,8 +38,8 @@ jobs:
   backend-win7:
     name: 后端测试（Python 3.8 / Win7 兼容）
     runs-on: windows-2022
-    # Windows runner 上 3.8 全量套件比 Linux 慢约一倍，40 分钟会在测试中途被强制取消
-    timeout-minutes: 75
+    # Windows runner 上单进程跑全量约 2.5 小时；并行后仍需预留充足余量
+    timeout-minutes: 100
     env:
       SCHEDULER_ENABLED: "0"
       JWT_SECRET: ci-test-secret
@@ -63,7 +63,8 @@ jobs:
         run: python scripts/check_py38_compat.py --verbose
       - name: 运行测试
         working-directory: backend
-        run: python -m pytest -q
+        # 单进程在 Windows runner 上跑全量约需 2.5 小时；按文件分组并行，保持用例隔离
+        run: python -m pytest -q -n 4 --dist loadfile
 
   frontend-win7:
     name: 前端构建（Win7 / Chromium 108）
