@@ -36,10 +36,11 @@ jobs:
         run: python -m pytest -q
 
   backend-win7:
-    name: 后端测试（Python 3.8 / Win7 兼容）
+    name: 后端测试（Python 3.8 / Win7 兼容关键路径）
     runs-on: windows-2022
-    # Windows runner 上单进程跑全量约 2.5 小时；并行后仍需预留充足余量
-    timeout-minutes: 100
+    # 该 runner 上单进程全量套件约需 2.5 小时以上（每个用例建库约 30 秒），
+    # 因此这里只跑 3.8 静态检查与关键路径用例；全量套件由 Linux job 覆盖。
+    timeout-minutes: 60
     env:
       SCHEDULER_ENABLED: "0"
       JWT_SECRET: ci-test-secret
@@ -63,8 +64,15 @@ jobs:
         run: python scripts/check_py38_compat.py --verbose
       - name: 运行测试
         working-directory: backend
-        # 单进程在 Windows runner 上跑全量约需 2.5 小时；按文件分组并行，保持用例隔离
-        run: python -m pytest -q -n 4 --dist loadfile
+        # 关键路径：3.8 语法契约 + 本轮新增的收件箱/任务引擎/安全用例
+        run: >-
+          python -m pytest -q
+          tests/test_py38_compat.py
+          tests/test_autonomous_engine.py
+          tests/test_autonomous_security.py
+          tests/test_order_intake.py
+          tests/test_order_workflow.py
+          tests/test_order_knowledge.py
 
   frontend-win7:
     name: 前端构建（Win7 / Chromium 108）
