@@ -429,10 +429,16 @@ def _call_model(data: bytes, mime: str, prompt: str) -> str:
 def _post_completion(payload: dict) -> dict:
     """优先走 AI 任务路由（会用客户自己配置的、具备图片能力的模型）。
 
-    没有可用模型时回落到 .env 的兼容通道，保证老部署行为不变。
+    只有「没有可用模型」时才回落到 .env 的兼容通道；路由可用但调用失败时直接报错，
+    不再拿旧配置重复请求一次，避免同一个单据被识别两遍、也避免误导性的错误信息。
     """
-    routed = ai_task_router.run_openai_payload_detached("ai.vision.ocr", payload)
-    if routed is not None:
+    if ai_task_router.detached_available("ai.vision.ocr"):
+        routed = ai_task_router.run_openai_payload_detached("ai.vision.ocr", payload)
+        if routed is None:
+            raise HTTPException(
+                status_code=502,
+                detail="AI 模型调用失败：请在「AI 模型接入中心」查看调用记录与主备切换事件",
+            )
         return routed
     return _post_completion_legacy(payload)
 

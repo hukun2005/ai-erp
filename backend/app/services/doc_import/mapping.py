@@ -103,9 +103,10 @@ def _llm_mapping(
 ) -> Dict[str, Tuple[str, float]]:
     """AI 字段映射：优先走模型接入中心（要求结构化输出已验证），否则用 .env 兼容通道。"""
     legacy_enabled = settings.llm_enabled
+    router_ready = ai_task_router.detached_available("ai.doc.map")
     if not headers:
         return {}
-    if not legacy_enabled and not ai_task_router.detached_available("ai.doc.map"):
+    if not legacy_enabled and not router_ready:
         return {}
     fields = {
         field: registry.field_label(module, field)
@@ -129,11 +130,12 @@ def _llm_mapping(
         ],
         "response_format": {"type": "json_object"},
     }
-    data = ai_task_router.run_openai_payload_detached("ai.doc.map", payload)
-    if data is None:
-        if not legacy_enabled:
-            warnings.append("AI 字段映射暂不可用，已使用本地规则映射")
+    if router_ready:
+        data = ai_task_router.run_openai_payload_detached("ai.doc.map", payload)
+        if data is None:
+            warnings.append("AI 字段映射调用失败，已使用本地规则映射")
             return {}
+    else:
         url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
         try:
             with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:

@@ -138,7 +138,8 @@ def score_segment(segment: dict) -> List[Tuple[str, float]]:
 def _llm_classify(summary: List[dict], warnings: List[str]) -> Optional[Dict[int, Tuple[str, float]]]:
     """AI 分类：优先走模型接入中心（结构化输出能力已验证才放行），否则用 .env 兼容通道。"""
     legacy_enabled = settings.llm_enabled
-    if not legacy_enabled and not ai_task_router.detached_available("ai.doc.classify"):
+    router_ready = ai_task_router.detached_available("ai.doc.classify")
+    if not legacy_enabled and not router_ready:
         return None
     allowed = {
         key: {"label": meta["label"], "supported": meta["supported"]}
@@ -167,11 +168,12 @@ def _llm_classify(summary: List[dict], warnings: List[str]) -> Optional[Dict[int
         ],
         "response_format": {"type": "json_object"},
     }
-    data = ai_task_router.run_openai_payload_detached("ai.doc.classify", payload)
-    if data is None:
-        if not legacy_enabled:
-            warnings.append("AI 分类暂不可用，已使用本地规则完成识别")
+    if router_ready:
+        data = ai_task_router.run_openai_payload_detached("ai.doc.classify", payload)
+        if data is None:
+            warnings.append("AI 分类调用失败，已使用本地规则完成识别")
             return None
+    else:
         url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
         try:
             with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
