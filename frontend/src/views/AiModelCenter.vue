@@ -8,6 +8,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { aiModelApi } from '../api'
+import { useUserStore } from '../stores/user'
+
+const userStore = useUserStore()
+// 只读角色可以看状态与调用记录，但不能改配置（后端仍会二次校验）
+const canManage = computed(() => userStore.hasPerm('ai:model:manage'))
 
 const loading = ref(false)
 const status = ref(null)
@@ -286,7 +291,7 @@ onMounted(loadAll)
       </div>
       <div class="header-actions">
         <el-button :loading="loading" @click="loadAll">刷新状态</el-button>
-        <el-button type="primary" @click="openCreate">添加模型</el-button>
+        <el-button v-if="canManage" type="primary" @click="openCreate">添加模型</el-button>
       </div>
     </div>
 
@@ -370,7 +375,7 @@ onMounted(loadAll)
 
         <div v-if="model.last_error" class="model-error">{{ model.last_error }}</div>
 
-        <div class="model-actions">
+        <div v-if="canManage" class="model-actions">
           <el-button size="small" :loading="testingId === model.id" @click="testModel(model)">
             测试连接
           </el-button>
@@ -390,7 +395,7 @@ onMounted(loadAll)
         <p class="muted">
           推荐做法：选一家你已有账户的服务商，填入 API Key 和 Model ID，点击「添加模型」后系统会立即做真实能力检测。
         </p>
-        <el-button type="primary" @click="openCreate">添加第一个模型</el-button>
+        <el-button v-if="canManage" type="primary" @click="openCreate">添加第一个模型</el-button>
       </div>
     </div>
 
@@ -400,7 +405,7 @@ onMounted(loadAll)
           <p class="muted">
             默认策略：发生费用问题时停止 AI 调用，不自动转向可能收费的模型。所有上限填 0 表示不限制。
           </p>
-          <el-form label-width="150px" style="max-width: 720px">
+          <el-form label-width="150px" style="max-width: 720px" :disabled="!canManage">
             <el-form-item label="禁止付费调用">
               <el-switch v-model="budget.allow_paid" :active-value="false" :inactive-value="true" />
               <span class="muted hint">开启后，标记为「明确需要付费」的模型不会被调用</span>
@@ -434,7 +439,7 @@ onMounted(loadAll)
               <el-input-number v-model="budget.monthly_cost_limit" :min="0" :precision="2" :step="10" />
               <span class="muted hint">{{ budget.currency }}</span>
             </el-form-item>
-            <el-form-item>
+            <el-form-item v-if="canManage">
               <el-button type="primary" :loading="savingBudget" @click="saveBudget">保存策略</el-button>
             </el-form-item>
           </el-form>
@@ -539,7 +544,7 @@ onMounted(loadAll)
             </el-table-column>
             <el-table-column label="启用" width="90">
               <template #default="{ row }">
-                <el-switch :model-value="row.enabled" @change="toggleTask(row)" />
+                <el-switch :model-value="row.enabled" :disabled="!canManage" @change="toggleTask(row)" />
               </template>
             </el-table-column>
           </el-table>
