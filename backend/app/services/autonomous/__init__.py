@@ -4,5 +4,6 @@
 避免把跨模块编排塞进 HTTP 层。
 """
 from . import engine  # noqa: F401
+from . import handlers  # noqa: F401  导入即注册业务处理器
 
 __all__ = ["engine"]

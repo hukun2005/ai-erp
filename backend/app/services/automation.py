@@ -219,37 +219,14 @@ def _act_create_purchase_draft(
     if not plan["groups"]:
         # 命中的商品都已在未完成的采购单里，这是正常结果，不该记成失败
         return {"created_orders": [], "skipped": plan["skipped"]}
-    suppliers = {s.id: s.name for s in db.scalars(select(Supplier)).all()}
-    orders = []
-    for supplier_id, items in plan["groups"].items():
-        order = PurchaseOrder(
-            order_no=gen_order_no(db, PurchaseOrder, "PO"),
-            supplier_id=supplier_id,
-            status="draft",
-            order_date=datetime.now(),
-            total_amount=round(sum(item["amount"] for item in items), 2),
-            remark=f"由自动化规则「{rule.name}」自动生成，请核对后提交",
-            created_by=operator,
-        )
-        for item in items:
-            order.items.append(
-                PurchaseOrderItem(
-                    product_id=item["product_id"],
-                    quantity=item["quantity"],
-                    unit_price=item["unit_price"],
-                    amount=item["amount"],
-                )
-            )
-        db.add(order)
-        db.flush()
-        orders.append(
-            {
-                "order_no": order.order_no,
-                "supplier_name": suppliers.get(supplier_id, ""),
-                "item_count": len(items),
-                "amount": order.total_amount,
-            }
-        )
+    from . import purchasing
+
+    orders = purchasing.create_drafts(
+        db,
+        plan["groups"],
+        remark=f"由自动化规则「{rule.name}」自动生成，请核对后提交",
+        operator=operator,
+    )
     return {"created_orders": orders, "skipped": plan["skipped"]}
 
 
