@@ -461,6 +461,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'ai-models',
+    name: 'ai-models',
+    component: () => import('../views/AiModelCenter.vue'),
+    meta: {
+      title: 'AI 模型接入中心',
+      icon: 'Connection',
+      perm: 'ai:model:view',
+      group: '智能',
+      desc: '客户自填 Key 接入任意模型，能力真实检测与主备切换',
+    },
+  },
+  {
     path: 'ai',
     name: 'ai',
     component: () => import('../views/AiAssistant.vue'),

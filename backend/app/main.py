@@ -17,6 +17,7 @@ from .services import gl as gl_service
 from .routers import (
     adjustments,
     ai,
+    ai_models,
     approval_rules,
     approvals,
     audit,
@@ -162,6 +163,7 @@ app.include_router(pipeline.router)
 app.include_router(tax.router)
 app.include_router(bank.router)
 app.include_router(ai.router)
+app.include_router(ai_models.router)
 app.include_router(audit.router)
 app.include_router(notifications.router)
 app.include_router(inbox.router)

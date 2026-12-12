@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 import httpx
 
+from ...ai_models import router as ai_task_router
 from ...config import settings
 from . import parsers, registry
 
@@ -135,7 +136,10 @@ def score_segment(segment: dict) -> List[Tuple[str, float]]:
 
 
 def _llm_classify(summary: List[dict], warnings: List[str]) -> Optional[Dict[int, Tuple[str, float]]]:
-    if not settings.llm_enabled:
+    """AI 分类：优先走模型接入中心（结构化输出能力已验证才放行），否则用 .env 兼容通道。"""
+    legacy_enabled = settings.llm_enabled
+    router_ready = ai_task_router.detached_available("ai.doc.classify")
+    if not legacy_enabled and not router_ready:
         return None
     allowed = {
         key: {"label": meta["label"], "supported": meta["supported"]}
@@ -162,23 +166,36 @@ def _llm_classify(summary: List[dict], warnings: List[str]) -> Optional[Dict[int
                 + json.dumps(summary, ensure_ascii=False, default=str)[:6000],
             },
         ],
+        "response_format": {"type": "json_object"},
     }
-    url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
+    if router_ready:
+        data = ai_task_router.run_openai_payload_detached("ai.doc.classify", payload)
+        if data is None:
+            warnings.append("AI 分类调用失败，已使用本地规则完成识别")
+            return None
+    else:
+        url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
+        try:
+            with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
+                response = client.post(
+                    url,
+                    headers={"Authorization": "Bearer %s" % settings.LLM_API_KEY},
+                    json=payload,
+                )
+                response.raise_for_status()
+                data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("文档分类大模型调用失败，降级为规则引擎：%s", exc)
+            warnings.append("AI 分类暂不可用，已使用本地规则完成识别")
+            return None
+
     try:
-        with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
-            response = client.post(
-                url,
-                headers={"Authorization": "Bearer %s" % settings.LLM_API_KEY},
-                json=payload,
-            )
-            response.raise_for_status()
-            data = response.json()
         content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
         content = re.sub(r"^```(?:json)?|```$", "", content, flags=re.MULTILINE).strip()
         parsed = json.loads(content)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        logger.warning("文档分类大模型调用失败，降级为规则引擎：%s", exc)
-        warnings.append("AI 分类暂不可用，已使用本地规则完成识别")
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.warning("文档分类大模型返回无法解析：%s", exc)
+        warnings.append("AI 分类返回结构不合法，已使用本地规则完成识别")
         return None
 
     items = parsed.get("segments") if isinstance(parsed, dict) else None
