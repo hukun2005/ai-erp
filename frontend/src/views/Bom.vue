@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { bomApi, productApi } from '../api'
+import DynamicTableView from '../components/DynamicTableView.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -10,11 +11,15 @@ const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
 const finishedProducts = ref([])
 const rawMaterials = ref([])
-
+// 动态视图不可用时回退到原有固定列页面，保证业务始终可用
+const classicMode = ref(false)
+const dynamicRef = ref(null)
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
 const current = ref(null)
 const editingId = ref(null)
+// 后端会按字段权限裁剪成本字段，无权时页面不展示成本列
+const canSeeCost = computed(() => current.value?.items?.some((item) => item.cost_price !== undefined))
 const dialogTitle = computed(() => (editingId.value ? '编辑 BOM' : '新建 BOM'))
 
 const blank = () => ({
@@ -119,6 +124,7 @@ async function submit() {
   }
   dialogVisible.value = false
   load()
+  dynamicRef.value?.load()
 }
 
 async function remove(row) {
@@ -126,6 +132,19 @@ async function remove(row) {
   await bomApi.remove(row.id)
   ElMessage.success('已删除')
   load()
+}
+
+// 动态视图行操作：数据需要按 id 回读，避免只依赖当前页展示字段
+async function editDynamic(row) {
+  openEdit(await bomApi.detail(row.id))
+}
+
+async function removeDynamic(row) {
+  const bomNo = row.cells?.bom_no || ''
+  await ElMessageBox.confirm(`确定删除 BOM ${bomNo} 吗？`, '删除确认', { type: 'warning' })
+  await bomApi.remove(row.id)
+  ElMessage.success('已删除')
+  dynamicRef.value?.load()
 }
 
 function money(value) {
@@ -150,13 +169,25 @@ onMounted(async () => {
         <h1 class="page-title">BOM 清单</h1>
         <p class="page-subtitle">配置成品的标准用料，生产订单下达时按 BOM 自动展开领料需求</p>
       </div>
-      <el-button v-perm="'bom:manage'" type="primary" @click="openCreate">
-        <el-icon><Plus /></el-icon>&nbsp;新建 BOM
-      </el-button>
+      <div class="header-btns">
+        <el-button link @click="classicMode = !classicMode">
+          {{ classicMode ? '使用动态视图' : '使用经典视图' }}
+        </el-button>
+        <el-button v-perm="'bom:manage'" type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon>&nbsp;新建 BOM
+        </el-button>
+      </div>
     </div>
 
     <div class="card">
-      <div class="toolbar">
+      <DynamicTableView v-if="!classicMode" ref="dynamicRef" module-key="bom">
+        <template #actions="{ row }">
+          <el-button v-perm="'bom:manage'" link type="primary" @click="editDynamic(row)">编辑</el-button>
+          <el-button v-perm="'bom:manage'" link type="danger" @click="removeDynamic(row)">删除</el-button>
+        </template>
+      </DynamicTableView>
+      <template v-else>
+        <div class="toolbar">
         <el-input v-model="query.keyword" placeholder="搜索 BOM 编号 / 成品" clearable style="width: 240px" @keyup.enter="search" @clear="search" />
         <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 140px" @change="search">
           <el-option label="启用" value="active" />
@@ -191,6 +222,7 @@ onMounted(async () => {
       <div class="pager">
         <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
       </div>
+      </template>
     </div>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="760px" top="6vh">
@@ -274,7 +306,7 @@ onMounted(async () => {
         <el-table :data="current.items" size="small">
           <el-table-column prop="product_name" label="物料" min-width="140" show-overflow-tooltip />
           <el-table-column prop="quantity" label="用量" width="90" align="right" />
-          <el-table-column label="参考成本" width="110" align="right">
+          <el-table-column v-if="canSeeCost" label="参考成本" width="110" align="right">
             <template #default="{ row }">{{ money(row.cost_price) }}</template>
           </el-table-column>
           <el-table-column prop="remark" label="备注" min-width="100" />
@@ -286,6 +318,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.header-btns { display: flex; align-items: center; gap: 8px; }
 .items-box { width: 100%; }
 .item-head, .item-row { display: flex; gap: 8px; align-items: center; }
 .item-head span { font-size: 12px; color: var(--text-secondary); }

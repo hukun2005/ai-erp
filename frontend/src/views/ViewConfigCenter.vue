@@ -1,0 +1,841 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  fieldRegistryApi,
+  printCenterApi,
+  viewConfigApi,
+} from '../api'
+
+const tab = ref('fields')
+const modules = ref([])
+const moduleKey = ref('bom')
+const loading = ref(false)
+const fields = ref([])
+const views = ref([])
+const templates = ref([])
+const permissions = ref([])
+const history = ref([])
+const historyDetail = ref(null)
+const historyVisible = ref(false)
+
+const viewForm = reactive({
+  id: null,
+  level_type: 'personal',
+  level_key: '',
+  name: '',
+  columns: [],
+  hidden: [],
+  locked: [],
+  sorts: [],
+})
+const tplForm = reactive({
+  id: null,
+  level_type: 'personal',
+  level_key: '',
+  name: '',
+  header: [],
+  items: [],
+  options: {
+    paper: 'A4',
+    orientation: 'portrait',
+    copies: 1,
+    font_size: 9,
+    watermark: '',
+    company: '',
+    footer: '',
+    signs: '制单,审核,客户签收',
+    show_barcode: true,
+    logo: '',
+  },
+})
+const tplDialog = ref(false)
+const permForm = reactive({
+  module_key: 'bom',
+  field_key: '',
+  subject_type: 'role',
+  subject: '',
+  can_view: true,
+  can_print: false,
+  can_export: false,
+  can_filter: false,
+  can_sort: false,
+  can_edit: false,
+  locked: false,
+})
+const aiPrompt = ref('')
+const aiKind = ref('view')
+const aiDraft = ref(null)
+const aiNotes = ref([])
+const aiBusy = ref(false)
+
+const headerFields = computed(() => fields.value.filter((field) => field.scope === 'header'))
+const itemFields = computed(() => fields.value.filter((field) => field.scope === 'item'))
+const printableFields = computed(() => fields.value.filter((field) => field.printable))
+const fieldLabel = (key) => fields.value.find((field) => field.field_key === key)?.label || key
+
+async function loadModules() {
+  const data = await viewConfigApi.modules()
+  modules.value = data.modules
+  if (modules.value.length && !modules.value.some((item) => item.key === moduleKey.value)) {
+    moduleKey.value = modules.value[0].key
+  }
+}
+
+async function loadFields() {
+  const data = await fieldRegistryApi.fields({ module_key: moduleKey.value })
+  fields.value = data.fields
+}
+
+async function loadViews() {
+  const [viewData, templatesData] = await Promise.all([
+    viewConfigApi.views({ module_key: moduleKey.value }),
+    printCenterApi.templates({ module_key: moduleKey.value }),
+  ])
+  views.value = viewData.items
+  templates.value = templatesData.items
+}
+
+async function loadPermissions() {
+  const data = await fieldRegistryApi.permissions({ module_key: moduleKey.value })
+  permissions.value = data.items
+}
+
+async function loadHistory() {
+  const data = await printCenterApi.history({ limit: 50 })
+  history.value = data.items
+}
+
+async function refreshAll() {
+  loading.value = true
+  try {
+    await loadFields()
+    await loadViews()
+    await loadPermissions()
+  } finally {
+    loading.value = false
+  }
+}
+
+async function switchModule() {
+  await refreshAll()
+  resetViewForm()
+  resetTplForm()
+  aiDraft.value = null
+}
+
+function resetViewForm() {
+  Object.assign(viewForm, {
+    id: null,
+    level_type: 'personal',
+    level_key: '',
+    name: '',
+    columns: fields.value.filter((field) => field.listable).map((field) => field.field_key),
+    hidden: [],
+    locked: [],
+    sorts: [],
+  })
+}
+
+function resetTplForm() {
+  Object.assign(tplForm, {
+    id: null,
+    level_type: 'personal',
+    level_key: '',
+    name: '',
+    header: printableFields.value.filter((field) => field.scope === 'header').map((field) => field.field_key),
+    items: printableFields.value.filter((field) => field.scope === 'item').map((field) => field.field_key),
+    options: {
+      paper: 'A4',
+      orientation: 'portrait',
+      copies: 1,
+      font_size: 9,
+      watermark: '',
+      company: '',
+      footer: '',
+      signs: '制单,审核,客户签收',
+      show_barcode: true,
+      logo: '',
+    },
+  })
+}
+
+function moveColumn(index, offset) {
+  const target = index + offset
+  if (target < 0 || target >= viewForm.columns.length) return
+  const next = viewForm.columns.slice()
+  ;[next[index], next[target]] = [next[target], next[index]]
+  viewForm.columns = next
+}
+
+async function saveView() {
+  if (!viewForm.columns.length) {
+    ElMessage.warning('请至少选择一个字段')
+    return
+  }
+  const payload = {
+    id: viewForm.id || undefined,
+    module_key: moduleKey.value,
+    level_type: viewForm.level_type,
+    level_key: viewForm.level_type === 'personal' ? '' : viewForm.level_key,
+    name: viewForm.name || `${moduleKey.value} 视图`,
+    columns: {
+      columns: viewForm.columns,
+      hidden: fields.value
+        .filter((field) => !viewForm.columns.includes(field.field_key))
+        .map((field) => field.field_key),
+    },
+    locked_fields: viewForm.level_type === 'enterprise' ? viewForm.locked : [],
+    sorts: viewForm.sorts,
+    is_default: true,
+  }
+  const saved = payload.id
+    ? await viewConfigApi.update(payload.id, payload)
+    : await viewConfigApi.create(payload)
+  ElMessage.success('视图已保存')
+  viewForm.id = saved.id
+  await loadViews()
+}
+
+function editView(row) {
+  Object.assign(viewForm, {
+    id: row.id,
+    level_type: row.level_type,
+    level_key: row.level_key,
+    name: row.name,
+    columns: row.columns?.columns || [],
+    locked: row.locked_fields || [],
+    sorts: row.sorts || [],
+  })
+}
+
+async function removeView(row) {
+  await ElMessageBox.confirm(`删除视图「${row.name}」？`, '删除确认', { type: 'warning' })
+  await viewConfigApi.remove(row.id)
+  ElMessage.success('已删除')
+  await loadViews()
+}
+
+async function setDefaultView(row) {
+  await viewConfigApi.setDefault(row.id)
+  ElMessage.success('已设为该层级默认视图')
+  await loadViews()
+}
+
+function editTemplate(row) {
+  Object.assign(tplForm, {
+    id: row.id,
+    level_type: row.level_type,
+    level_key: row.level_key,
+    name: row.name,
+    header: row.fields?.header || [],
+    items: row.fields?.items || [],
+    options: { ...tplForm.options, ...(row.options || {}) },
+  })
+  tplDialog.value = true
+}
+
+async function saveTemplate() {
+  const payload = {
+    id: tplForm.id || undefined,
+    module_key: moduleKey.value,
+    level_type: tplForm.level_type,
+    level_key: tplForm.level_type === 'personal' ? '' : tplForm.level_key,
+    name: tplForm.name || `${moduleKey.value} 打印模板`,
+    fields: { header: tplForm.header, items: tplForm.items },
+    options: {
+      ...tplForm.options,
+      signs: String(tplForm.options.signs || '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    },
+    is_default: false,
+  }
+  if (payload.id) {
+    await printCenterApi.updateTemplate(payload.id, payload)
+  } else {
+    await printCenterApi.createTemplate(payload)
+  }
+  ElMessage.success('打印模板已保存')
+  tplDialog.value = false
+  await loadViews()
+}
+
+async function removeTemplate(row) {
+  await ElMessageBox.confirm(`删除打印模板「${row.name}」？`, '删除确认', { type: 'warning' })
+  await printCenterApi.removeTemplate(row.id)
+  ElMessage.success('已删除')
+  await loadViews()
+}
+
+async function defaultTemplate(row) {
+  await printCenterApi.setDefaultTemplate(row.id)
+  ElMessage.success('已设为默认打印模板')
+  await loadViews()
+}
+
+async function copyTemplate(row) {
+  await printCenterApi.duplicateTemplate(row.id)
+  ElMessage.success('已复制为个人模板')
+  await loadViews()
+}
+
+async function savePermission() {
+  if (!permForm.field_key) {
+    ElMessage.warning('请选择字段')
+    return
+  }
+  await fieldRegistryApi.savePermission({ ...permForm, module_key: moduleKey.value })
+  ElMessage.success('字段权限已保存')
+  await loadPermissions()
+}
+
+async function removePermission(row) {
+  await fieldRegistryApi.removePermission(row.id)
+  ElMessage.success('已删除')
+  await loadPermissions()
+}
+
+async function generateDraft() {
+  if (!aiPrompt.value.trim()) {
+    ElMessage.warning('请先描述需求')
+    return
+  }
+  aiBusy.value = true
+  try {
+    const data = await viewConfigApi.aiDraft({
+      module_key: moduleKey.value,
+      kind: aiKind.value,
+      prompt: aiPrompt.value,
+    })
+    aiDraft.value = data.draft
+    aiNotes.value = data.notes || []
+    if (!data.ok) {
+      ElMessage.warning(data.message || 'AI 暂不可用，请手工配置')
+    } else {
+      ElMessage.success('已生成草稿，确认后可保存')
+    }
+  } finally {
+    aiBusy.value = false
+  }
+}
+
+async function applyAiDraft() {
+  if (!aiDraft.value) return
+  const draft = aiDraft.value
+  if (draft.kind === 'print') {
+    await printCenterApi.createTemplate({
+      module_key: moduleKey.value,
+      level_type: 'personal',
+      name: draft.name,
+      fields: { header: draft.header, items: draft.items },
+      options: {},
+    })
+    ElMessage.success('打印模板已保存为个人模板')
+    await loadViews()
+    return
+  }
+  await viewConfigApi.create({
+    module_key: moduleKey.value,
+    level_type: 'personal',
+    name: draft.name,
+    columns: { columns: draft.header },
+    detail: { groups: draft.detail_groups || [] },
+    sorts: draft.sorts || [],
+    is_default: false,
+  })
+  ElMessage.success('视图已保存为个人视图')
+  await loadViews()
+}
+
+async function openHistory(row) {
+  historyDetail.value = await printCenterApi.historyDetail(row.id)
+  historyVisible.value = true
+}
+
+async function toggleField(row, value) {
+  await fieldRegistryApi.updateField(row.module_key, row.field_key, { enabled: value })
+  ElMessage.success(value ? '字段已启用' : '字段已停用')
+  await loadFields()
+}
+
+async function syncRegistry() {
+  const result = await fieldRegistryApi.sync()
+  ElMessage.success(`同步完成：新增 ${result.created}，更新 ${result.updated}`)
+  await loadFields()
+}
+
+const needLevelKey = computed(() =>
+  ['department', 'position'].includes(viewForm.level_type),
+)
+const needTplLevelKey = computed(() =>
+  ['department', 'position'].includes(tplForm.level_type),
+)
+
+onMounted(async () => {
+  loading.value = true
+  try {
+    await loadModules()
+    resetViewForm()
+    resetTplForm()
+    await refreshAll()
+    await loadHistory()
+  } finally {
+    loading.value = false
+  }
+})
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">个性化与显示配置</h1>
+        <p class="page-subtitle">
+          企业 / 部门 / 岗位 / 个人四级视图、字段权限与独立打印模板；页面隐藏的字段不等于数据不可见，权限一律在后端校验
+        </p>
+      </div>
+      <div class="header-actions">
+        <el-select v-model="moduleKey" style="width: 190px" @change="switchModule">
+          <el-option v-for="item in modules" :key="item.key" :label="item.name" :value="item.key" />
+        </el-select>
+        <el-button @click="syncRegistry">同步字段目录</el-button>
+      </div>
+    </div>
+
+    <div class="card" v-loading="loading">
+      <el-tabs v-model="tab">
+        <el-tab-pane label="字段目录" name="fields">
+          <div class="hint">
+            只有登记在这里的字段才会出现在页面、打印与导出中；敏感字段必须通过系统基线权限。
+          </div>
+          <el-table :data="fields" size="small" max-height="560">
+            <el-table-column prop="label" label="字段" width="150" />
+            <el-table-column prop="field_key" label="字段编码" width="190" />
+            <el-table-column prop="group_label" label="分组" width="100" />
+            <el-table-column prop="field_type" label="类型" width="90" />
+            <el-table-column prop="source" label="数据来源" min-width="240" show-overflow-tooltip />
+            <el-table-column label="敏感" width="70" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.sensitive" type="warning" size="small">敏感</el-tag>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="能力" min-width="200">
+              <template #default="{ row }">
+                <el-tag v-if="row.listable" size="small" style="margin-right: 4px">列表</el-tag>
+                <el-tag v-if="row.printable" size="small" type="success" style="margin-right: 4px">打印</el-tag>
+                <el-tag v-if="row.exportable" size="small" type="info" style="margin-right: 4px">导出</el-tag>
+                <el-tag v-if="row.sortable" size="small" type="warning">排序</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="启用" width="80" align="center">
+              <template #default="{ row }">
+                <el-switch :model-value="row.enabled" @change="(value) => toggleField(row, value)" />
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="视图管理" name="views">
+          <el-form label-width="96px" size="small" class="form-box">
+            <el-row :gutter="12">
+              <el-col :span="6">
+                <el-form-item label="层级">
+                  <el-select v-model="viewForm.level_type" style="width: 100%">
+                    <el-option label="企业" value="enterprise" />
+                    <el-option label="部门" value="department" />
+                    <el-option label="岗位" value="position" />
+                    <el-option label="个人" value="personal" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="6">
+                <el-form-item v-if="needLevelKey" label="部门/岗位">
+                  <el-input v-model="viewForm.level_key" placeholder="名称" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="视图名称">
+                  <el-input v-model="viewForm.name" placeholder="例如：仓库领料视图" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="4">
+                <el-button type="primary" style="width: 100%" @click="saveView">保存视图</el-button>
+              </el-col>
+            </el-row>
+            <el-form-item label="字段顺序">
+              <div class="order-box">
+                <div v-for="(key, index) in viewForm.columns" :key="key" class="order-row">
+                  <span>{{ index + 1 }}. {{ fieldLabel(key) }}</span>
+                  <span>
+                    <el-checkbox
+                      v-if="viewForm.level_type === 'enterprise'"
+                      :model-value="viewForm.locked.includes(key)"
+                      @change="(value) => value
+                        ? viewForm.locked.push(key)
+                        : (viewForm.locked = viewForm.locked.filter((item) => item !== key))"
+                      >锁定</el-checkbox
+                    >
+                    <el-button link @click="moveColumn(index, -1)">上移</el-button>
+                    <el-button link @click="moveColumn(index, 1)">下移</el-button>
+                  </span>
+                </div>
+              </div>
+            </el-form-item>
+            <el-form-item label="可选字段">
+              <el-select v-model="viewForm.columns" multiple filterable style="width: 100%">
+                <el-option
+                  v-for="field in fields.filter((item) => item.listable)"
+                  :key="field.field_key"
+                  :label="field.label"
+                  :value="field.field_key"
+                />
+              </el-select>
+            </el-form-item>
+          </el-form>
+
+          <el-table :data="views" size="small">
+            <el-table-column prop="name" label="视图" min-width="160" />
+            <el-table-column prop="level_name" label="层级" width="80" />
+            <el-table-column prop="level_key" label="归属" width="120" />
+            <el-table-column prop="version" label="版本" width="70" align="center" />
+            <el-table-column label="默认" width="70" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.is_default" type="success" size="small">默认</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="230">
+              <template #default="{ row }">
+                <el-button link type="primary" :disabled="!row.editable" @click="editView(row)">编辑</el-button>
+                <el-button link type="primary" :disabled="!row.editable" @click="setDefaultView(row)">设为默认</el-button>
+                <el-button link type="danger" :disabled="!row.editable" @click="removeView(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="打印模板" name="print">
+          <div class="hint">打印字段与页面字段完全独立；模板可保存、复制、设为默认与查看历史版本。</div>
+          <el-button type="primary" size="small" @click="resetTplForm(); tplDialog = true">新建打印模板</el-button>
+          <el-table :data="templates" size="small" style="margin-top: 12px">
+            <el-table-column prop="name" label="模板" min-width="170" />
+            <el-table-column prop="level_name" label="层级" width="80" />
+            <el-table-column prop="level_key" label="归属" width="110" />
+            <el-table-column prop="version" label="版本" width="70" align="center" />
+            <el-table-column label="默认" width="70" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.is_default" type="success" size="small">默认</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="290">
+              <template #default="{ row }">
+                <el-button link type="primary" :disabled="!row.editable" @click="editTemplate(row)">编辑</el-button>
+                <el-button link type="primary" :disabled="!row.editable" @click="defaultTemplate(row)">设为默认</el-button>
+                <el-button link type="primary" @click="copyTemplate(row)">复制</el-button>
+                <el-button link type="danger" :disabled="!row.editable" @click="removeTemplate(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="字段权限" name="permissions">
+          <el-form :model="permForm" label-width="90px" size="small" class="form-box">
+            <el-row :gutter="12">
+              <el-col :span="7">
+                <el-form-item label="字段">
+                  <el-select v-model="permForm.field_key" filterable style="width: 100%">
+                    <el-option
+                      v-for="field in fields"
+                      :key="field.field_key"
+                      :label="field.label"
+                      :value="field.field_key"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="4">
+                <el-form-item label="对象">
+                  <el-select v-model="permForm.subject_type" style="width: 100%">
+                    <el-option label="角色" value="role" />
+                    <el-option label="用户" value="user" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="5">
+                <el-form-item label="角色/用户">
+                  <el-input v-model="permForm.subject" placeholder="sales / zhangsan" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="权限">
+                  <el-checkbox v-model="permForm.can_view">查看</el-checkbox>
+                  <el-checkbox v-model="permForm.can_print">打印</el-checkbox>
+                  <el-checkbox v-model="permForm.can_export">导出</el-checkbox>
+                  <el-checkbox v-model="permForm.can_filter">筛选</el-checkbox>
+                  <el-checkbox v-model="permForm.can_sort">排序</el-checkbox>
+                  <el-checkbox v-model="permForm.can_edit">修改</el-checkbox>
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label=" ">
+              <el-checkbox v-model="permForm.locked">锁定字段（个人不能隐藏）</el-checkbox>
+              <el-button type="primary" style="margin-left: 16px" @click="savePermission">保存权限</el-button>
+            </el-form-item>
+          </el-form>
+          <el-table :data="permissions" size="small">
+            <el-table-column prop="field_key" label="字段" width="180" />
+            <el-table-column prop="subject_type" label="对象类型" width="100" />
+            <el-table-column prop="subject" label="对象" width="120" />
+            <el-table-column label="六维权限" min-width="260">
+              <template #default="{ row }">
+                <el-tag v-if="row.can_view" size="small" style="margin-right: 4px">查看</el-tag>
+                <el-tag v-if="row.can_print" size="small" type="success" style="margin-right: 4px">打印</el-tag>
+                <el-tag v-if="row.can_export" size="small" type="info" style="margin-right: 4px">导出</el-tag>
+                <el-tag v-if="row.can_filter" size="small" type="warning" style="margin-right: 4px">筛选</el-tag>
+                <el-tag v-if="row.can_sort" size="small" type="warning" style="margin-right: 4px">排序</el-tag>
+                <el-tag v-if="row.can_edit" size="small" type="danger">修改</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="锁定" width="70" align="center">
+              <template #default="{ row }">{{ row.locked ? '是' : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="90">
+              <template #default="{ row }">
+                <el-button link type="danger" @click="removePermission(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="AI 配置助手" name="ai">
+          <div class="hint">
+            AI 只在你已有权限的字段里选择，不会提权、不会自动公开敏感字段；生成的是草稿，确认后才保存。
+          </div>
+          <el-radio-group v-model="aiKind" size="small" style="margin-bottom: 10px">
+            <el-radio-button label="view">页面视图</el-radio-button>
+            <el-radio-button label="print">打印模板</el-radio-button>
+          </el-radio-group>
+          <el-input
+            v-model="aiPrompt"
+            type="textarea"
+            :rows="3"
+            placeholder="例如：帮我创建一个仓库领料用的 BOM 打印模板，只显示物料代码、名称、规格、数量和单位"
+          />
+          <div style="margin-top: 10px">
+            <el-button type="primary" :loading="aiBusy" @click="generateDraft">生成草稿</el-button>
+          </div>
+          <div v-if="aiDraft" class="ai-draft">
+            <div class="preview-head">{{ aiDraft.name }}（{{ aiDraft.kind === 'print' ? '打印模板' : '页面视图' }}）</div>
+            <p class="draft-reason">{{ aiDraft.reason }}</p>
+            <div class="draft-fields">
+              <el-tag v-for="key in aiDraft.header" :key="key" size="small" style="margin: 0 6px 6px 0">
+                {{ fieldLabel(key) }}
+              </el-tag>
+              <el-tag
+                v-for="key in aiDraft.items"
+                :key="key"
+                size="small"
+                type="success"
+                style="margin: 0 6px 6px 0"
+              >
+                明细 · {{ fieldLabel(key) }}
+              </el-tag>
+            </div>
+            <el-alert
+              v-for="note in aiNotes"
+              :key="note"
+              :title="note"
+              type="info"
+              :closable="false"
+              style="margin-bottom: 6px"
+            />
+            <el-button type="primary" size="small" @click="applyAiDraft">确认保存</el-button>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="打印历史" name="history">
+          <el-table :data="history" size="small" max-height="560">
+            <el-table-column prop="created_at" label="时间" width="170" />
+            <el-table-column prop="module_name" label="模块" width="110" />
+            <el-table-column prop="biz_no" label="单号" width="170" />
+            <el-table-column prop="template_name" label="模板" min-width="150" />
+            <el-table-column prop="operator" label="操作人" width="100" />
+            <el-table-column label="草稿" width="70" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.is_draft" type="warning" size="small">草稿</el-tag>
+                <span v-else>正式</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openHistory(row)">快照</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </div>
+
+    <el-dialog v-model="tplDialog" title="打印模板" width="720px">
+      <el-form label-width="92px" size="small">
+        <el-row :gutter="12">
+          <el-col :span="8">
+            <el-form-item label="名称">
+              <el-input v-model="tplForm.name" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="层级">
+              <el-select v-model="tplForm.level_type" style="width: 100%">
+                <el-option label="企业" value="enterprise" />
+                <el-option label="部门" value="department" />
+                <el-option label="岗位" value="position" />
+                <el-option label="个人" value="personal" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item v-if="needTplLevelKey" label="部门/岗位">
+              <el-input v-model="tplForm.level_key" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="表头字段">
+          <el-select v-model="tplForm.header" multiple filterable style="width: 100%">
+            <el-option v-for="field in headerFields" :key="field.field_key" :label="field.label" :value="field.field_key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="明细字段">
+          <el-select v-model="tplForm.items" multiple filterable style="width: 100%">
+            <el-option v-for="field in itemFields" :key="field.field_key" :label="field.label" :value="field.field_key" />
+          </el-select>
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="6">
+            <el-form-item label="纸张">
+              <el-select v-model="tplForm.options.paper" style="width: 100%">
+                <el-option label="A4" value="A4" />
+                <el-option label="A5" value="A5" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="6">
+            <el-form-item label="方向">
+              <el-select v-model="tplForm.options.orientation" style="width: 100%">
+                <el-option label="纵向" value="portrait" />
+                <el-option label="横向" value="landscape" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="6">
+            <el-form-item label="字号">
+              <el-input-number v-model="tplForm.options.font_size" :min="7" :max="14" :step="0.5" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="6">
+            <el-form-item label="份数">
+              <el-input-number v-model="tplForm.options.copies" :min="1" :max="8" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="企业名称">
+          <el-input v-model="tplForm.options.company" />
+        </el-form-item>
+        <el-form-item label="页脚">
+          <el-input v-model="tplForm.options.footer" />
+        </el-form-item>
+        <el-form-item label="签字栏">
+          <el-input v-model="tplForm.options.signs" placeholder="制单,审核,客户签收" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="tplDialog = false">取消</el-button>
+        <el-button type="primary" @click="saveTemplate">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="historyVisible" title="打印快照" size="560px">
+      <div v-if="historyDetail">
+        <p class="hint">
+          单号 {{ historyDetail.biz_no }} · {{ historyDetail.operator }} ·
+          {{ historyDetail.created_at }}
+        </p>
+        <p class="hint">数据哈希：{{ historyDetail.data_hash }}</p>
+        <div
+          v-for="item in historyDetail.snapshot?.header || []"
+          :key="item.field_key"
+          class="snapshot-row"
+        >
+          <span class="field-label">{{ item.label }}</span>
+          <span class="field-value">{{ item.display || '—' }}</span>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<style scoped>
+.header-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+.form-box {
+  margin-bottom: 14px;
+}
+.order-box {
+  width: 100%;
+  max-height: 200px;
+  overflow: auto;
+  border: 1px dashed var(--border-color);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.order-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  padding: 2px 0;
+}
+.ai-draft {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-muted, #f8fafc);
+}
+.preview-head {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.draft-reason {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0 0 8px;
+}
+.draft-fields {
+  margin-bottom: 8px;
+}
+.snapshot-row {
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--border-color);
+}
+.field-label {
+  color: var(--text-secondary);
+  min-width: 96px;
+}
+.field-value {
+  color: var(--text-primary);
+  word-break: break-all;
+}
+</style>
