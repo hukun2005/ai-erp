@@ -56,6 +56,10 @@ def serialize_sales_order(order: SalesOrder) -> dict:
         "customer_address": customer.address if customer else "",
         "customer_level": customer.level if customer else "",
         "customer_credit_limit": customer.credit_limit if customer else 0,
+        # 客户订单来源：客户自己的订单号、收件箱记录、原始文件指纹
+        "customer_order_no": order.customer_order_no or "",
+        "source_intake_id": order.source_intake_id,
+        "source_file_sha256": order.source_file_sha256 or "",
         "status": order.status,
         "order_date": order.order_date,
         "created_at": order.created_at,

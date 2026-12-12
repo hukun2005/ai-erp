@@ -23,6 +23,7 @@ from .routers import (
     audit,
     auth,
     automations,
+    autonomous,
     backup,
     bank,
     bom,
@@ -41,6 +42,7 @@ from .routers import (
     invoices,
     ledger,
     notifications,
+    order_intake,
     outbounds,
     partners,
     payables,
@@ -166,8 +168,10 @@ app.include_router(ai.router)
 app.include_router(ai_models.router)
 app.include_router(audit.router)
 app.include_router(notifications.router)
+app.include_router(order_intake.router)
 app.include_router(inbox.router)
 app.include_router(automations.router)
+app.include_router(autonomous.router)
 app.include_router(risk.router)
 app.include_router(search.router)
 app.include_router(settings_router.router)

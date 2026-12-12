@@ -127,6 +127,26 @@ class Settings:
     # 审批超时巡检周期（分钟）：扫描待审批单据，按超时规则提醒或升级
     APPROVAL_SLA_SCAN_MINUTES: int = int(os.getenv("APPROVAL_SLA_SCAN_MINUTES", "15"))
 
+    # ---- AI 自动工作中心：持久化任务引擎 ----
+    AUTONOMOUS_ENABLED: bool = os.getenv("AUTONOMOUS_ENABLED", "1") not in ("0", "false", "False", "")
+    AUTONOMOUS_TICK_SECONDS: int = int(os.getenv("AUTONOMOUS_TICK_SECONDS", "30"))
+    # 任务租约（秒）：超过租约仍未心跳视为执行者失联，任务会被回收重试
+    AUTONOMOUS_LEASE_SECONDS: int = int(os.getenv("AUTONOMOUS_LEASE_SECONDS", "180"))
+    AUTONOMOUS_MAX_ATTEMPTS: int = int(os.getenv("AUTONOMOUS_MAX_ATTEMPTS", "3"))
+    AUTONOMOUS_RETRY_BASE_SECONDS: int = int(os.getenv("AUTONOMOUS_RETRY_BASE_SECONDS", "30"))
+    AUTONOMOUS_MAX_TASKS_PER_TICK: int = int(os.getenv("AUTONOMOUS_MAX_TASKS_PER_TICK", "10"))
+    AUTONOMOUS_MAX_OUTBOX_PER_TICK: int = int(os.getenv("AUTONOMOUS_MAX_OUTBOX_PER_TICK", "20"))
+    # 指标口径：一条自动完成的任务折算节省的人工操作分钟数
+    AUTONOMOUS_SAVED_MINUTES_PER_TASK: int = int(os.getenv("AUTONOMOUS_SAVED_MINUTES_PER_TASK", "6"))
+
+    # ---- 客户订单智能收件箱 ----
+    # 客户订单单价与系统售价偏差容忍度（%），超过即标记价格风险
+    ORDER_INTAKE_PRICE_TOLERANCE: float = float(os.getenv("ORDER_INTAKE_PRICE_TOLERANCE", "10"))
+    # 客户订单文件大小上限（MB）：与文档导入共用同一套上限
+    ORDER_INTAKE_MAX_MB: int = int(os.getenv("ORDER_INTAKE_MAX_MB", "20"))
+    # L3 动作金额阈值（元）：超过该金额的自动执行必须转审批
+    AUTONOMOUS_APPROVAL_AMOUNT: float = float(os.getenv("AUTONOMOUS_APPROVAL_AMOUNT", "50000"))
+
     # 数据备份：默认关闭；开启后由调度器按间隔（小时）自动生成完整备份
     BACKUP_AUTO_ENABLED: bool = os.getenv("BACKUP_AUTO_ENABLED", "0") not in ("0", "false", "False", "")
     BACKUP_AUTO_INTERVAL_HOURS: int = int(os.getenv("BACKUP_AUTO_INTERVAL_HOURS", "24"))

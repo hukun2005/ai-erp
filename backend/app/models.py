@@ -293,6 +293,10 @@ class SalesOrder(Base):
     outbounds: Mapped[List['OutboundOrder']] = relationship(
         back_populates="sales_order", cascade="all, delete-orphan"
     )
+    # 客户订单来源溯源：客户自己的订单号、收件箱记录与原文件指纹
+    customer_order_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    source_intake_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    source_file_sha256: Mapped[str] = mapped_column(String(64), default="")
 
 
 class SalesOrderItem(Base):
@@ -3228,3 +3232,373 @@ class AiFallbackEvent(Base):
     reason: Mapped[str] = mapped_column(String(60), default="")
     detail: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# ================= AI 自动工作中心：持久化任务执行引擎 =================
+# 任务状态机、步骤、事件、尝试、Outbox 与指标。任务必须落库而不是只存在
+# asyncio 循环里，否则进程重启后「订单已创建、后续工作流丢失」无法补救。
+class AutonomousTask(Base):
+    """一条自动化任务：状态、租约、幂等键与业务关联。
+
+    idempotency_key 唯一：同一业务事实（如某张销售订单的后续工作流）只能入队一次，
+    重复调用返回既有任务而不是新建，避免重复建单/重复扣库存。
+    """
+
+    __tablename__ = "autonomous_tasks"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_autonomous_task_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    task_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    task_type: Mapped[str] = mapped_column(String(60), default="", index=True)
+    title: Mapped[str] = mapped_column(String(160), default="")
+    # CREATED / QUEUED / RUNNING / WAITING_CONFIRMATION / WAITING_APPROVAL /
+    # RETRYING / COMPLETED / FAILED / CANCELLED / BLOCKED
+    status: Mapped[str] = mapped_column(String(24), default="CREATED", index=True)
+    priority: Mapped[int] = mapped_column(Integer, default=50, index=True)
+    automation_level: Mapped[str] = mapped_column(String(4), default="L2", index=True)
+    requires_confirmation: Mapped[bool] = mapped_column(Boolean, default=False)
+    biz_type: Mapped[str] = mapped_column(String(30), default="", index=True)
+    biz_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    biz_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(160), nullable=True, default=None)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    current_step: Mapped[str] = mapped_column(String(60), default="")
+    step_total: Mapped[int] = mapped_column(Integer, default=0)
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    next_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    lease_owner: Mapped[str] = mapped_column(String(60), default="", index=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_kind: Mapped[str] = mapped_column(String(40), default="")
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    owner: Mapped[str] = mapped_column(String(50), default="", index=True)
+    created_by: Mapped[str] = mapped_column(String(50), default="", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+    steps: Mapped[List["AutonomousTaskStep"]] = relationship(
+        back_populates="task", cascade="all, delete-orphan", order_by="AutonomousTaskStep.seq"
+    )
+    events: Mapped[List["AutonomousTaskEvent"]] = relationship(
+        back_populates="task", cascade="all, delete-orphan", order_by="AutonomousTaskEvent.id"
+    )
+
+
+class AutonomousTaskStep(Base):
+    """任务步骤：展示「当前执行到哪、哪些完成、哪些失败、重试了几次」。"""
+
+    __tablename__ = "autonomous_task_steps"
+    __table_args__ = (UniqueConstraint("task_id", "step_key", name="uq_autonomous_step_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("autonomous_tasks.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    step_key: Mapped[str] = mapped_column(String(60), default="")
+    title: Mapped[str] = mapped_column(String(120), default="")
+    # PENDING / RUNNING / COMPLETED / FAILED / SKIPPED / WAITING
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=0)
+    input_json: Mapped[str] = mapped_column(Text, default="{}")
+    output_json: Mapped[str] = mapped_column(Text, default="{}")
+    error: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    task: Mapped[AutonomousTask] = relationship(back_populates="steps")
+
+
+class AutonomousTaskEvent(Base):
+    """任务事件流水：创建、领取、心跳、重试、取消、接管、完成都留痕。"""
+
+    __tablename__ = "autonomous_task_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("autonomous_tasks.id"), index=True)
+    event: Mapped[str] = mapped_column(String(40), default="", index=True)
+    level: Mapped[str] = mapped_column(String(10), default="info")
+    message: Mapped[str] = mapped_column(String(500), default="")
+    data_json: Mapped[str] = mapped_column(Text, default="{}")
+    actor: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+    task: Mapped[AutonomousTask] = relationship(back_populates="events")
+
+
+class AutonomousTaskAttempt(Base):
+    """单次执行尝试：失败后按错误类型判断能否重试，保留耗时便于定位。"""
+
+    __tablename__ = "autonomous_task_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("autonomous_tasks.id"), index=True)
+    step_key: Mapped[str] = mapped_column(String(60), default="")
+    attempt: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="")
+    error_kind: Mapped[str] = mapped_column(String(40), default="")
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class AutonomousOutbox(Base):
+    """事务性 Outbox：业务提交的同时写入事件，投递失败可重试，不依赖进程内存。
+
+    event_key 唯一即可保证「同一业务事实只投递一次」；投递动作本身必须幂等。
+    """
+
+    __tablename__ = "autonomous_outbox"
+    __table_args__ = (UniqueConstraint("event_key", name="uq_autonomous_outbox_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    event_key: Mapped[str] = mapped_column(String(160), default="", index=True)
+    topic: Mapped[str] = mapped_column(String(60), default="", index=True)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    dispatched_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class AutonomousTaskMetric(Base):
+    """按日指标快照：自动完成率、失败率、节省工时，供工作总览展示趋势。"""
+
+    __tablename__ = "autonomous_task_metrics"
+    __table_args__ = (UniqueConstraint("tenant_id", "stat_date", name="uq_autonomous_metric_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    stat_date: Mapped[str] = mapped_column(String(10), default="", index=True)
+    created_count: Mapped[int] = mapped_column(Integer, default=0)
+    completed_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    manual_count: Mapped[int] = mapped_column(Integer, default=0)
+    saved_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+# ================= 客户销售订单智能收件箱 =================
+class OrderIntakeFile(Base):
+    """上传的客户订单原件：文件指纹、类型判定与处理状态。
+
+    原件先落库再解析，解析失败也能在收件箱里重试；原始文件名随机化存储，
+    数据库只留展示名与 SHA256，避免路径穿越与重复上传。
+    """
+
+    __tablename__ = "sales_order_intake_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    file_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    username: Mapped[str] = mapped_column(String(50), default="", index=True)
+    role: Mapped[str] = mapped_column(String(20), default="")
+    filename: Mapped[str] = mapped_column(String(200), default="")
+    stored_path: Mapped[str] = mapped_column(String(300), default="")
+    file_sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    file_type: Mapped[str] = mapped_column(String(10), default="")
+    source_channel: Mapped[str] = mapped_column(String(30), default="upload")
+    customer_hint: Mapped[str] = mapped_column(String(100), default="")
+    remark: Mapped[str] = mapped_column(String(300), default="")
+    # UPLOADED / PARSING / PARSED / FAILED / UNSUPPORTED
+    status: Mapped[str] = mapped_column(String(20), default="UPLOADED", index=True)
+    doc_kind: Mapped[str] = mapped_column(String(30), default="unknown", index=True)
+    doc_kind_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    doc_kind_source: Mapped[str] = mapped_column(String(20), default="rule")
+    duplicate_of: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    intake_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class OrderIntake(Base):
+    """待确认订单：AI 识别与校验的结果，未确认前不属于正式销售订单。
+
+    未确认记录不占用库存、不扣库存、不计收入；只有销售人员确认后才调用正式
+    销售业务服务创建订单。修改会递增版本并留快照，取消/拒绝都不删除历史。
+    """
+
+    __tablename__ = "sales_order_intakes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    intake_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    file_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("sales_order_intake_files.id"), nullable=True, default=None, index=True
+    )
+    username: Mapped[str] = mapped_column(String(50), default="", index=True)
+    role: Mapped[str] = mapped_column(String(20), default="")
+    # WAITING_CONFIRMATION / CONFIRMED / REJECTED / CANCELLED / BLOCKED
+    status: Mapped[str] = mapped_column(String(24), default="WAITING_CONFIRMATION", index=True)
+    doc_kind: Mapped[str] = mapped_column(String(30), default="unknown", index=True)
+    doc_kind_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    doc_kind_source: Mapped[str] = mapped_column(String(20), default="rule")
+    customer_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    customer_name_raw: Mapped[str] = mapped_column(String(120), default="")
+    customer_match_json: Mapped[str] = mapped_column(Text, default="{}")
+    customer_order_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    order_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    delivery_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    currency: Mapped[str] = mapped_column(String(8), default="CNY")
+    tax_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    remark: Mapped[str] = mapped_column(Text, default="")
+    issues_json: Mapped[str] = mapped_column(Text, default="[]")
+    extraction_json: Mapped[str] = mapped_column(Text, default="{}")
+    risk_level: Mapped[str] = mapped_column(String(10), default="low", index=True)
+    risk_json: Mapped[str] = mapped_column(Text, default="{}")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    previous_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    sales_order_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    sales_order_no: Mapped[str] = mapped_column(String(40), default="")
+    confirmed_by: Mapped[str] = mapped_column(String(50), default="")
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    rejected_by: Mapped[str] = mapped_column(String(50), default="")
+    rejected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    reject_reason: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    fields: Mapped[List["OrderIntakeField"]] = relationship(
+        back_populates="intake", cascade="all, delete-orphan", order_by="OrderIntakeField.id"
+    )
+    versions: Mapped[List["OrderIntakeVersion"]] = relationship(
+        back_populates="intake", cascade="all, delete-orphan", order_by="OrderIntakeVersion.version"
+    )
+
+
+class OrderIntakeField(Base):
+    """识别字段六要素：原始值、AI 值、来源位置、置信度、人工修改、最终值。"""
+
+    __tablename__ = "sales_order_intake_fields"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    intake_id: Mapped[int] = mapped_column(ForeignKey("sales_order_intakes.id"), index=True)
+    scope: Mapped[str] = mapped_column(String(10), default="header", index=True)  # header / item
+    item_index: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    field: Mapped[str] = mapped_column(String(60), default="", index=True)
+    label: Mapped[str] = mapped_column(String(60), default="")
+    raw_value: Mapped[str] = mapped_column(String(300), default="")
+    ai_value: Mapped[str] = mapped_column(String(300), default="")
+    final_value: Mapped[str] = mapped_column(String(300), default="")
+    source_ref: Mapped[str] = mapped_column(String(120), default="")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    edited_by: Mapped[str] = mapped_column(String(50), default="")
+    edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    intake: Mapped[OrderIntake] = relationship(back_populates="fields")
+
+
+class OrderIntakeVersion(Base):
+    """待确认订单版本快照：修改识别结果、重新识别都留一份可对比的历史。"""
+
+    __tablename__ = "sales_order_intake_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    intake_id: Mapped[int] = mapped_column(ForeignKey("sales_order_intakes.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
+    change_reason: Mapped[str] = mapped_column(String(200), default="")
+    changed_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    intake: Mapped[OrderIntake] = relationship(back_populates="versions")
+
+
+class CustomerProductMapping(Base):
+    """客户商品编码 → ERP 商品映射：只由已确认订单或人工维护产生。
+
+    未确认的 AI 猜测只存在于待确认订单里，不写入本表；回滚用 status + version 表达，
+    历史记录不删除，便于追溯是谁在什么时候改过映射。
+    """
+
+    __tablename__ = "sales_order_product_mappings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    customer_id: Mapped[int] = mapped_column(Integer, index=True)
+    source_code: Mapped[str] = mapped_column(String(80), default="", index=True)
+    source_name: Mapped[str] = mapped_column(String(120), default="")
+    source_spec: Mapped[str] = mapped_column(String(120), default="")
+    source_unit: Mapped[str] = mapped_column(String(20), default="")
+    product_id: Mapped[int] = mapped_column(Integer, index=True)
+    unit_factor: Mapped[float] = mapped_column(Float, default=1.0)
+    confidence: Mapped[float] = mapped_column(Float, default=1.0)
+    source: Mapped[str] = mapped_column(String(20), default="confirmed")  # confirmed/manual
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    previous_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    intake_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class AutonomousRepair(Base):
+    """异常自纠记录：修复前后快照 + 规则 + 结果，禁止无痕修改。
+
+    只允许低风险动作（重试任务、重新校验识别结果、恢复等待任务），
+    任何涉及正式单据金额/库存/审批的修改都不在自动修复范围内。
+    """
+
+    __tablename__ = "autonomous_repairs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    task_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    intake_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    anomaly_type: Mapped[str] = mapped_column(String(40), default="", index=True)
+    action: Mapped[str] = mapped_column(String(40), default="")
+    rule: Mapped[str] = mapped_column(String(60), default="manual")  # manual / auto_retry / auto_revalidate
+    risk: Mapped[str] = mapped_column(String(10), default="low")
+    before_json: Mapped[str] = mapped_column(Text, default="{}")
+    after_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="applied", index=True)
+    result: Mapped[str] = mapped_column(Text, default="")
+    actor: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class CustomerOrderKnowledge(Base):
+    """客户订单知识：单位换算、交货要求、单据习惯等，按客户隔离。
+
+    只由「已确认订单」或人工维护产生；每次修改生成新版本，回滚只是把旧版本
+    重新启用，历史记录永远保留，便于追溯客户习惯是什么时候变的。
+    """
+
+    __tablename__ = "customer_order_knowledge"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    customer_id: Mapped[int] = mapped_column(Integer, index=True)
+    # unit_conversion / delivery_requirement / remark_template / doc_habit
+    kind: Mapped[str] = mapped_column(String(30), default="", index=True)
+    key: Mapped[str] = mapped_column(String(80), default="", index=True)
+    value: Mapped[str] = mapped_column(String(300), default="")
+    unit_from: Mapped[str] = mapped_column(String(20), default="")
+    unit_to: Mapped[str] = mapped_column(String(20), default="")
+    factor: Mapped[float] = mapped_column(Float, default=1.0)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/rolled_back
+    source: Mapped[str] = mapped_column(String(20), default="confirmed")  # confirmed/manual
+    intake_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    previous_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)

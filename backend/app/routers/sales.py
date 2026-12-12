@@ -17,14 +17,15 @@ from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
 from ..permissions import has_permission
 from ..schemas import SalesOrderCreate, SalesOrderUpdate, StatusUpdate
 from ..scoping import apply_owner_scope, ensure_owner, own_scope
-from ..services import alerts, approvals, credit as credit_service
-from ..services import approval_flow, credit_policy, matching
+from ..services import alerts, approvals
+from ..services import approval_flow, credit_policy
 from ..services import outbound as outbound_service
 from ..services import reservation
+from ..services import sales_orders as sales_service
 from ..services.docx_render import build_default_document, build_docx_download, money
 from ..services.product_type import ensure_product_type
-from ..services.stock import apply_stock_change, deduct_stock
-from ..utils import gen_order_no, serialize_sales_order
+from ..services.stock import apply_stock_change
+from ..utils import serialize_sales_order
 
 router = APIRouter(prefix="/api/sales-orders", tags=["销售订单"])
 
@@ -46,25 +47,8 @@ def _get_order(db: Session, order_id: int, user: User, action: str = "查看") -
 
 
 def _learn_aliases(db: Session, items, raw_customer_name: str, customer: Optional[Customer]) -> None:
-    """把用户确认过的「识别名 → 商品/客户」记下来，下次识别直接命中。"""
-    entries = []
-    for item in items or []:
-        product_id = item.get("product_id") if isinstance(item, dict) else item.product_id
-        raw_name = item.get("raw_name") if isinstance(item, dict) else item.raw_name
-        if product_id and raw_name:
-            entries.append((product_id, raw_name))
-    if entries:
-        names = matching.product_name_map(db, [product_id for product_id, _ in entries])
-        matching.learn_item_aliases(db, entries, names, source="ocr")
-    if raw_customer_name and customer:
-        matching.learn_alias(
-            db,
-            "customer",
-            customer.id,
-            raw_customer_name,
-            canonical=customer.name,
-            source="ocr",
-        )
+    """兼容旧调用：别名学习统一由销售业务服务实现。"""
+    sales_service.learn_aliases(db, items, raw_customer_name, customer)
 
 
 @router.get("", summary="销售订单列表")
@@ -252,55 +236,8 @@ def create_order(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("sales:manage")),
 ):
-    customer = db.get(Customer, payload.customer_id)
-    if not customer:
-        raise HTTPException(status_code=400, detail="客户不存在")
-    # 数据范围：销售员只能给本人负责的客户下单；公海客户可领取
-    if own_scope(user.role):
-        if customer.owner and customer.owner != user.username:
-            raise HTTPException(status_code=403, detail="数据范围限制：该客户由其他销售负责")
-        customer.owner = user.username
-    if not payload.items:
-        raise HTTPException(status_code=400, detail="订单明细不能为空")
-
-    order = SalesOrder(
-        order_no=gen_order_no(db, SalesOrder, "SO"),
-        customer_id=payload.customer_id,
-        order_date=payload.order_date or datetime.now(),
-        discount_amount=max(payload.discount_amount, 0),
-        tax_rate=max(payload.tax_rate, 0),
-        remark=payload.remark,
-        photo_path=payload.photo_path,
-        photo_name=payload.photo_name,
-        photo_paths=json.dumps(
-            [page.model_dump() for page in payload.photo_paths], ensure_ascii=False
-        ),
-        ocr_status=payload.ocr_status,
-        ocr_raw=payload.ocr_raw,
-        created_by=user.username,
-        status="draft",
-    )
-    ids = [item.product_id for item in payload.items]
-    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(ids))).all()}
-    total = 0.0
-    for item in payload.items:
-        product = products.get(item.product_id)
-        if not product:
-            raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不存在")
-        ensure_product_type(product, "finished_good", "销售订单")
-        amount = round(item.quantity * item.unit_price, 2)
-        total += amount
-        order.items.append(
-            SalesOrderItem(
-                product_id=item.product_id,
-                quantity=item.quantity,
-                unit_price=item.unit_price,
-                amount=amount,
-            )
-        )
-    order.total_amount = round(total - order.discount_amount, 2)
-    _learn_aliases(db, payload.items, payload.raw_customer_name, customer)
-    db.add(order)
+    order = sales_service.create_order(db, payload, user)
+    customer = db.get(Customer, order.customer_id)
     db.commit()
     db.refresh(order)
     record(
@@ -308,7 +245,7 @@ def create_order(
         role=user.role,
         action="创建销售订单",
         resource=f"销售订单 {order.order_no}",
-        detail=f"客户 {customer.name}，金额 {order.total_amount:,.2f}",
+        detail=f"客户 {customer.name if customer else ''}，金额 {order.total_amount:,.2f}",
         request=request,
     )
     return serialize_sales_order(order)
@@ -330,50 +267,8 @@ def _require(action: str, permission: str, user: User) -> None:
 
 
 def _confirm_stock(db: Session, order: SalesOrder, user: User) -> List[str]:
-    """确认订单；出库模式下只确认单据，库存由出库单扣减。
-
-    返回需要提示给用户的信用告警。
-    """
-    for item in order.items:
-        ensure_product_type(item.product, "finished_good", "销售出库")
-    # 信用校验放在扣库存之前：block 策略下超额订单不允许出库
-    credit = credit_service.check_order(db, order)
-    if credit.get("blocked"):
-        # 已批准的特批可以放行这一单，其余情况一律拦截
-        override = credit_policy.approved_override(db, order.id)
-        if override is None:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    credit["message"]
-                    + "；请先回收欠款、调整信用额度，或在订单详情里申请「超额特批」"
-                ),
-            )
-
-    if settings.SALES_SHIPPING_MODE == "direct":
-        # 兼容旧流程：审批通过即出库扣减库存
-        shortages = [
-            f"{item.product.name}（需 {item.quantity}，库存 {item.product.stock_qty}）"
-            for item in order.items
-            if item.product.stock_qty < item.quantity
-        ]
-        if shortages:
-            raise HTTPException(status_code=400, detail="库存不足：" + "；".join(shortages))
-        for item in order.items:
-            deduct_stock(
-                db,
-                item.product,
-                item.quantity,
-                reason=f"销售订单 {order.order_no} 出库",
-                biz_type="销售出库",
-                ref_no=order.order_no,
-                username=user.username,
-            )
-    else:
-        # 出库模式：确认订单只占用可用量，库存等出库单确认时才扣
-        reservation.reserve_for_order(db, order, user)
-    order.status = "confirmed"
-    return [credit["message"]] if credit.get("warn") else []
+    """确认订单：正式业务逻辑统一由销售业务服务实现，路由只负责事务与审计。"""
+    return sales_service.confirm_order(db, order, user)
 
 
 @router.post("/{order_id}/status", summary="变更订单状态（提交/审批/驳回/完成/取消）")

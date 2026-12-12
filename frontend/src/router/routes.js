@@ -473,6 +473,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'ai-work-center',
+    name: 'ai-work-center',
+    component: () => import('../views/AutonomousWorkCenter.vue'),
+    meta: {
+      title: 'AI 自动工作中心',
+      icon: 'Monitor',
+      perm: 'autonomous:view',
+      group: '智能',
+      desc: '客户订单智能接收、销售确认、跨模块自动推进与异常自纠',
+    },
+  },
+  {
     path: 'ai',
     name: 'ai',
     component: () => import('../views/AiAssistant.vue'),

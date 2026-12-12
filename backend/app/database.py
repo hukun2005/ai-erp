@@ -148,6 +148,26 @@ def _columns(conn, tables: Set[str], table: str) -> Set[str]:
     return {column["name"] for column in inspect(conn).get_columns(table)}
 
 
+def _ensure_autonomous_columns(conn, tables: Set[str]) -> None:
+    """客户订单收件箱新增的溯源列，老库升级时补齐（新表由 create_all 负责）。"""
+    if "sales_orders" not in tables:
+        return
+    columns = {column["name"] for column in inspect(conn).get_columns("sales_orders")}
+    for name, ddl in (
+        ("customer_order_no", "VARCHAR(60) DEFAULT ''"),
+        ("source_intake_id", "INTEGER"),
+        ("source_file_sha256", "VARCHAR(64) DEFAULT ''"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE sales_orders ADD COLUMN {name} {ddl}"))
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_sales_orders_customer_order_no "
+            "ON sales_orders (customer_order_no)"
+        )
+    )
+
+
 def _sqlite_db_path() -> Path | None:
     """取当前 SQLite 数据库文件路径；非 SQLite 或内存库返回 None。"""
     url = settings.DATABASE_URL
@@ -208,6 +228,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_ledger_indexes(conn)
         tables = set(inspect(conn).get_table_names())
         _ensure_inventory_columns(conn, tables)
+        _ensure_autonomous_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")
