@@ -70,6 +70,7 @@ from .routers import (
     settings as settings_router,
     stocktakes,
     tax,
+    template_bridge,
     templates,
     transfers,
     uploads,
@@ -191,6 +192,7 @@ app.include_router(view_config.router)
 app.include_router(dynamic_view.router)
 app.include_router(print_center.router)
 app.include_router(business_tags.router)
+app.include_router(template_bridge.router)
 app.include_router(settings_router.router)
 app.include_router(backup.router)
 

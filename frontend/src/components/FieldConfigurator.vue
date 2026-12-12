@@ -18,6 +18,7 @@ const props = defineProps({
   initialFixed: { type: Object, default: () => ({}) },
   initialAlign: { type: Object, default: () => ({}) },
   initialSorts: { type: Array, default: () => [] },
+  initialDetailGroups: { type: Array, default: () => [] },
   lockedFields: { type: Array, default: () => [] },
   showLevel: { type: Boolean, default: false },
   showRecommend: { type: Boolean, default: true },
@@ -35,6 +36,7 @@ const widths = reactive({})
 const fixed = reactive({})
 const aligns = reactive({})
 const sorts = ref([])
+const detailGroups = ref([])
 const aliasLevel = ref('personal')
 const levelType = ref('personal')
 const levelKey = ref('')
@@ -81,6 +83,57 @@ const previewColumns = computed(() =>
   })),
 )
 
+// 详情分组可用的字段：只列当前用户有权查看、且支持详情展示的字段
+const detailFieldOptions = computed(() =>
+  fields.value.filter((field) => field.detailable !== false && field.scope === 'header'),
+)
+
+function fieldLabelOf(key) {
+  return fields.value.find((field) => field.field_key === key)?.label || key
+}
+
+function addDetailGroup() {
+  detailGroups.value.push({
+    key: `group${Date.now()}`,
+    name: `分组 ${detailGroups.value.length + 1}`,
+    fields: [],
+    collapsed: false,
+  })
+}
+
+function removeDetailGroup(index) {
+  detailGroups.value.splice(index, 1)
+}
+
+function moveDetailGroup(index, offset) {
+  const target = index + offset
+  if (target < 0 || target >= detailGroups.value.length) return
+  const next = detailGroups.value.slice()
+  ;[next[index], next[target]] = [next[target], next[index]]
+  detailGroups.value = next
+}
+
+let groupDragIndex = -1
+function onGroupDragStart(index) {
+  groupDragIndex = index
+}
+function onGroupDrop(index) {
+  if (groupDragIndex < 0 || groupDragIndex === index) return
+  const next = detailGroups.value.slice()
+  const [moved] = next.splice(groupDragIndex, 1)
+  next.splice(index, 0, moved)
+  detailGroups.value = next
+  groupDragIndex = -1
+}
+
+function moveDetailField(group, index, offset) {
+  const target = index + offset
+  if (target < 0 || target >= group.fields.length) return
+  const next = group.fields.slice()
+  ;[next[index], next[target]] = [next[target], next[index]]
+  group.fields = next
+}
+
 const aliasLevelOptions = [
   { value: 'personal', label: '仅自己（个人）' },
   { value: 'position', label: '本岗位' },
@@ -113,6 +166,12 @@ async function load() {
       aligns[field.field_key] = props.initialAlign[field.field_key] || field.align || 'left'
     })
     sorts.value = (props.initialSorts || []).map((item) => ({ ...item }))
+    detailGroups.value = (props.initialDetailGroups || []).map((group) => ({
+      key: group.key || `group${Date.now()}${Math.random().toString(16).slice(2, 8)}`,
+      name: group.name || '自定义分组',
+      fields: [...(group.fields || [])],
+      collapsed: !!group.collapsed,
+    }))
     viewName.value = viewName.value || `${props.moduleName || props.moduleKey} 视图`
     await loadPreview()
   } finally {
@@ -253,6 +312,16 @@ async function submit() {
       selected.value.map((key) => [key, aligns[key] || 'left']),
     ),
     sorts: sorts.value.filter((item) => item.field),
+    detail: {
+      groups: detailGroups.value
+        .filter((group) => (group.fields || []).length)
+        .map((group) => ({
+          key: group.key,
+          name: group.name || '自定义分组',
+          fields: group.fields.slice(),
+          collapsed: !!group.collapsed,
+        })),
+    },
     name: name.value,
     level_type: levelType.value,
     level_key: levelKey.value,
@@ -436,6 +505,67 @@ defineExpose({ load, submit, selected })
             <el-button link type="danger" @click="sorts.splice(index, 1)">移除</el-button>
           </div>
           <el-button link type="primary" @click="addSort">+ 添加排序字段</el-button>
+        </div>
+
+        <div class="detail-box">
+          <div class="pane-title">
+            详情页分组 · 可拖拽排序
+            <span class="batch-ops">
+              <el-button link type="primary" size="small" @click="addDetailGroup">+ 新增分组</el-button>
+            </span>
+          </div>
+          <div class="detail-hint">
+            分组只影响详情页展示顺序与折叠状态，不改变字段权限，也不影响打印模板。
+          </div>
+          <div
+            v-for="(group, index) in detailGroups"
+            :key="group.key"
+            class="detail-group-card"
+            draggable="true"
+            @dragstart="onGroupDragStart(index)"
+            @dragover.prevent
+            @drop="onGroupDrop(index)"
+          >
+            <div class="detail-group-head">
+              <span class="drag-handle">⋮⋮</span>
+              <el-input v-model="group.name" size="small" placeholder="分组名称" style="width: 160px" />
+              <el-checkbox v-model="group.collapsed" size="small">默认折叠</el-checkbox>
+              <span class="detail-group-ops">
+                <el-button link @click="moveDetailGroup(index, -1)">上移</el-button>
+                <el-button link @click="moveDetailGroup(index, 1)">下移</el-button>
+                <el-button link type="danger" @click="removeDetailGroup(index)">删除</el-button>
+              </span>
+            </div>
+            <el-select
+              v-model="group.fields"
+              multiple
+              filterable
+              size="small"
+              placeholder="选择该分组展示的字段"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="field in detailFieldOptions"
+                :key="field.field_key"
+                :label="field.label"
+                :value="field.field_key"
+              />
+            </el-select>
+            <div v-if="group.fields.length" class="detail-order">
+              <span
+                v-for="(key, fieldIndex) in group.fields"
+                :key="key"
+                class="detail-order-item"
+              >
+                {{ fieldLabelOf(key) }}
+                <el-button link size="small" @click="moveDetailField(group, fieldIndex, -1)">↑</el-button>
+                <el-button link size="small" @click="moveDetailField(group, fieldIndex, 1)">↓</el-button>
+              </span>
+            </div>
+          </div>
+          <div v-if="!detailGroups.length" class="detail-hint">
+            还没有详情分组；不配置时详情页按系统默认分组展示。
+          </div>
         </div>
       </div>
 
@@ -643,6 +773,50 @@ defineExpose({ load, submit, selected })
   margin-top: 14px;
   border-top: 1px solid var(--border-color);
   padding-top: 10px;
+}
+.detail-box {
+  margin-top: 14px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 10px;
+}
+.detail-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+.detail-group-card {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--bg-card);
+  cursor: move;
+}
+.detail-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.detail-group-ops {
+  margin-left: auto;
+}
+.detail-order {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.detail-order-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  border-radius: 4px;
+  padding: 2px 6px;
 }
 .sort-row {
   display: flex;

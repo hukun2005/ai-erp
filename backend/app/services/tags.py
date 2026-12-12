@@ -333,9 +333,11 @@ def create_custom_tag(db: Session, user: User, payload: dict) -> dict:
     if not tag_key:
         import re
 
-        tag_key = "custom_" + re.sub(r"[^a-zA-Z0-9_]", "", name.lower()) or "custom_tag"
+        slug = re.sub(r"[^a-zA-Z0-9_]", "", name.lower())
+        # 中文名称去掉非 ASCII 后可能为空，退化为时间戳键，避免所有中文标签撞成同一个 key
+        tag_key = ("custom_" + slug) if slug else "custom_%d" % int(datetime.now().timestamp() * 1000)
         if TAG_KEY_BY_MODULE.get(module_key, {}).get(tag_key):
-            tag_key = f"custom_{int(datetime.now().timestamp())}"
+            tag_key = "custom_%d" % int(datetime.now().timestamp() * 1000)
     tenant = field_service.tenant_of(user)
     if TAG_KEY_BY_MODULE.get(module_key, {}).get(tag_key):
         raise ValueError("该标签编码属于系统标准标签，不能自定义覆盖")
@@ -455,6 +457,113 @@ def unassign_tag(db: Session, user: User, payload: dict) -> dict:
         db.delete(row)
         db.commit()
     return {"module_key": module_key, "biz_id": biz_id, "tag_key": tag_key, "assigned": False}
+
+
+def batch_assign(db: Session, user: User, payload: dict) -> dict:
+    """批量打标 / 取消 / 替换。
+
+    - add：给选中单据追加标签，已有分配不重复写；
+    - remove：只删除选中的标签分配，其他标签不动；
+    - replace：先清空这些单据的全部企业标签，再写入选中标签。
+
+    系统标准标签仍由业务数据计算，任何批量操作都不能手工勾选，
+    发现系统标签直接拒绝，避免出现与业务事实不符的标记。
+    """
+    action = str(payload.get("action") or "add").lower()
+    if action not in ("add", "remove", "replace"):
+        raise ValueError("action 只能是 add / remove / replace")
+    module_key = str(payload.get("module_key") or "").strip()
+    if not module_key:
+        raise ValueError("请选择业务模块")
+    raw_ids = payload.get("biz_ids") or []
+    if not isinstance(raw_ids, list):
+        raise ValueError("biz_ids 必须是数组")
+    biz_ids: List[int] = []
+    for item in raw_ids[:500]:
+        try:
+            value = int(item)
+        except (TypeError, ValueError):
+            continue
+        if value > 0 and value not in biz_ids:
+            biz_ids.append(value)
+    if not biz_ids:
+        raise ValueError("请至少选择一条业务单据")
+    raw_keys = payload.get("tag_keys") or []
+    if not isinstance(raw_keys, list):
+        raise ValueError("tag_keys 必须是数组")
+    tag_keys = [str(item) for item in raw_keys[:20] if str(item or "").strip()]
+    tag_keys = list(dict.fromkeys(tag_keys))
+
+    tenant = field_service.tenant_of(user)
+    # 先同步系统标签目录，确保「系统标签不能手工勾选」的校验能命中真实定义
+    sync_system_tags(db, tenant)
+    tags: Dict[str, BusinessTagDefinition] = {}
+    if action in ("add", "replace"):
+        if not tag_keys:
+            raise ValueError("请至少选择一个企业标签")
+        for tag_key in tag_keys:
+            tag = db.scalar(
+                select(BusinessTagDefinition)
+                .where(BusinessTagDefinition.tenant_id == tenant)
+                .where(BusinessTagDefinition.module_key == module_key)
+                .where(BusinessTagDefinition.tag_key == tag_key)
+            )
+            if not tag:
+                raise LookupError("标签不存在：%s" % tag_key)
+            if tag.kind == "system":
+                raise PermissionError("系统标准标签由业务数据自动计算，不能批量勾选")
+            if not tag.enabled:
+                raise ValueError("标签已停用：%s" % tag.name)
+            if not tag.shared and tag.created_by != user.username:
+                raise PermissionError("无权使用他人私有标签：%s" % tag.name)
+            tags[tag_key] = tag
+
+    existing = db.scalars(
+        select(BusinessTagAssignment)
+        .where(BusinessTagAssignment.tenant_id == tenant)
+        .where(BusinessTagAssignment.module_key == module_key)
+        .where(BusinessTagAssignment.biz_id.in_(biz_ids))
+    ).all()
+    assigned_map = {(row.biz_id, row.tag_key): row for row in existing}
+    removed = 0
+    if action == "replace":
+        for row in existing:
+            db.delete(row)
+            removed += 1
+        assigned_map.clear()
+    elif action == "remove":
+        for tag_key in tag_keys:
+            for biz_id in biz_ids:
+                row = assigned_map.get((biz_id, tag_key))
+                if row is not None:
+                    db.delete(row)
+                    removed += 1
+
+    assigned = 0
+    if action in ("add", "replace"):
+        for biz_id in biz_ids:
+            for tag_key in tag_keys:
+                if (biz_id, tag_key) in assigned_map:
+                    continue
+                db.add(
+                    BusinessTagAssignment(
+                        tenant_id=tenant,
+                        module_key=module_key,
+                        biz_id=biz_id,
+                        tag_key=tag_key,
+                        assigned_by=user.username,
+                    )
+                )
+                assigned += 1
+    db.commit()
+    return {
+        "action": action,
+        "module_key": module_key,
+        "biz_count": len(biz_ids),
+        "tag_keys": tag_keys,
+        "assigned": assigned,
+        "removed": removed,
+    }
 
 
 def assigned_ids(db: Session, tenant: str, module_key: str, tag_key: str) -> List[int]:
