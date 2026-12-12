@@ -14,6 +14,7 @@ from .database import SessionLocal, backup_before_upgrade, ensure_schema
 from .scheduler import scheduler
 from .seed import seed
 from .services import gl as gl_service
+from .services.field_registry import service as field_registry_service
 from .routers import (
     adjustments,
     ai,
@@ -34,10 +35,11 @@ from .routers import (
     decision,
     document_center,
     document_import,
+    dynamic_view,
+    field_registry,
     finance,
     inbox,
-    inbounds,
-    inquiries,
+    inbounds,    inquiries,
     inventory,
     invoices,
     ledger,
@@ -48,6 +50,7 @@ from .routers import (
     payables,
     period,
     pipeline,
+    print_center,
     print_jobs,
     production,
     production_center,
@@ -70,6 +73,7 @@ from .routers import (
     transfers,
     uploads,
     users,
+    view_config,
     vision,
     warehouses,
 )
@@ -90,6 +94,8 @@ async def lifespan(app: FastAPI):
     try:
         seed(db)
         gl_service.seed_accounts(db)
+        # 字段注册表为空时按代码目录初始化一次；有记录则保留管理员改动
+        field_registry_service.ensure_registry(db)
     finally:
         db.close()
     # 后台巡检与自动化规则求值；没有它，没人动库存时系统永远不预警
@@ -174,6 +180,10 @@ app.include_router(automations.router)
 app.include_router(autonomous.router)
 app.include_router(risk.router)
 app.include_router(search.router)
+app.include_router(field_registry.router)
+app.include_router(view_config.router)
+app.include_router(dynamic_view.router)
+app.include_router(print_center.router)
 app.include_router(settings_router.router)
 app.include_router(backup.router)
 

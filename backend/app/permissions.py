@@ -88,6 +88,11 @@ ALL_PERMISSIONS = [
     "automation:manage",
     "approval:manage",
     "credit:manage",
+    # 动态业务视图与打印配置中心
+    "view:config:view",
+    "view:config:manage",
+    "view:print",
+    "field:permission:manage",
     "document:view",
     "document:import",
 ]
@@ -140,6 +145,8 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "autonomous:view",
             "order:intake",
             "order:confirm",
+            "view:config:view",
+            "view:print",
         ],
         "data_scope": "own",
         "insight_types": ["trend", "best_seller", "customer", "workflow"],
@@ -184,6 +191,8 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "ai:replenish",
             "ai:forecast",
             "autonomous:view",
+            "view:config:view",
+            "view:print",
         ],
         "data_scope": "own",
         "insight_types": ["stock", "slow_moving", "trend", "best_seller"],
@@ -231,6 +240,8 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "ai:assist",
             "ai:insight",
             "autonomous:view",
+            "view:config:view",
+            "view:print",
         ],
         "data_scope": "all",
         "insight_types": ["stock", "slow_moving", "workflow"],
@@ -288,6 +299,8 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "ai:insight",
             "ai:forecast",
             "autonomous:view",
+            "view:config:view",
+            "view:print",
         ],
         "data_scope": "all",
         "insight_types": ["finance", "trend", "best_seller"],
@@ -323,6 +336,34 @@ def can_view_cost(role: str) -> bool:
     销售角色即便能看商品与订单，也不应看到成本价；采购、仓管、财务、管理、超管可见。
     """
     return any(has_permission(role, p) for p in ("finance:view", "purchase:view", "inventory:view"))
+
+
+# 敏感字段的系统基线：无论企业怎么配置字段权限，都必须先满足这里的角色权限。
+# 这是安全底线，字段权限表只能在基线之上收紧，不能放开。
+SENSITIVE_BASELINE: Dict[str, tuple] = {
+    "cost": ("finance:view", "purchase:view", "inventory:view"),
+    "price": ("sales:view", "purchase:view", "finance:view", "inventory:view"),
+    "finance": ("finance:view", "ledger:view", "payable:view"),
+    "bank": ("bank:view",),
+    "hr": ("user:manage",),
+}
+
+
+def sensitive_baseline_ok(role: str, group: str) -> bool:
+    """敏感字段基线校验：未声明分组的按「无限制」处理（字段本身已标记 sensitive）。"""
+    required = SENSITIVE_BASELINE.get(group or "", ())
+    if not required:
+        return True
+    return any(has_permission(role, permission) for permission in required)
+
+
+def can_manage_field_permissions(role: str) -> bool:
+    return has_permission(role, "field:permission:manage")
+
+
+def can_manage_view_config(role: str) -> bool:
+    return has_permission(role, "view:config:manage")
+
 
 
 def insight_types_for(role: str) -> Set[str]:

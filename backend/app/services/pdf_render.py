@@ -156,6 +156,7 @@ def render_document(
     signs = spec.get("signs") or tpl["signs"]
     rows = spec.get("rows") or []
     meta = spec.get("meta") or []
+    logo_path = spec.get("logo_path") or ""
 
     width, height = options.size()
     margin = options.margin_mm * mm
@@ -178,6 +179,20 @@ def render_document(
         c.setFillColor(INK)
         c.setFont(FONT, 16 if first else 12)
         c.drawString(margin + offset_x, y - 16 * mm if first else y - 10 * mm, title)
+        # 企业 Logo：只画首页，文件不可读时忽略，不影响打印
+        if first and logo_path:
+            try:
+                c.drawImage(
+                    logo_path,
+                    width - margin + offset_x - 18 * mm,
+                    y - 18 * mm,
+                    width=16 * mm,
+                    height=16 * mm,
+                    preserveAspectRatio=True,
+                    mask="auto",
+                )
+            except Exception:  # noqa: BLE001
+                pass
         if company:
             c.setFont(FONT, 9)
             c.setFillColor(MUTED)

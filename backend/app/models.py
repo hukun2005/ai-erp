@@ -21,6 +21,10 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(200))
     full_name: Mapped[str] = mapped_column(String(50), default="")
     role: Mapped[str] = mapped_column(String(20), default="staff")  # admin / staff
+    # 多租户与四级视图配置的归属键：部门/岗位用文本名，避免为本需求新建组织架构模块
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    department: Mapped[str] = mapped_column(String(60), default="", index=True)
+    position: Mapped[str] = mapped_column(String(60), default="", index=True)
     phone: Mapped[Optional[str]] = mapped_column(
         String(30), unique=True, index=True, nullable=True, default=None
     )
@@ -3572,6 +3576,213 @@ class AutonomousRepair(Base):
     status: Mapped[str] = mapped_column(String(20), default="applied", index=True)
     result: Mapped[str] = mapped_column(Text, default="")
     actor: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class BusinessFieldDefinition(Base):
+    """业务字段注册表：只有登记在这里的字段才允许出现在页面、打印与导出里。
+
+    代码内目录是唯一事实来源，启动时幂等同步；管理员可以改标签、说明和启用状态，
+    但不能凭空新增一个数据库里不存在的字段，避免前端/接口直接暴露任意列。
+    """
+
+    __tablename__ = "business_field_definitions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "module_key", "field_key", name="uq_business_field"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), index=True)
+    field_key: Mapped[str] = mapped_column(String(80), index=True)
+    label: Mapped[str] = mapped_column(String(60), default="")
+    field_type: Mapped[str] = mapped_column(String(20), default="text")
+    group_key: Mapped[str] = mapped_column(String(40), default="basic")
+    group_label: Mapped[str] = mapped_column(String(60), default="基础信息")
+    source: Mapped[str] = mapped_column(String(80), default="")
+    description: Mapped[str] = mapped_column(String(300), default="")
+    scope: Mapped[str] = mapped_column(String(10), default="header", index=True)  # header / item
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    sensitive_group: Mapped[str] = mapped_column(String(20), default="")
+    listable: Mapped[bool] = mapped_column(Boolean, default=True)
+    detailable: Mapped[bool] = mapped_column(Boolean, default=True)
+    printable: Mapped[bool] = mapped_column(Boolean, default=True)
+    exportable: Mapped[bool] = mapped_column(Boolean, default=True)
+    filterable: Mapped[bool] = mapped_column(Boolean, default=False)
+    sortable: Mapped[bool] = mapped_column(Boolean, default=False)
+    aggregatable: Mapped[bool] = mapped_column(Boolean, default=False)
+    editable: Mapped[bool] = mapped_column(Boolean, default=False)
+    format: Mapped[str] = mapped_column(String(20), default="text")
+    enum_options: Mapped[list] = mapped_column(JSON, default=list)
+    default_width: Mapped[int] = mapped_column(Integer, default=140)
+    align: Mapped[str] = mapped_column(String(10), default="left")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    registry_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class BusinessFieldPermission(Base):
+    """字段六维权限：查看/修改/打印/导出/筛选/排序。
+
+    角色级与用户级各可配置一条；用户级只能在角色级基础上收紧（求交集），
+    敏感字段还要先通过系统基线，防止「企业配置放开成本字段」变成越权。
+    """
+
+    __tablename__ = "business_field_permissions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "module_key", "field_key", "subject_type", "subject",
+            name="uq_business_field_permission",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), default="", index=True)
+    field_key: Mapped[str] = mapped_column(String(80), default="", index=True)
+    subject_type: Mapped[str] = mapped_column(String(10), default="role", index=True)  # role / user
+    subject: Mapped[str] = mapped_column(String(50), default="", index=True)
+    can_view: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_edit: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_print: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_export: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_filter: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_sort: Mapped[bool] = mapped_column(Boolean, default=True)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class BusinessFieldRegistryVersion(Base):
+    """字段注册表版本：同步、启停、权限变更都留痕，便于回溯。"""
+
+    __tablename__ = "business_field_registry_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    action: Mapped[str] = mapped_column(String(30), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class BusinessViewConfig(Base):
+    """业务视图配置：企业/部门/岗位/个人四级共用一张表，按 level_type 区分。
+
+    columns_json 只存字段 key 与宽度，具体字段元数据从注册表读；这样字段改名
+    或停用不会把配置写死。层级之间按「低层打底 + 高层合并」生效。
+    """
+
+    __tablename__ = "business_view_configs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), index=True)
+    level_type: Mapped[str] = mapped_column(String(20), default="personal", index=True)
+    level_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    columns_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    detail_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    filters_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    sorts_json: Mapped[list] = mapped_column(JSON, default=list)
+    locked_fields_json: Mapped[list] = mapped_column(JSON, default=list)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    is_shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class BusinessViewVersion(Base):
+    """视图版本快照：每次保存前留一份，支持查看与恢复历史配置。"""
+
+    __tablename__ = "business_view_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    view_id: Mapped[int] = mapped_column(Integer, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    snapshot_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    change_reason: Mapped[str] = mapped_column(String(200), default="")
+    changed_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class BusinessPrintTemplate(Base):
+    """打印模板：与页面视图完全独立，决定「打印哪些字段、怎么排版」。"""
+
+    __tablename__ = "business_print_templates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    level_type: Mapped[str] = mapped_column(String(20), default="personal", index=True)
+    level_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    fields_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    layout_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    options_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class BusinessPrintTemplateVersion(Base):
+    """打印模板版本：修改/恢复都写新版本，历史打印记录能对上当时的模板。"""
+
+    __tablename__ = "business_print_template_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    template_id: Mapped[int] = mapped_column(Integer, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    snapshot_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    change_reason: Mapped[str] = mapped_column(String(200), default="")
+    changed_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class BusinessPrintHistory(Base):
+    """打印历史：记录实际打印的字段、模板版本、操作人与数据哈希，便于追溯。"""
+
+    __tablename__ = "business_print_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), index=True)
+    biz_id: Mapped[int] = mapped_column(Integer, index=True)
+    biz_no: Mapped[str] = mapped_column(String(60), default="")
+    biz_version: Mapped[str] = mapped_column(String(40), default="")
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    template_version: Mapped[int] = mapped_column(Integer, default=0)
+    template_name: Mapped[str] = mapped_column(String(80), default="")
+    fields_json: Mapped[list] = mapped_column(JSON, default=list)
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    data_hash: Mapped[str] = mapped_column(String(64), default="")
+    is_draft: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class BusinessPrintSnapshot(Base):
+    """打印快照：把当次打印的字段值与展示文本冻结下来，业务数据变化不影响归档。"""
+
+    __tablename__ = "business_print_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    history_id: Mapped[int] = mapped_column(Integer, index=True)
+    snapshot_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 

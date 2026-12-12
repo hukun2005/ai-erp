@@ -73,6 +73,7 @@ jobs:
           tests/test_order_intake.py
           tests/test_order_workflow.py
           tests/test_order_knowledge.py
+          tests/test_dynamic_view.py
 
   frontend-win7:
     name: 前端构建（Win7 / Chromium 108）
