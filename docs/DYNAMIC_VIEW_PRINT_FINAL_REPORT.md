@@ -186,7 +186,7 @@ AI 安全：任务 key `ai.view.config`，只做结构化草稿；模型不可�
 
 | 用例集 | 结果 |
 | --- | --- |
-| `tests/test_dynamic_view.py`（新增 10 个用例） | 10 passed |
+| `tests/test_dynamic_view.py`（新增 11 个用例） | 11 passed |
 | `tests/test_schema_migration.py` `test_py38_compat.py` `test_feature_parity.py` `test_ai_security.py` | 全部通过 |
 | `tests/test_print.py` `tests/test_data_permission.py` | 全部通过 |
 | `tests/test_e2e_business_flow.py` `tests/test_ai_assistant.py` | 23 passed |
@@ -207,7 +207,7 @@ AI 安全：任务 key `ai.view.config`，只做结构化草稿；模型不可�
 以及 Electron 桌面打印通道。
 
 新增用例覆盖：注册表幂等同步、敏感字段对销售角色不可见、四级合并与锁定字段、
-个人不能维护企业视图、动态列表/详情字段裁剪、页面外字段在授权下可打印、
+个人不能维护企业视图、切换命名视图生效、动态列表/详情字段裁剪、页面外字段在授权下可打印、
 越权打印被拒（403 且给出字段名）、打印快照不随业务数据变化、模板版本/复制/删除、
 字段权限收紧后生效视图即时变化、租户隔离、AI 无模型时降级。
 

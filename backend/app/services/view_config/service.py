@@ -459,8 +459,23 @@ def _chain(db: Session, user: User, module_key: str, view_id: Optional[int]) -> 
             chosen["personal"] = item
     if view_id:
         target = next((row for row in rows if row.id == view_id), None)
-        if target and target.level_type == "personal" and target.level_key == user.username:
-            chosen["personal"] = _view_dict(target)
+        if target:
+            allowed = (
+                target.level_type == "enterprise"
+                or target.level_type == "personal" and target.level_key == user.username
+                or target.level_type == "department"
+                and (target.level_key == (user.department or "") or target.is_shared)
+                or target.level_type == "position"
+                and (target.level_key == (user.position or "") or target.is_shared)
+            )
+            if allowed:
+                # 显式切到某个视图时，以该视图为准，只保留企业默认作为打底，
+                # 避免个人默认视图把用户刚选的视图盖掉。
+                kept: Dict[str, dict] = {}
+                if target.level_type != "enterprise" and "enterprise" in chosen:
+                    kept["enterprise"] = chosen["enterprise"]
+                kept[target.level_type] = _view_dict(target)
+                chosen = kept
     return [chosen[level] for level in LEVELS if level in chosen]
 
 

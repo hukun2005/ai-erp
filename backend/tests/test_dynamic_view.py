@@ -129,6 +129,32 @@ def test_four_level_merge_and_locked_field(api):
     assert levels == ["enterprise", "department", "personal"]
 
 
+def test_switch_to_named_view_is_honored(api):
+    client = api.client
+    token = _token_for(api, "sales8", "sales")
+    created = client.post(
+        "/api/view-config/views",
+        json={
+            "module_key": "bom",
+            "level_type": "personal",
+            "name": "领料视图",
+            "columns": {"columns": ["bom_no", "name"], "hidden": ["status", "item_count"]},
+        },
+        headers=_auth(token),
+    )
+    assert created.status_code == 200, created.text
+
+    effective = client.get(
+        "/api/view-config/effective",
+        params={"module_key": "bom", "view_id": created.json()["id"]},
+        headers=_auth(token),
+    ).json()
+    keys = [column["field_key"] for column in effective["columns"]]
+    assert keys[:2] == ["bom_no", "name"]
+    assert "status" not in keys and "item_count" not in keys
+    assert effective["layers"][-1]["name"] == "领料视图"
+
+
 def test_personal_cannot_manage_enterprise_view(api):
     client = api.client
     sales_token = _token_for(api, "sales4", "sales")
