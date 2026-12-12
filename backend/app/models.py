@@ -2816,3 +2816,218 @@ class DocumentImportMappingRule(Base):
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+# ================= 企业生产知识自主学习 / 能力建模 / 日期预测 =================
+class ProductionKnowledgeSample(Base):
+    """生产知识样本：工单完成后固化的真实生产记录，是产能模型唯一学习来源。
+
+    只收录能追溯到正式报工与开工/完工时间的工单；未完成、重复报工、时间异常、
+    缺少关键关联的工单标记为无效样本，单独留存但不参与建模。
+    """
+
+    __tablename__ = "production_knowledge_samples"
+    __table_args__ = (UniqueConstraint("production_id", name="uq_knowledge_sample_order"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    production_id: Mapped[int] = mapped_column(ForeignKey("production_orders.id"), index=True)
+    order_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_lines.id"), nullable=True, default=None, index=True
+    )
+    bom_version: Mapped[str] = mapped_column(String(20), default="")
+    route_version: Mapped[str] = mapped_column(String(20), default="")
+    shift_code: Mapped[str] = mapped_column(String(20), default="")
+    # historical=历史工单 / trial=试生产 / manual=人工补录
+    sample_kind: Mapped[str] = mapped_column(String(20), default="historical", index=True)
+    # erp=真实业务记录 / manual=人工配置 / equipment=设备采集 / ai_estimate=AI 估算
+    source_type: Mapped[str] = mapped_column(String(20), default="erp")
+    people_count: Mapped[float] = mapped_column(Float, default=0.0)  # 0=数据缺失，不猜测
+    good_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    defect_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    input_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    start_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    end_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    elapsed_hours: Mapped[float] = mapped_column(Float, default=0.0)  # 结束-开始
+    downtime_hours: Mapped[float] = mapped_column(Float, default=0.0)  # 已确认停机
+    setup_hours: Mapped[float] = mapped_column(Float, default=0.0)  # 换线/准备
+    wait_material_hours: Mapped[float] = mapped_column(Float, default=0.0)  # 等待物料
+    effective_hours: Mapped[float] = mapped_column(Float, default=0.0)  # 有效运行
+    speed_per_hour: Mapped[float] = mapped_column(Float, default=0.0)
+    unit_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    plan_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    plan_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    valid: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    invalid_reason: Mapped[str] = mapped_column(String(200), default="")
+    quality_score: Mapped[float] = mapped_column(Float, default=1.0)  # 数据完整度
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    collected_by: Mapped[str] = mapped_column(String(50), default="")
+    collected_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    product: Mapped["Product"] = relationship()
+    production: Mapped["ProductionOrder"] = relationship()
+
+
+class ProductionCapacityModel(Base):
+    """生产能力模型：产品 × 生产线 × BOM 版本 × 工艺版本 × 班次 独立一条记录。
+
+    模型只保存「学习结论」，每条结论都带样本数、可信度、来源类型和适用范围；
+    产能不足或条件变化时降级为 low / insufficient，而不是继续沿用旧产能。
+    """
+
+    __tablename__ = "production_capacity_models"
+    __table_args__ = (
+        UniqueConstraint(
+            "product_id",
+            "line_id",
+            "bom_version",
+            "route_version",
+            "shift_code",
+            "people_bucket",
+            name="uq_capacity_model_key",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("production_lines.id"), index=True)
+    bom_version: Mapped[str] = mapped_column(String(20), default="")
+    route_version: Mapped[str] = mapped_column(String(20), default="")
+    shift_code: Mapped[str] = mapped_column(String(20), default="")
+    people_bucket: Mapped[int] = mapped_column(Integer, default=0)  # 0=人数未知
+    speed_per_hour: Mapped[float] = mapped_column(Float, default=0.0)
+    unit_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    setup_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    downtime_ratio: Mapped[float] = mapped_column(Float, default=0.0)
+    range_low: Mapped[float] = mapped_column(Float, default=0.0)
+    range_high: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_count: Mapped[int] = mapped_column(Integer, default=0)
+    valid_sample_count: Mapped[int] = mapped_column(Integer, default=0)
+    latest_sample_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime, nullable=True, default=None
+    )
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    confidence_level: Mapped[str] = mapped_column(String(20), default="unknown")
+    # real=真实生产数据 / configured=企业配置 / estimate=AI 估算 / assumption=未验证假设
+    source_type: Mapped[str] = mapped_column(String(20), default="real")
+    status: Mapped[str] = mapped_column(String(20), default="insufficient", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    factors: Mapped[dict] = mapped_column(JSON, default=dict)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    product: Mapped["Product"] = relationship()
+    line: Mapped["ProductionLine"] = relationship()
+
+
+class ProductionCapacityModelVersion(Base):
+    """能力模型版本：每次学习/回滚生成快照，历史模型永不覆盖。"""
+
+    __tablename__ = "production_capacity_model_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("production_capacity_models.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    change_reason: Mapped[str] = mapped_column(String(300), default="")
+    sample_ids: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    # active=当前生效 / superseded=已被新版本替代 / rolled_back=已回滚
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+    model: Mapped["ProductionCapacityModel"] = relationship()
+
+
+class ProductionLearningLog(Base):
+    """学习记录：采集、建模、反馈、回滚全过程留痕；幂等键保证重复执行不重复建模。"""
+
+    __tablename__ = "production_learning_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    log_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    learning_type: Mapped[str] = mapped_column(String(30), index=True)
+    # collect / train / feedback / rollback / reject_sample
+    scope: Mapped[str] = mapped_column(String(120), default="")
+    product_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    line_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    samples_used: Mapped[int] = mapped_column(Integer, default=0)
+    samples_rejected: Mapped[int] = mapped_column(Integer, default=0)
+    models_touched: Mapped[int] = mapped_column(Integer, default=0)
+    updates: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="success", index=True)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(120), unique=True, nullable=True, default=None
+    )
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class ProductionStaffingConfig(Base):
+    """人员与班次配置：岗位人数、人工工时成本与实测产出；没有数据时留空不编造。"""
+
+    __tablename__ = "production_staffing_configs"
+    __table_args__ = (
+        UniqueConstraint("line_id", "shift_code", "people_count", name="uq_staffing_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("production_lines.id"), index=True)
+    shift_code: Mapped[str] = mapped_column(String(20), default="")
+    people_count: Mapped[int] = mapped_column(Integer, default=0)
+    roles: Mapped[list] = mapped_column(JSON, default=list)
+    labor_hour_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    overtime_multiplier: Mapped[float] = mapped_column(Float, default=1.5)
+    measured_speed_per_hour: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_count: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual/learned
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    line: Mapped["ProductionLine"] = relationship()
+
+
+class ProductionWorkCalendar(Base):
+    """工作日历：工作日 / 休息日 / 节假日；日期预测与排程必须跳过非工作日。"""
+
+    __tablename__ = "production_work_calendars"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    calendar_date: Mapped[str] = mapped_column(String(10), unique=True, index=True)
+    is_workday: Mapped[bool] = mapped_column(Boolean, default=True)
+    shift_codes: Mapped[list] = mapped_column(JSON, default=list)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class ProductionSimulationScenario(Base):
+    """生产计划模拟方案：只读推演，永不直接改工单、库存、采购或财务数据。"""
+
+    __tablename__ = "production_simulation_scenarios"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scenario_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    scenario_type: Mapped[str] = mapped_column(String(40), index=True)
+    title: Mapped[str] = mapped_column(String(120), default="")
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    baseline: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    comparison: Mapped[list] = mapped_column(JSON, default=list)
+    confidence: Mapped[str] = mapped_column(String(20), default="unknown")
+    status: Mapped[str] = mapped_column(String(20), default="simulated", index=True)
+    # simulated=仅模拟 / applied=已由人工按方案执行 / discarded=已放弃
+    applied_plan_version: Mapped[int] = mapped_column(Integer, default=0)
+    applied_by: Mapped[str] = mapped_column(String(50), default="")
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

@@ -50,11 +50,15 @@ from ..services.production_center import (
     exceptions,
     execution,
     handover,
+    knowledge as knowledge_service,
     lines as line_service,
     materials,
+    monitor,
     mrp,
     orders as order_service,
+    prediction,
     scheduling,
+    simulator,
     traceability,
 )
 from ..permissions import has_permission
@@ -1935,3 +1939,314 @@ def automation_brief(
     db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
 ):
     return automation.brief(db)
+
+
+# ================= AI 生产知识中心（自主学习 / 能力建模 / 日期预测） =================
+@router.get("/knowledge/overview", summary="生产知识总览")
+def knowledge_overview(
+    db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
+):
+    return knowledge_service.overview(db)
+
+
+@router.get("/knowledge/models", summary="生产能力模型列表（产品能力 / 产线能力）")
+def knowledge_models(
+    product_id: Optional[int] = Query(None),
+    line_id: Optional[int] = Query(None),
+    keyword: str = Query(""),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.list_models(
+        db, {"product_id": product_id, "line_id": line_id, "keyword": keyword}
+    )
+
+
+@router.get("/knowledge/samples", summary="生产知识样本")
+def knowledge_samples(
+    product_id: Optional[int] = Query(None),
+    line_id: Optional[int] = Query(None),
+    only_valid: bool = Query(False),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.list_samples(
+        db, {"product_id": product_id, "line_id": line_id, "only_valid": only_valid}
+    )
+
+
+@router.post("/knowledge/collect", summary="采集完工工单为生产知识样本")
+def knowledge_collect(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = knowledge_service.collect_samples(
+        db,
+        user,
+        days=int(payload.get("days") or 365),
+        product_id=payload.get("product_id"),
+        force=bool(payload.get("force")),
+        idempotency_key=payload.get("idempotency_key"),
+        limit=int(payload.get("limit") or 500),
+    )
+    _audit(
+        request,
+        user,
+        "生产知识采集",
+        "生产知识库",
+        f"采集 {result['collected']} 条，无效 {result['rejected']} 条",
+    )
+    return result
+
+
+@router.post("/knowledge/train", summary="学习生产能力模型（生成模型版本）")
+def knowledge_train(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = knowledge_service.learn(
+        db,
+        user,
+        product_id=payload.get("product_id"),
+        line_id=payload.get("line_id"),
+        reason=str(payload.get("reason") or "")[:300],
+        min_samples=int(payload.get("min_samples") or 1),
+        idempotency_key=payload.get("idempotency_key"),
+    )
+    _audit(request, user, "生产知识学习", "产能模型", f"更新 {result['updated']} 个模型")
+    return result
+
+
+@router.get("/knowledge/records", summary="学习记录")
+def knowledge_records(
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.list_logs(db, limit)
+
+
+@router.get("/knowledge/confidence", summary="模型可信度看板")
+def knowledge_confidence(
+    limit: int = Query(200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.confidence_board(db, limit)
+
+
+@router.get("/knowledge/models/{model_id}/versions", summary="模型版本历史")
+def knowledge_model_versions(
+    model_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.list_versions(db, model_id)
+
+
+@router.post("/knowledge/models/{model_id}/rollback", summary="回滚产能模型到历史版本")
+def knowledge_model_rollback(
+    model_id: int,
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    from ..models import ProductionCapacityModel
+
+    model = db.get(ProductionCapacityModel, model_id)
+    if not model:
+        raise HTTPException(status_code=404, detail="产能模型不存在")
+    result = knowledge_service.rollback_model(
+        db, model, int(payload.get("version_id") or 0), user, str(payload.get("reason") or "")
+    )
+    _audit(request, user, "产能模型回滚", f"模型 {model_id}", str(payload.get("reason") or ""))
+    return result
+
+
+@router.get("/knowledge/calendar", summary="工作日历")
+def knowledge_calendar(
+    start: Optional[str] = Query(None),
+    days: int = Query(60, ge=1, le=366),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.list_calendar(db, start, days)
+
+
+@router.post("/knowledge/calendar", summary="保存工作日历")
+def knowledge_calendar_save(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = knowledge_service.upsert_calendar(db, payload, user)
+    _audit(request, user, "保存工作日历", "生产日历", f"{result['saved']} 天")
+    return result
+
+
+@router.get("/knowledge/staffing", summary="人员与班次配置")
+def knowledge_staffing(
+    line_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return knowledge_service.list_staffing(db, {"line_id": line_id})
+
+
+@router.post("/knowledge/staffing", summary="保存人员与班次配置")
+def knowledge_staffing_save(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    row = knowledge_service.upsert_staffing(db, payload, user)
+    _audit(request, user, "保存人员班次", f"产线 {row.line_id}", f"{row.people_count} 人")
+    return knowledge_service.serialize_staffing(row)
+
+
+@router.post("/knowledge/staffing/learn", summary="从真实样本学习人员组合效率")
+def knowledge_staffing_learn(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = knowledge_service.learn_staffing(db, user)
+    _audit(request, user, "人员效率学习", "人员班次模型", f"更新 {result['updated']} 条")
+    return result
+
+
+@router.post("/knowledge/predict", summary="生产能力与日期预测")
+def knowledge_predict(
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return prediction.predict(
+        db,
+        product_id=payload.get("product_id"),
+        order_id=payload.get("order_id"),
+        quantity=payload.get("quantity"),
+        line_id=payload.get("line_id"),
+        due_date=payload.get("due_date"),
+        goal=str(payload.get("goal") or "balance"),
+        skip_weekend=bool(payload.get("skip_weekend", True)),
+    )
+
+
+@router.get("/orders/{order_id}/prediction", summary="工单最早开工与预计完工预测")
+def order_prediction(
+    order_id: int,
+    line_id: Optional[int] = Query(None),
+    due_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return prediction.predict(db, order_id=order_id, line_id=line_id, due_date=due_date)
+
+
+@router.get("/orders/{order_id}/plan-vs-actual", summary="计划与实际差异（学习反馈）")
+def order_plan_vs_actual(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    order = _order(db, order_id)
+    return prediction.plan_vs_actual(db, order)
+
+
+@router.get("/orders/{order_id}/cause-analysis", summary="生产偏差原因分析")
+def order_cause_analysis(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    order = _order(db, order_id)
+    return monitor.cause_analysis(db, order)
+
+
+@router.post("/knowledge/feedback", summary="计划与实际反馈并更新模型")
+def knowledge_feedback(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:manage")),
+):
+    result = monitor.feedback(db, user, limit=int(payload.get("limit") or 200))
+    _audit(
+        request,
+        user,
+        "生产学习反馈",
+        "产能模型",
+        f"采集 {result['collected']} 条，更新模型 {result['models_updated']} 个",
+    )
+    return result
+
+
+@router.get("/knowledge/deviations", summary="生产偏差扫描")
+def knowledge_deviations(
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:schedule")),
+):
+    result = monitor.scan(db, user)
+    _audit(request, user, "生产偏差扫描", "生产监控", f"新增 {result['created']} 条")
+    return result
+
+
+@router.post("/knowledge/correct", summary="AI 自我纠错（分级自动 / 审批）")
+def knowledge_correct(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:schedule")),
+):
+    result = monitor.correct(
+        db,
+        user,
+        dry_run=bool(payload.get("dry_run", True)),
+        order_ids=payload.get("order_ids"),
+    )
+    _audit(
+        request,
+        user,
+        "AI 自我纠错",
+        "生产计划",
+        f"处理 {len(result['handled'])} 条，自动 {result['auto_rescheduled']} 条，"
+        f"审批 {result['approval_requested']} 条",
+    )
+    return result
+
+
+@router.post("/simulator/scenarios", summary="生产计划模拟（只读）")
+def simulator_run(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:schedule")),
+):
+    result = simulator.run(db, payload, user)
+    _audit(
+        request,
+        user,
+        "生产计划模拟",
+        result["scenario"]["scenario_no"],
+        result["scenario"]["scenario_label"],
+    )
+    return result
+
+
+@router.get("/simulator/scenarios", summary="模拟方案记录")
+def simulator_list(
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return simulator.list_scenarios(db, limit)
