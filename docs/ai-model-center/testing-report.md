@@ -13,7 +13,7 @@
 命令：`cd backend && python -m pytest tests/test_ai_model_center.py -q`
 
 ```
-26 passed in 141.77s
+29 passed in 213.94s
 ```
 
 覆盖矩阵：
@@ -29,6 +29,7 @@
 | D ERP 集成 | `test_capability_gap_blocks_task_without_calling_model`、`test_no_model_means_ai_unavailable_but_erp_works`、`test_erp_falls_back_to_rules_when_model_fails` |
 | E 费用与预算 | `test_zero_cost_policy_blocks_paid_model`、`test_daily_call_limit_is_enforced`、`test_cost_is_estimated_only_when_price_configured` |
 | F 故障 | `test_timeout_on_both_models_keeps_request_logged` |
+| 协议转换 | `test_gemini_adapter_converts_messages_and_tool_calls`、`test_anthropic_adapter_converts_images_and_tool_results`、`test_http_errors_are_classified_for_fallback_decisions` |
 | 权限 | `test_model_center_requires_permission` |
 | 目录可扩展 | `test_catalog_lists_providers_without_forcing_a_brand` |
 | 删除清凭证 | `test_delete_model_removes_credentials` |
@@ -38,7 +39,7 @@
 | 命令 | 结果 |
 |---|---|
 | `pytest tests/test_ai_assistant.py tests/test_ai_security.py -q` | 29 passed |
-| `pytest tests/test_ai_model_center.py -q` | 26 passed |
+| `pytest tests/test_ai_model_center.py -q` | 29 passed |
 | `npm run build` | 构建成功（含 `AiModelCenter-CfHL4O6m.js` 19.78 kB） |
 | 浏览器验收（127.0.0.1:5173 + 8000） | 登录 → 智能 → AI 模型接入中心：标题、空状态、添加对话框均正常 |
 
@@ -62,7 +63,8 @@
 ## 5. 未覆盖项（如实说明）
 
 - 未使用真实厂商 Key 做端到端计费调用（平台不持有客户凭证）。
-- Gemini / Anthropic 原生协议的转换逻辑已实现，但未对真实端点验证；上线前建议用客户 Key 各测一次。
+- Gemini / Anthropic 原生协议的**转换逻辑**已有单元测试（消息、图片、工具调用、用量解析），
+  但未对真实端点验证；上线前建议用客户 Key 各测一次。
 - 流式响应未作为路由条件，能力表中固定为 UNKNOWN。
 - 并发压测未做：路由单次调用为同步阻塞，尚未引入队列（见 `limitations.md`）。
 

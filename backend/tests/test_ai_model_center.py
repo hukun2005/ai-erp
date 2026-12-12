@@ -562,3 +562,169 @@ def test_catalog_lists_providers_without_forcing_a_brand(center):
     capability_keys = {item["key"] for item in data["capabilities"]}
     assert all(task["capability"] in capability_keys for task in catalog.TASKS)
     assert settings.APP_NAME
+
+
+# ---------------- 协议转换（不联网，验证 Gemini / Anthropic 原生格式） ----------------
+def test_gemini_adapter_converts_messages_and_tool_calls():
+    adapter = adapters.GeminiAdapter()
+    payload = adapter.build_chat_payload(
+        "gemini-2.0-flash",
+        [
+            {"role": "system", "content": "你是 ERP 助手"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "这张单据是什么"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "find_product", "arguments": '{"sku":"A1"}'},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call-1", "content": '{"name":"螺丝"}'},
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "find_product",
+                    "description": "查商品",
+                    "parameters": {"type": "object", "properties": {"sku": {"type": "string"}}},
+                },
+            }
+        ],
+        tool_choice="auto",
+        temperature=0.1,
+        max_tokens=256,
+        json_mode=False,
+        stream=False,
+    )
+    assert payload["systemInstruction"]["parts"][0]["text"] == "你是 ERP 助手"
+    assert payload["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "image/png"
+    assert payload["contents"][1]["parts"][0]["functionCall"] == {
+        "name": "find_product",
+        "args": {"sku": "A1"},
+    }
+    # tool 消息要按函数名回填
+    assert payload["contents"][2]["parts"][0]["functionResponse"]["name"] == "find_product"
+    assert payload["tools"][0]["functionDeclarations"][0]["name"] == "find_product"
+
+    reply = adapter.parse_chat(
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"text": "已找到"},
+                            {"functionCall": {"name": "find_product", "args": {"sku": "A1"}}},
+                        ]
+                    },
+                    "finishReason": "STOP",
+                }
+            ],
+            "usageMetadata": {"promptTokenCount": 88, "candidatesTokenCount": 12},
+        },
+        200,
+        "",
+    )
+    assert reply.ok and reply.content == "已找到"
+    assert reply.tool_calls[0]["function"]["name"] == "find_product"
+    assert reply.usage == {"input_tokens": 88, "output_tokens": 12}
+
+
+def test_anthropic_adapter_converts_images_and_tool_results():
+    adapter = adapters.AnthropicAdapter()
+    payload = adapter.build_chat_payload(
+        "claude-3-5-sonnet-20241022",
+        [
+            {"role": "system", "content": "系统提示"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "看图"},
+                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,BBBB"}},
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "toolu_1",
+                        "type": "function",
+                        "function": {"name": "find_supplier", "arguments": '{"name":"甲公司"}'},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "toolu_1", "content": "供应商ID=3"},
+            {"role": "tool", "tool_call_id": "toolu_1", "content": "供应商ID=4"},
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {"name": "find_supplier", "description": "查供应商", "parameters": {"type": "object"}},
+            }
+        ],
+        tool_choice="auto",
+        temperature=0.1,
+        max_tokens=0,
+        json_mode=False,
+        stream=False,
+    )
+    assert payload["system"] == "系统提示"
+    assert payload["max_tokens"] == 1024  # 未指定时的兜底
+    assert payload["messages"][0]["content"][1]["source"]["media_type"] == "image/jpeg"
+    tool_use = payload["messages"][1]["content"][0]
+    assert tool_use["type"] == "tool_use" and tool_use["input"] == {"name": "甲公司"}
+    # 连续两条 tool 消息要合并进同一条 user 消息，避免破坏角色交替
+    assert payload["messages"][2]["role"] == "user"
+    assert len(payload["messages"][2]["content"]) == 2
+
+    reply = adapter.parse_chat(
+        {
+            "content": [
+                {"type": "text", "text": "找到了"},
+                {"type": "tool_use", "id": "toolu_2", "name": "find_supplier", "input": {"name": "甲公司"}},
+            ],
+            "usage": {"input_tokens": 60, "output_tokens": 20},
+            "stop_reason": "tool_use",
+        },
+        200,
+        "",
+    )
+    assert reply.ok and reply.content == "找到了"
+    assert json.loads(reply.tool_calls[0]["function"]["arguments"]) == {"name": "甲公司"}
+    assert reply.usage == {"input_tokens": 60, "output_tokens": 20}
+
+
+def test_http_errors_are_classified_for_fallback_decisions():
+    adapter = adapters.OpenAICompatAdapter()
+    cases = {
+        401: "auth",
+        402: "quota",
+        404: "not_found",
+        500: "server",
+    }
+    for status, expected in cases.items():
+        reply = adapter.parse_chat({"error": {"message": "x"}}, status, "x")
+        assert reply.ok is False and reply.error_kind == expected
+    quota_429 = adapter.parse_chat(
+        {"error": {"message": "insufficient quota"}},
+        429,
+        '{"error":{"message":"insufficient quota"}}',
+    )
+    assert quota_429.error_kind == "quota"
+    rate_429 = adapter.parse_chat({"error": {"message": "too many requests"}}, 429, "too many")
+    assert rate_429.error_kind == "rate_limit"
+    # 服务类错误可切换、费用类错误不可切换
+    assert "timeout" in adapters.SERVICE_ERRORS
+    assert "quota" in adapters.BLOCKING_ERRORS
+    assert adapters.SERVICE_ERRORS.isdisjoint(adapters.BLOCKING_ERRORS)

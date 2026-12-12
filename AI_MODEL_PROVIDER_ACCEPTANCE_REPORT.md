@@ -53,9 +53,9 @@
 新增：
 
 - `backend/app/ai_models/`：`crypto` / `ssrf` / `catalog` / `adapters` / `capabilities` / `service` / `router`
-- `backend/app/routers/ai_models.py`：14 个接口
+- `backend/app/routers/ai_models.py`：15 个接口
 - `backend/app/models.py`：8 张表
-- `backend/tests/test_ai_model_center.py`：26 个用例
+- `backend/tests/test_ai_model_center.py`：29 个用例
 - `frontend/src/views/AiModelCenter.vue` + 路由 + API 封装
 
 修改（最小面）：
