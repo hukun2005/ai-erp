@@ -15,9 +15,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...models import (
+    BillOfMaterials,
+    BomItem,
     Customer,
     DocumentImportTask,
     Product,
+    ProductionOrder,
     PurchaseOrder,
     PurchaseOrderItem,
     Quotation,
@@ -354,6 +357,121 @@ def _commit_order_group(
     }
 
 
+def _find_product(db: Session, sku: str, name: str) -> Optional[Product]:
+    product = None
+    if sku:
+        product = db.scalar(select(Product).where(Product.sku == sku))
+    if product is None and name:
+        product = db.scalars(select(Product).where(Product.name == name).limit(1)).first()
+    return product
+
+
+def _group_bom_rows(task: DocumentImportTask) -> List[Tuple[Tuple[str, str], List]]:
+    """按「成品 + BOM 编号」分组：同一张 BOM 的明细行共用一个 savepoint。"""
+    groups: Dict[Tuple[str, str], List] = {}
+    for row in task.rows:
+        if row.excluded or row.status not in ("ready", "warning"):
+            continue
+        values = _loads(row.normalized_json, {})
+        parent = str(values.get("parent_sku") or values.get("parent_name") or "").strip()
+        bom_no = str(values.get("bom_no") or "").strip()
+        groups.setdefault((parent, bom_no), []).append(row)
+    return list(groups.items())
+
+
+def _commit_bom_group(
+    db: Session, task: DocumentImportTask, group_key: Tuple[str, str], rows: List
+) -> Tuple[str, dict]:
+    """建立一张 BOM 草稿：成品缺失时自动建成品，子件缺失时自动建原料。"""
+    _parent_key, bom_no = group_key
+    first = _loads(rows[0].normalized_json, {})
+    parent_sku = str(first.get("parent_sku") or "").strip()
+    parent_name = str(first.get("parent_name") or "").strip()
+    if not parent_sku and not parent_name:
+        raise DispatchError("表头缺少成品物料编码与名称，无法建立 BOM")
+
+    parent = _find_product(db, parent_sku, parent_name)
+    if parent is None:
+        parent = Product(
+            sku=(parent_sku or _next_sku(db))[:50],
+            name=(parent_name or parent_sku)[:100],
+            spec=str(first.get("parent_spec") or "")[:100],
+            unit=(str(first.get("parent_unit") or "") or "件")[:20],
+            product_type="finished_good",
+        )
+        db.add(parent)
+        db.flush()
+    elif parent.product_type != "finished_good":
+        raise DispatchError("成品「%s」在系统中不是成品类型，不能建立 BOM" % parent.name)
+
+    if bom_no and db.scalar(select(BillOfMaterials.id).where(BillOfMaterials.bom_no == bom_no)):
+        raise DispatchError("BOM 编号 %s 已存在，不能重复导入" % bom_no)
+
+    bom = BillOfMaterials(
+        bom_no=(bom_no or gen_order_no(db, BillOfMaterials, "BOM", field="bom_no"))[:40],
+        product_id=parent.id,
+        name=(parent_name or "%s BOM" % parent.name)[:100],
+        version=str(first.get("version") or "V1.0")[:20],
+        base_qty=float(first.get("base_qty") or 1.0) or 1.0,
+        status="inactive",  # 与页面新建一致：草稿不生效，需走提交审核
+        audit_status="draft",
+        bom_group=str(first.get("bom_group") or "")[:50],
+        remark=str(first.get("bom_remark") or "")[:500],
+        created_by=task.username,
+    )
+    db.add(bom)
+    db.flush()
+
+    seen: Dict[int, int] = {}
+    for row in rows:
+        values = _loads(row.normalized_json, {})
+        sku = str(values.get("sku") or "").strip()
+        name = str(values.get("product_name") or "").strip()
+        quantity = float(values.get("quantity") or 0)
+        if quantity <= 0:
+            raise DispatchError("第 %d 行用量必须大于 0" % row.row_no)
+        child = _find_product(db, sku, name)
+        if child is None:
+            if not name:
+                raise DispatchError("第 %d 行缺少子件名称，无法创建" % row.row_no)
+            child = Product(
+                sku=(sku or _next_sku(db))[:50],
+                name=name[:100],
+                spec=str(values.get("spec") or "")[:100],
+                unit=(str(values.get("unit") or "") or "件")[:20],
+                product_type="raw_material",
+            )
+            db.add(child)
+            db.flush()
+        if child.id == parent.id:
+            raise DispatchError("第 %d 行子件与成品相同，不能建立 BOM" % row.row_no)
+        if child.id in seen:
+            raise DispatchError("第 %d 行子件与第 %d 行重复" % (row.row_no, seen[child.id]))
+        seen[child.id] = row.row_no
+        warehouse_name = str(values.get("warehouse_name") or "").strip()
+        warehouse = matching.match_warehouse(db, warehouse_name) if warehouse_name else None
+        bom.items.append(
+            BomItem(
+                product_id=child.id,
+                quantity=quantity,
+                seq=int(values.get("seq") or len(bom.items) + 1),
+                unit=(str(values.get("unit") or "") or child.unit or "")[:20],
+                # 文件里的损耗率是百分数，模型统一存小数（0.02 = 2%）
+                loss_rate=round(float(values.get("loss_rate") or 0) / 100.0, 6),
+                remark=str(values.get("remark") or "")[:200],
+                default_warehouse_id=warehouse.id if warehouse else None,
+            )
+        )
+    db.add(bom)
+    db.flush()
+    return "imported", {
+        "entity_type": "BillOfMaterials",
+        "entity_id": bom.id,
+        "entity_no": bom.bom_no,
+        "action": "create_bom",
+    }
+
+
 def _commit_inventory(
     db: Session, task, row, values: Dict[str, object], match: dict, options: dict
 ) -> Tuple[str, dict]:
@@ -449,6 +567,37 @@ def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[d
                     handled[row.id] = ("failed", {"entity_type": "", "entity_id": None, "entity_no": "", "error": reason})
         for row in rows:
             status, info = handled.get(row.id, ("failed", {"error": "未执行"}))
+            _apply_row_result(row, status, info)
+            if status == "imported":
+                imported += 1
+            elif status == "skipped":
+                skipped += 1
+            else:
+                failed += 1
+                failures.append({"row": row.row_no, "reason": info.get("error", "")})
+            results.append({"row_no": row.row_no, **info, "status": status})
+    elif module == "bom":
+        groups = _group_bom_rows(task)
+        handled: Dict[int, Tuple[str, dict]] = {}
+        for group_key, group_rows in groups:
+            savepoint = db.begin_nested()
+            try:
+                status, info = _commit_bom_group(db, task, group_key, group_rows)
+                savepoint.commit()
+                for row in group_rows:
+                    handled[row.id] = (status, info)
+            except Exception as exc:  # noqa: BLE001 一张 BOM 失败只影响该 BOM
+                savepoint.rollback()
+                reason = str(exc)
+                for row in group_rows:
+                    handled[row.id] = (
+                        "failed",
+                        {"entity_type": "", "entity_id": None, "entity_no": "", "error": reason},
+                    )
+        for row in rows:
+            if row.id not in handled:
+                continue  # 校验错误行原样保留，由下方统一计入失败
+            status, info = handled[row.id]
             _apply_row_result(row, status, info)
             if status == "imported":
                 imported += 1
@@ -652,6 +801,27 @@ def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
                 row.error = "已撤销草稿单据"
                 undone += 1
                 details.append({"row": row.row_no, "action": "delete_draft", "entity": entity_type})
+            elif entity_type == "BillOfMaterials" and action == "create_bom":
+                record = db.get(BillOfMaterials, row.entity_id)
+                if record is None:
+                    row.status = "skipped"
+                    row.error = "已撤销（BOM 已删除）"
+                    undone += 1
+                    continue
+                used = db.scalar(
+                    select(func.count())
+                    .select_from(ProductionOrder)
+                    .where(ProductionOrder.bom_id == record.id)
+                )
+                if used:
+                    blocked.append({"row": row.row_no, "reason": "BOM 已被生产订单引用，不能删除"})
+                    continue
+                db.delete(record)
+                db.flush()
+                row.status = "skipped"
+                row.error = "已撤销导入的 BOM"
+                undone += 1
+                details.append({"row": row.row_no, "action": "delete_bom", "entity": "BillOfMaterials"})
             elif entity_type == "StockLog":
                 product = db.get(Product, row.entity_id)
                 if product is None:

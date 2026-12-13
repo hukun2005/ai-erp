@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import re
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -103,6 +104,8 @@ def _segment_pairs(document: dict) -> List[Tuple[dict, dict]]:
 def _map_context(db: Session, module: str, context: Dict[str, str]) -> Dict[str, str]:
     if not context or not module or not registry.module_meta(module).get("supported"):
         return {}
+    if module in registry.CONTEXT_ALIASES:
+        return mapping.map_context(module, context)
     headers = list(context.keys())
     result = mapping.map_headers(db, module, headers, use_llm=False)
     mapped: Dict[str, str] = {}
@@ -130,6 +133,15 @@ def _is_total_row(values: List[str]) -> bool:
         return False
     first = str(values[0] or "").strip()
     return first in ("合计", "小计", "总计", "总额", "total", "subtotal")
+
+
+def _is_footer_row(values: List[str]) -> bool:
+    """表尾的「建立人员: 田冲 / 审核日期: ...」是单据信息，不是数据行。"""
+    cells = [str(value or "").strip() for value in values if str(value or "").strip()]
+    if len(cells) < 2:
+        return False
+    labels = sum(1 for cell in cells if re.search(r"[：:]\s*$", cell))
+    return labels >= max(2, int(len(cells) * 0.5))
 
 
 def _build_rows(
@@ -170,14 +182,19 @@ def _build_rows(
 
         for index, raw_row in enumerate(segment.get("rows") or [], start=1):
             raw_values = [str(cell) for cell in raw_row]
-            if _is_total_row(raw_values):
+            if _is_total_row(raw_values) or _is_footer_row(raw_values):
+                reason = (
+                    "合计行已自动排除，不参与导入"
+                    if _is_total_row(raw_values)
+                    else "表尾信息行已自动排除，不参与导入"
+                )
                 drafts.append(
                     {
                         "raw": raw_values,
                         "mapped": {},
                         "normalized": {},
                         "match": {},
-                        "issues": [{"level": "warning", "field": "", "message": "合计行已自动排除，不参与导入"}],
+                        "issues": [{"level": "warning", "field": "", "message": reason}],
                         "confidence": 0.0,
                         "status": "excluded",
                         "excluded": True,

@@ -62,6 +62,7 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
     has_sku = any(_norm(word) in joined for word in ("sku", "商品编码", "产品编码", "物料编码"))
     has_spec = any(_norm(word) in joined for word in ("规格", "型号", "spec"))
     has_price = any(_norm(word) in joined for word in ("售价", "成本价", "销售价", "单价"))
+    source = _norm(segment.get("source") or "")
     score = 0.0
 
     if module == "customer":
@@ -109,11 +110,21 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
             score += 0.16
         if module == "sales_order" and "客户" in text:
             score += 0.16
+    elif module == "bom":
+        bom_columns = ("物料代码", "物料名称", "用量", "损耗率", "发料仓库", "顺序号", "组成结构")
+        hits = sum(1 for word in bom_columns if _norm(word) in joined)
+        if hits >= 3:
+            score += 0.34
+        elif hits >= 2:
+            score += 0.22
+        if "bom" in text or "物料清单" in text:
+            score += 0.18
+        if "bom" in source:
+            score += 0.12
     else:
         if _keyword_score(module, text) > 0:
             score += 0.1
 
-    source = _norm(segment.get("source") or "")
     if module == "inventory" and ("盘点" in source or "库存" in source):
         score += 0.16
     if module == "purchase_order" and "采购" in source:

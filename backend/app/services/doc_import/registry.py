@@ -181,10 +181,31 @@ MODULES: Dict[str, dict] = {
     },
     "bom": {
         "label": "生产管理（BOM）",
-        "supported": False,
+        "supported": True,
         "permission": "bom:manage",
-        "reason": "BOM 含多层物料结构，首期请识别预览后在 BOM 页面确认录入",
-        "fields": {},
+        "entity": "BillOfMaterials",
+        "fields": {
+            # ---- 表头区：由「标签：值」信息块解析，不参与明细列映射 ----
+            "bom_no": {"label": "BOM 编号", "type": "text", "context_only": True},
+            "bom_group": {"label": "BOM 组别", "type": "text", "context_only": True},
+            "parent_sku": {"label": "成品物料编码", "type": "text", "context_only": True},
+            "parent_name": {"label": "成品物料名称", "type": "text", "context_only": True},
+            "parent_spec": {"label": "成品规格", "type": "text", "context_only": True},
+            "parent_unit": {"label": "成品单位", "type": "text", "context_only": True},
+            "base_qty": {"label": "标准产出数量", "type": "number", "context_only": True},
+            "version": {"label": "版本", "type": "text", "context_only": True},
+            "bom_remark": {"label": "BOM 备注", "type": "text", "context_only": True},
+            # ---- 明细列：一行一个子件 ----
+            "seq": {"label": "顺序号", "type": "int", "item": True},
+            "sku": {"label": "子件物料编码", "type": "text", "item": True},
+            "product_name": {"label": "子件物料名称", "type": "text", "required": True, "item": True},
+            "spec": {"label": "子件规格型号", "type": "text", "item": True},
+            "unit": {"label": "单位", "type": "text", "item": True},
+            "quantity": {"label": "用量", "type": "number", "required": True, "item": True},
+            "loss_rate": {"label": "损耗率(%)", "type": "number", "item": True},
+            "warehouse_name": {"label": "发料仓库", "type": "text", "item": True},
+            "remark": {"label": "备注", "type": "text", "item": True},
+        },
     },
 }
 
@@ -268,6 +289,36 @@ for _module in ("purchase_order", "sales_order", "quotation"):
         ALIASES["%s.item.%s" % (_module, _field)] = list(_names)
 del _module, _field, _names
 
+# BOM 明细列：一行一个子件；表头字段只从信息块读取，不参与列名匹配
+ALIASES.update(
+    {
+        "bom.seq": ["顺序号", "序号", "行号", "项次"],
+        "bom.sku": ["物料代码", "物料编号", "子件编码", "子件物料编码", "子件编号", "组件编码", "料号"],
+        "bom.product_name": ["物料名称", "子件名称", "子件物料名称", "组件名称", "品名"],
+        "bom.spec": ["规格型号", "规格", "型号", "子件规格"],
+        "bom.unit": ["单位", "计量单位", "基本单位", "单位(*)"],
+        "bom.quantity": ["用量", "单耗", "单位用量", "组成用量", "使用数量"],
+        "bom.loss_rate": ["损耗率", "损耗率(%)", "损耗", "不良率"],
+        "bom.warehouse_name": ["发料仓库", "领料仓库", "发料仓", "仓库", "仓别"],
+        "bom.remark": ["备注", "说明"],
+    }
+)
+
+# 表头信息区的标签：与明细列分开匹配，避免「物料代码」同时命中成品与子件
+CONTEXT_ALIASES: Dict[str, Dict[str, List[str]]] = {
+    "bom": {
+        "bom_no": ["BOM单编号", "BOM编号", "BOM单号", "物料清单编号", "清单编号"],
+        "bom_group": ["BOM单组别", "BOM组别", "BOM分类", "产品组别", "组别"],
+        "parent_sku": ["物料代码", "成品物料代码", "成品编码", "产品编码", "产品料号", "父件编码"],
+        "parent_name": ["物料名称", "成品物料名称", "成品名称", "产品名称", "父件名称"],
+        "parent_spec": ["规格", "规格型号", "成品规格", "型号"],
+        "parent_unit": ["单位", "成品单位", "基本单位"],
+        "base_qty": ["数量", "产出数量", "标准产出", "成品数量"],
+        "version": ["版本", "版本号"],
+        "bom_remark": ["备注", "说明"],
+    },
+}
+
 
 CLASSIFY_KEYWORDS: Dict[str, List[str]] = {
     "customer": ["客户资料", "客户信息", "客户名称", "客户清单", "客户列表", "联系人", "联系电话", "信用额度", "客户等级"],
@@ -284,7 +335,7 @@ CLASSIFY_KEYWORDS: Dict[str, List[str]] = {
     "payable": ["应付账款", "应付", "付款计划", "供应商对账"],
     "bank_statement": ["银行流水", "交易日期", "对方户名", "借方金额", "贷方金额", "账户余额", "流水号"],
     "employee": ["员工资料", "员工信息", "工号", "入职日期", "部门", "岗位", "员工名单"],
-    "bom": ["bom", "物料清单", "用料表", "子件", "组成结构", "单耗"],
+    "bom": ["bom", "物料清单", "用料表", "子件", "组成结构", "单耗", "损耗率", "发料仓库", "用量"],
 }
 
 
@@ -307,3 +358,8 @@ def required_fields(module: str) -> List[str]:
 
 def allowed_fields(module: str) -> List[str]:
     return list(MODULES.get(module, {}).get("fields", {}).keys())
+
+
+def is_context_only(module: str, field: str) -> bool:
+    """表头区字段（如 BOM 成品编码）只从信息块读取，不参与明细列匹配。"""
+    return bool(MODULES.get(module, {}).get("fields", {}).get(field, {}).get("context_only"))

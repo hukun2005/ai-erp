@@ -40,6 +40,8 @@ def _aliases(module: str) -> Dict[str, List[str]]:
     fields = registry.allowed_fields(module)
     result: Dict[str, List[str]] = {}
     for field in fields:
+        if registry.is_context_only(module, field):
+            continue
         key = "%s.%s" % (module, field)
         names = list(registry.ALIASES.get(key, []))
         label = registry.field_label(module, field)
@@ -47,6 +49,22 @@ def _aliases(module: str) -> Dict[str, List[str]]:
             names.insert(0, label)
         result[field] = names
     return result
+
+
+def map_context(module: str, context: Dict[str, str]) -> Dict[str, str]:
+    """表头信息区映射：只映射 registry 声明的 context_only 字段，不做明细列猜测。"""
+    aliases = registry.CONTEXT_ALIASES.get(module)
+    if not aliases or not context:
+        return {}
+    mapped: Dict[str, str] = {}
+    for label, value in context.items():
+        text = str(value or "").strip()
+        if not text:
+            continue
+        matched = _match_header(str(label), aliases)
+        if matched and matched[0] not in mapped:
+            mapped[matched[0]] = text
+    return mapped
 
 
 def _learned_rules(db: Session, module: str, signature: str) -> Dict[str, Tuple[str, float]]:
