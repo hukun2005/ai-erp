@@ -301,6 +301,9 @@ def ensure_schema(target_engine=None) -> None:
         balance_columns = _columns(conn, tables, "stock_balances")
         if balance_columns and "unit_cost" not in balance_columns:
             conn.execute(text("ALTER TABLE stock_balances ADD COLUMN unit_cost FLOAT DEFAULT 0"))
+        # 2.2 冻结数量：老库补列，默认 0（不冻结）
+        if balance_columns and "frozen_qty" not in balance_columns:
+            conn.execute(text("ALTER TABLE stock_balances ADD COLUMN frozen_qty INTEGER DEFAULT 0"))
         # 出库成本结转（COGS）：移动平均 / FIFO 出库时写入
         outbound_item_columns = _columns(conn, tables, "outbound_items")
         if outbound_item_columns:
