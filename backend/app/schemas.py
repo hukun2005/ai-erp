@@ -833,6 +833,19 @@ class BomItemIn(BaseModel):
     product_id: int
     quantity: float = Field(gt=0)
     remark: str = ""
+    # 2.2 子件明细字段：全部可选，不传时按物料主数据与 0 处理
+    seq: int = 0
+    unit: str = ""
+    loss_rate: float = Field(default=0.0, ge=0, le=1)
+    usage_ratio: float = Field(default=1.0, gt=0)
+    is_customer_supplied: bool = False
+    customer_product_code: str = ""
+    customer_product_name: str = ""
+    customer_product_spec: str = ""
+    process_name: str = ""
+    unit_price: float = Field(default=0.0, ge=0)
+    tax_rate: float = Field(default=0.0, ge=0, le=100)
+    work_amount: float = Field(default=0.0, ge=0)
 
 
 class BomIn(BaseModel):
@@ -843,6 +856,31 @@ class BomIn(BaseModel):
     status: str = "active"
     remark: str = ""
     items: List[BomItemIn] = Field(min_length=1, max_length=100)
+    bom_type: str = "standard"
+    bom_group: str = ""
+    customer_id: Optional[int] = None
+    order_no: str = ""
+    effective_date: Optional[datetime] = None
+    expiry_date: Optional[datetime] = None
+    yield_rate: float = Field(default=100.0, gt=0, le=100)
+    labor_cost: float = Field(default=0.0, ge=0)
+    energy_cost: float = Field(default=0.0, ge=0)
+    manufacturing_cost: float = Field(default=0.0, ge=0)
+    change_reason: str = ""
+
+
+class BomAuditIn(BaseModel):
+    action: Literal["submit", "approve", "reject", "obsolete", "reopen"]
+    comment: str = ""
+    reason: str = ""
+
+
+class BomCostIn(BaseModel):
+    source: Literal["cost_price", "moving_average", "purchase", "manual"] = "moving_average"
+    labor_cost: Optional[float] = Field(default=None, ge=0)
+    energy_cost: Optional[float] = Field(default=None, ge=0)
+    manufacturing_cost: Optional[float] = Field(default=None, ge=0)
+    persist: bool = True
 
 
 # ---------- 生产订单 ----------

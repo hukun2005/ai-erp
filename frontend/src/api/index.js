@@ -494,6 +494,14 @@ export const bomApi = {
   create: (data) => http.post('/boms', data),
   update: (id, data) => http.put(`/boms/${id}`, data),
   remove: (id) => http.delete(`/boms/${id}`),
+  // 2.2 主从管理：审核、版本、树形展开、成本与影响分析
+  audit: (id, data) => http.post(`/boms/${id}/audit`, data),
+  copy: (id) => http.post(`/boms/${id}/copy`),
+  newVersion: (id) => http.post(`/boms/${id}/new-version`),
+  versions: (id) => http.get(`/boms/${id}/versions`),
+  tree: (id, params) => http.get(`/boms/${id}/tree`, { params }),
+  cost: (id, data) => http.post(`/boms/${id}/cost`, data),
+  impact: (id) => http.get(`/boms/${id}/impact`),
 }
 
 export const productionApi = {
