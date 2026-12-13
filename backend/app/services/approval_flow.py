@@ -323,6 +323,26 @@ def ensure_level_permission(db: Session, doc_type: str, order, user) -> Tuple[in
     return level, rule
 
 
+def _other_approver_exists(
+    db: Session,
+    doc_type: str,
+    user,
+    permission: str,
+    approvers: List[str],
+    creator: str,
+) -> bool:
+    """是否还存在其他可审批人：只有单人企业才允许自审，避免制度失效。"""
+    if approvers:
+        names = [name for name in approvers if name and name != creator]
+        if not names:
+            return False
+        return (
+            db.scalar(select(User.id).where(User.username.in_(names)).limit(1)) is not None
+        )
+    others = db.scalars(select(User).where(User.username != user.username)).all()
+    return any(has_permission(row.role, permission) for row in others)
+
+
 def perform_approval(db: Session, doc_type: str, order, user, comment: str = "") -> dict:
     """执行一次「审批通过」，按模式判定本级/整单是否完成。
 
@@ -356,6 +376,15 @@ def perform_approval(db: Session, doc_type: str, order, user, comment: str = "")
         principal = user.username
 
     # 去重：同一 principal 不能重复批同一级（single / or / counter 均适用）
+    creator = (getattr(order, "created_by", "") or "").strip()
+    if creator and principal == creator and _other_approver_exists(
+        db, doc_type, user, permission, approvers, creator
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="申请人不能审批自己提交的单据，请转交其他审批人处理",
+        )
+
     done = approved_principals(db, doc_type, order.id, level)
     if principal in done:
         raise HTTPException(status_code=400, detail=f"{principal} 已在本级审批通过，无需重复操作")

@@ -64,6 +64,30 @@ export const workspaceRoutes = [
       desc: '销售、库存、财务多维报表导出',
     },
   },
+  {
+    path: 'document-trace',
+    name: 'document-trace',
+    component: () => import('../views/DocumentTrace.vue'),
+    meta: {
+      title: '业务追溯',
+      icon: 'Share',
+      perm: 'document:view',
+      group: '工作台',
+      desc: '按单号定位单据，双向追溯上下游、执行汇总与操作时间线',
+    },
+  },
+  {
+    path: 'consistency',
+    name: 'consistency',
+    component: () => import('../views/ConsistencyCenter.vue'),
+    meta: {
+      title: '数据一致性',
+      icon: 'DataLine',
+      perm: 'consistency:view',
+      group: '工作台',
+      desc: '库存、采购、生产、财务与单据关联的异常检测与闭环处理',
+    },
+  },
 
   // ── 销售：报价 → 订单 → 客户 → 退货 ───────────────────
   {
@@ -200,6 +224,20 @@ export const workspaceRoutes = [
       perm: 'production:view',
       group: '生产',
       desc: '销售驱动排程、MRP 齐套、领料超领、报工入库与异常闭环',
+    },
+  },
+
+  // ── 质量：检验 → 不合格品 → CAPA → 供应商质量 ─────────
+  {
+    path: 'quality',
+    name: 'quality',
+    component: () => import('../views/QualityCenter.vue'),
+    meta: {
+      title: '质量管理',
+      icon: 'Medal',
+      perm: 'quality:view',
+      group: '质量',
+      desc: 'IQC/IPQC/FQC/OQC 检验、不合格品处理、CAPA 与供应商质量',
     },
   },
 
@@ -722,6 +760,7 @@ export const navGroupMeta = {
   销售: { order: 1, hint: '报价、开单、客户、退货' },
   采购: { order: 2, hint: '申请、询价、下单、供应商' },
   生产: { order: 3, hint: '物料清单与生产订单' },
+  质量: { order: 3.5, hint: '检验、不合格品与整改闭环' },
   库存: { order: 4, hint: '商品、库存、出入库' },
   财务: { order: 5, hint: '分析、应收、应付' },
   智能: { order: 6, hint: 'AI 助手与自动化' },

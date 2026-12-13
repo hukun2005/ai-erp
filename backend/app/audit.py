@@ -1,17 +1,22 @@
-"""权限审计日志。
+"""权限审计日志与经营审计中心。
 
 两种写入方式：
-1. record() —— 业务接口内显式记录关键操作（登录、订单流转、用户变更、库存调整）；
+1. record() / record_change() —— 业务接口内显式记录关键操作（含修改前后内容）；
 2. AuditMiddleware —— 自动记录接口返回的 401/403，捕获越权访问与凭证失效。
 
 审计日志使用独立数据库会话写入，不参与业务事务，业务回滚时日志依然保留。
+审计表在 SQLite 上加了禁止 UPDATE/DELETE 的触发器，且每条记录带哈希链，
+任何篡改或删除都会导致链校验失败。
 """
 from __future__ import annotations
+
+import hashlib
+import json
+import logging
 from typing import Optional, Tuple
 
-import logging
-
 from fastapi import Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -24,6 +29,22 @@ logger = logging.getLogger(__name__)
 # 自动捕获不处理的路径（登录失败已由登录接口显式记录，避免重复）
 AUTO_SKIP_PATHS = {"/api/health", "/api/auth/login"}
 
+# 敏感字段脱敏：写审计前统一处理，避免审计日志本身成为泄露渠道
+SENSITIVE_KEYS = (
+    "password",
+    "hashed_password",
+    "phone",
+    "mobile",
+    "bank",
+    "bank_account",
+    "account_no",
+    "id_card",
+    "id_no",
+    "salary",
+    "token",
+    "secret",
+)
+
 
 def _client_ip(request: Optional[Request]) -> str:
     if request is None:
@@ -32,6 +53,69 @@ def _client_ip(request: Optional[Request]) -> str:
     if forwarded:
         return forwarded.split(",")[0].strip()[:50]
     return (request.client.host if request.client else "")[:50]
+
+
+def _mask_value(value):
+    if value is None:
+        return value
+    text = str(value)
+    if len(text) <= 4:
+        return "***"
+    return text[:2] + "***" + text[-2:]
+
+
+def sanitize(payload):
+    """递归脱敏：命中敏感键名的值只保留首尾两位。"""
+    if isinstance(payload, dict):
+        return {
+            key: (
+                _mask_value(value)
+                if any(token in str(key).lower() for token in SENSITIVE_KEYS)
+                else sanitize(value)
+            )
+            for key, value in payload.items()
+        }
+    if isinstance(payload, (list, tuple)):
+        return [sanitize(item) for item in payload]
+    return payload
+
+
+def _dump(payload) -> str:
+    if payload is None:
+        return ""
+    if isinstance(payload, str):
+        return payload[:4000]
+    try:
+        return json.dumps(sanitize(payload), ensure_ascii=False, default=str)[:4000]
+    except (TypeError, ValueError):
+        return str(payload)[:4000]
+
+
+def _fingerprint(row: AuditLog, prev_hash: str) -> str:
+    raw = "|".join(
+        [
+            prev_hash,
+            row.username or "",
+            row.role or "",
+            row.action or "",
+            row.action_type or "",
+            row.module or "",
+            row.doc_type or "",
+            str(row.doc_id or 0),
+            row.doc_no or "",
+            row.resource or "",
+            row.detail or "",
+            row.before_json or "",
+            row.after_json or "",
+            row.reason or "",
+            row.result or "",
+            str(row.status_code or 0),
+            row.ip or "",
+            row.request_id or "",
+            row.created_at.isoformat() if row.created_at else "",
+        ]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def record(
@@ -44,30 +128,120 @@ def record(
     result: str = "success",
     request: Optional[Request] = None,
     status_code: int = 200,
+    module: str = "",
+    action_type: str = "",
+    doc_type: str = "",
+    doc_id: int = 0,
+    doc_no: str = "",
+    before=None,
+    after=None,
+    reason: str = "",
+    request_id: str = "",
 ) -> None:
     """写入一条审计日志；任何异常都不影响主业务流程。"""
     db: Session = SessionLocal()
     try:
-        db.add(
-            AuditLog(
-                username=username or "",
-                role=role or "",
-                action=action,
-                resource=resource,
-                detail=(detail or "")[:2000],
-                result=result,
-                method=request.method if request else "",
-                path=str(request.url.path)[:200] if request else "",
-                status_code=status_code,
-                ip=_client_ip(request),
-            )
+        row = AuditLog(
+            username=username or "",
+            role=role or "",
+            action=action,
+            resource=resource,
+            detail=(detail or "")[:2000],
+            result=result,
+            method=request.method if request else "",
+            path=str(request.url.path)[:200] if request else "",
+            status_code=status_code,
+            ip=_client_ip(request),
+            module=(module or "")[:30],
+            action_type=(action_type or "")[:20],
+            doc_type=(doc_type or "")[:30],
+            doc_id=int(doc_id or 0),
+            doc_no=(doc_no or "")[:60],
+            before_json=_dump(before),
+            after_json=_dump(after),
+            reason=(reason or "")[:300],
+            request_id=(request_id or "")[:60],
         )
+        db.add(row)
+        db.flush()
+        prev_hash = (
+            db.scalar(
+                select(AuditLog.hash)
+                .where(AuditLog.id < row.id)
+                .order_by(AuditLog.id.desc())
+                .limit(1)
+            )
+            or ""
+        )
+        row.prev_hash = prev_hash
+        row.hash = _fingerprint(row, prev_hash)
         db.commit()
     except Exception:  # noqa: BLE001
         db.rollback()
         logger.exception("写入审计日志失败：%s", action)
     finally:
         db.close()
+
+
+def record_change(
+    *,
+    username: str,
+    role: str = "",
+    module: str,
+    action: str,
+    action_type: str,
+    doc_type: str = "",
+    doc_id: int = 0,
+    doc_no: str = "",
+    before=None,
+    after=None,
+    reason: str = "",
+    request: Optional[Request] = None,
+    result: str = "success",
+) -> None:
+    """记录一次业务变更：改前/改后 + 原因 + 关联请求 ID。"""
+    request_id = ""
+    if request is not None:
+        request_id = request.headers.get("x-request-id", "") or ""
+    record(
+        username=username,
+        role=role,
+        action=action,
+        action_type=action_type,
+        module=module,
+        doc_type=doc_type,
+        doc_id=doc_id,
+        doc_no=doc_no,
+        resource=f"{doc_type} {doc_no}".strip(),
+        detail=reason or action,
+        reason=reason,
+        before=before,
+        after=after,
+        result=result,
+        request=request,
+        request_id=request_id,
+    )
+
+
+def verify_chain(db: Session, limit: int = 5000) -> dict:
+    """校验审计哈希链：返回断链位置，说明日志被修改或删除过。"""
+    rows = db.scalars(select(AuditLog).order_by(AuditLog.id).limit(limit)).all()
+    prev_hash = ""
+    broken = []
+    checked = 0
+    for row in rows:
+        if (row.prev_hash or "") != prev_hash:
+            broken.append(
+                {
+                    "id": row.id,
+                    "reason": "prev_hash 与上一条记录不一致（可能被删除或插入）",
+                }
+            )
+        if (row.hash or "") != _fingerprint(row, row.prev_hash or ""):
+            broken.append({"id": row.id, "reason": "记录内容与 hash 不一致（可能被修改）"})
+        prev_hash = row.hash or ""
+        checked += 1
+    return {"checked": checked, "broken": broken, "ok": not broken}
 
 
 def _identity(request: Request) -> Tuple[str, str]:
@@ -112,5 +286,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 result="denied",
                 request=request,
                 status_code=response.status_code,
+                module="security",
+                action_type="denied",
             )
         return response

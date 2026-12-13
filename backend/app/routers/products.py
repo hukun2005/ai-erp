@@ -12,7 +12,8 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrderItem, SalesOrderItem, StockBalance, User
-from ..permissions import can_view_cost
+from ..permissions import can_view_cost  # noqa: F401  (兼容旧调用)
+from ..services import field_guard
 from ..schemas import ProductCreate, ProductOut, ProductQuickCreate, ProductUpdate
 from ..services import units as unit_service
 from ..services.importer import (
@@ -68,9 +69,7 @@ def list_products(
         stmt.order_by(Product.id.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
     items = [ProductOut.model_validate(p) for p in rows]
-    if not can_view_cost(user.role):
-        for it in items:
-            it.cost_price = 0.0  # 字段级权限：无成本查看权时脱敏
+    field_guard.mask_products(db, user, items)
     return {"total": total, "items": items}
 
 
@@ -93,8 +92,7 @@ def scan_product(
     if product is None:
         raise HTTPException(status_code=404, detail=f"未找到条码或 SKU 为「{text}」的商品")
     data = ProductOut.model_validate(product)
-    if not can_view_cost(user.role):
-        data.cost_price = 0.0
+    field_guard.mask_products(db, user, [data])
     return data
 
 
@@ -111,7 +109,8 @@ def _ensure_barcode_free(db: Session, barcode: str, exclude_id: Optional[int] = 
 
 
 @router.post("", response_model=ProductOut, summary="新建商品", dependencies=[Depends(require_perm("product:manage"))])
-def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
+def create_product(payload: ProductCreate, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
     if db.scalar(select(Product).where(Product.sku == payload.sku)):
         raise HTTPException(status_code=400, detail="SKU 已存在")
     _ensure_barcode_free(db, payload.barcode)
@@ -128,7 +127,9 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
     db.add(product)
     db.commit()
     db.refresh(product)
-    return ProductOut.model_validate(product)
+    data = ProductOut.model_validate(product)
+    field_guard.mask_products(db, user, [data])
+    return data
 
 
 @router.post(
@@ -137,7 +138,8 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
     summary="识别时快速新建商品（SKU 自动生成）",
     dependencies=[Depends(require_perm("product:manage"))],
 )
-def quick_create_product(payload: ProductQuickCreate, db: Session = Depends(get_db)):
+def quick_create_product(payload: ProductQuickCreate, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
     """单据识别到系统里没有的商品时用：只填名称即可建档。
 
     SKU 按「P + 日期 + 序号」生成，避免手填与既有编码冲突；同一个识别名再次出现
@@ -163,11 +165,14 @@ def quick_create_product(payload: ProductQuickCreate, db: Session = Depends(get_
     db.add(product)
     db.commit()
     db.refresh(product)
-    return ProductOut.model_validate(product)
+    data = ProductOut.model_validate(product)
+    field_guard.mask_products(db, user, [data])
+    return data
 
 
 @router.put("/{product_id}", response_model=ProductOut, summary="更新商品", dependencies=[Depends(require_perm("product:manage"))])
-def update_product(product_id: int, payload: ProductUpdate, db: Session = Depends(get_db)):
+def update_product(product_id: int, payload: ProductUpdate, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="商品不存在")
@@ -202,7 +207,9 @@ def update_product(product_id: int, payload: ProductUpdate, db: Session = Depend
         setattr(product, key, value)
     db.commit()
     db.refresh(product)
-    return ProductOut.model_validate(product)
+    data = ProductOut.model_validate(product)
+    field_guard.mask_products(db, user, [data])
+    return data
 
 
 @router.delete("/{product_id}", summary="删除商品", dependencies=[Depends(require_perm("product:manage"))])
