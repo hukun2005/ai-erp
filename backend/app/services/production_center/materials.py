@@ -29,7 +29,7 @@ from .common import (
     money,
     round_qty,
 )
-from .mrp import stock_on_hand
+from .mrp import available_stock
 from . import traceability
 
 LINE_EVENTS = ("issue", "overissue_issue", "return")
@@ -258,7 +258,7 @@ def issue(
                 detail=f"{material.product.name} 剩余待领 {remaining:g}，本次领料 {qty} 超出",
             )
         others = _available_for_others(db, material.product_id, order.id)
-        free = round_qty(stock_on_hand(db, material.product_id, warehouse.id) - others)
+        free = round_qty(available_stock(db, material.product_id, warehouse.id) - others)
         if qty > free:
             raise HTTPException(
                 status_code=400,

@@ -1,10 +1,14 @@
 """BOM 展开与动态 MRP：多级展开、净需求、缺料与采购建议。
 
-原则：采购在途只有在「有明确到货日期且已确认」时才允许从净需求中扣减；
-本仓库没有采购承诺到货日期字段，因此默认只展示在途，不当作确定可用库存。
+库存口径统一来自 `services/inventory_center.py`（实际/预留/冻结/可用/待入/在途），
+本模块不再自行汇总 StockBalance 或采购在途，避免两套口径互相矛盾。
+
+原则：可用库存 = 实际 − 销售预留 − 冻结；待入库与调拨在途只作为未来供应参考，
+不直接当作当前可用库存；每条建议都带完整数据来源，禁止只给一个无法解释的数量。
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from fastapi import HTTPException
@@ -14,14 +18,20 @@ from sqlalchemy.orm import Session, selectinload
 from ...models import (
     BillOfMaterials,
     BomItem,
+    InboundOrder,
+    OutboundItem,
+    OutboundOrder,
     Product,
     ProductionMaterial,
     ProductionOrder,
     PurchaseOrder,
     PurchaseOrderItem,
+    SalesOrder,
+    SalesOrderItem,
     StockBalance,
     Supplier,
 )
+from ..inventory_center import actual_map, frozen_map, pending_in_map
 from .common import money, round_qty
 
 MAX_BOM_DEPTH = 6
@@ -38,6 +48,7 @@ def active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
 
 
 def stock_on_hand(db: Session, product_id: int, warehouse_id: Optional[int] = None) -> float:
+    """实际库存（已完成正式入库、尚未出库），仅作展示口径。"""
     stmt = select(func.coalesce(func.sum(StockBalance.quantity), 0)).where(
         StockBalance.product_id == product_id
     )
@@ -46,15 +57,61 @@ def stock_on_hand(db: Session, product_id: int, warehouse_id: Optional[int] = No
     return round_qty(db.scalar(stmt) or 0)
 
 
-def in_transit(db: Session, product_id: int) -> float:
-    """已下单未入库的采购在途数量（仅作参考，不当作按期可用）。"""
-    total = db.scalar(
-        select(func.coalesce(func.sum(PurchaseOrderItem.quantity), 0))
-        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.order_id)
-        .where(PurchaseOrderItem.product_id == product_id)
-        .where(PurchaseOrder.status.in_(["ordered", "pending"]))
+def stock_context(db: Session, product_ids: List[int]) -> Dict[int, dict]:
+    """批量取统一库存口径：实际/预留/冻结/可用/待入/在途。
+
+    唯一来源是 `inventory_center`（实际、冻结、待入）与预留、调拨服务，
+    MRP、齐套、采购建议都必须走这里，禁止各自再写一套。
+    """
+    from .. import reservation, transfer
+
+    ids = sorted({int(pid) for pid in product_ids if pid})
+    if not ids:
+        return {}
+    actual = actual_map(db, ids)
+    frozen = frozen_map(db, ids)
+    reserved = reservation.reserved_map(db, ids)
+    pending_in = pending_in_map(db, ids)
+    transit = transfer.in_transit_map(db)
+    context: Dict[int, dict] = {}
+    for pid in ids:
+        real = int(actual.get(pid, 0))
+        hold = int(reserved.get(pid, 0))
+        freeze = int(frozen.get(pid, 0))
+        context[pid] = {
+            "actual_qty": real,
+            "reserved_qty": hold,
+            "frozen_qty": freeze,
+            "available_qty": real - hold - freeze,
+            "pending_in_qty": int(pending_in.get(pid, 0)),
+            "in_transit_qty": int(transit.get(pid, 0)),
+        }
+    return context
+
+
+def available_stock(db: Session, product_id: int, warehouse_id: Optional[int] = None) -> float:
+    """可用库存：实际 − 预留 − 冻结；指定仓库时按仓库扣实际与冻结。"""
+    if not warehouse_id:
+        row = stock_context(db, [product_id]).get(product_id, {})
+        return round_qty(row.get("available_qty", 0))
+    actual = db.scalar(
+        select(func.coalesce(func.sum(StockBalance.quantity), 0))
+        .where(StockBalance.product_id == product_id)
+        .where(StockBalance.warehouse_id == warehouse_id)
     )
-    return round_qty(total or 0)
+    frozen = db.scalar(
+        select(func.coalesce(func.sum(StockBalance.frozen_qty), 0))
+        .where(StockBalance.product_id == product_id)
+        .where(StockBalance.warehouse_id == warehouse_id)
+    )
+    # 预留不区分仓库，按商品整体保守扣减，避免跨仓重复占用
+    reserved = stock_context(db, [product_id]).get(product_id, {}).get("reserved_qty", 0)
+    return round_qty(float(actual or 0) - float(frozen or 0) - float(reserved or 0))
+
+
+def in_transit(db: Session, product_id: int) -> float:
+    """已下单未入库数量（待入库），已扣除与这些订单关联的确认入库。"""
+    return round_qty(pending_in_map(db, [product_id]).get(product_id, 0))
 
 
 def explode(
@@ -139,22 +196,28 @@ def _allocated_for_others(db: Session, product_id: int, production_id: int) -> f
 
 
 def requirements(db: Session, order: ProductionOrder) -> List[dict]:
-    """某工单的物料需求与缺料：只用真实库存、预留、领料与在途数据。"""
+    """某工单的物料需求与缺料：库存口径统一走 inventory_center，并给出完整来源。"""
     rows: List[dict] = []
+    context = stock_context(db, [material.product_id for material in order.materials])
     for material in order.materials:
         product = material.product
         required = round_qty(material.required_qty)
         issued = round_qty(material.issued_qty)
         overissued = round_qty(material.overissue_issued_qty)
         allocated = round_qty(material.allocated_qty)
-        on_hand = stock_on_hand(db, product.id)
+        ctx = context.get(product.id, {})
+        on_hand = round_qty(ctx.get("actual_qty", 0))
+        reserved = round_qty(ctx.get("reserved_qty", 0))
+        frozen = round_qty(ctx.get("frozen_qty", 0))
+        available = round_qty(ctx.get("available_qty", 0))
+        pending_in = round_qty(ctx.get("pending_in_qty", 0))
+        transit = round_qty(ctx.get("in_transit_qty", 0))
         others = _allocated_for_others(db, product.id, order.id)
         safety = round_qty(product.safety_stock if product else 0)
-        transit = in_transit(db, product.id)
-        free = max(on_hand - others - safety, 0.0)
+        free = max(round_qty(available - others - safety), 0.0)
         remaining = round_qty(required - issued - overissued)
         net = max(round_qty(remaining + safety - free), 0.0)
-        shortage = max(round_qty(remaining - on_hand - allocated), 0.0)
+        shortage = max(round_qty(remaining - free - allocated), 0.0)
         rows.append(
             {
                 "material_id": material.id,
@@ -168,12 +231,24 @@ def requirements(db: Session, order: ProductionOrder) -> List[dict]:
                 "allocated_qty": allocated,
                 "remaining_qty": remaining,
                 "stock_on_hand": on_hand,
+                "actual_qty": on_hand,
+                "reserved_qty": reserved,
+                "frozen_qty": frozen,
+                "available_qty": available,
                 "other_allocated": others,
                 "safety_stock": safety,
                 "free_stock": free,
+                "pending_in_qty": pending_in,
                 "in_transit": transit,
+                "in_transit_qty": transit,
                 "net_required": net,
                 "shortage": shortage,
+                "demand_source": f"生产工单 {order.order_no}",
+                "explain": (
+                    f"需求 {required} − 已领 {issued} − 超领 {overissued} = {remaining}；"
+                    f"实际库存 {on_hand} − 销售预留 {reserved} − 冻结 {frozen} = 可用 {available}；"
+                    f"再扣他单物料占用 {others} 与安全库存 {safety}，净需求 {net}，缺口 {shortage}"
+                ),
                 "status": "shortage" if shortage > 0 else ("allocated" if allocated > 0 else "ok"),
             }
         )
@@ -198,6 +273,10 @@ def order_readiness(db: Session, order: ProductionOrder) -> dict:
                 "shortage": row["shortage"],
                 "required_qty": row["required_qty"],
                 "stock_on_hand": row["stock_on_hand"],
+                "available_qty": row["available_qty"],
+                "reserved_qty": row["reserved_qty"],
+                "frozen_qty": row["frozen_qty"],
+                "pending_in_qty": row["pending_in_qty"],
             }
             for row in shortages
         ],
@@ -255,10 +334,42 @@ def _last_purchase(db: Session, product_id: int) -> Optional[PurchaseOrderItem]:
     )
 
 
+def _historical_lead_days(db: Session, product_id: int, limit: int = 10) -> Optional[float]:
+    """历史实际采购提前期：下单日 → 首次确认入库日，只统计真实已到货记录。"""
+    rows = db.execute(
+        select(PurchaseOrder.order_date, func.min(InboundOrder.confirmed_at))
+        .join(PurchaseOrderItem, PurchaseOrderItem.order_id == PurchaseOrder.id)
+        .join(InboundOrder, InboundOrder.purchase_order_id == PurchaseOrder.id)
+        .where(PurchaseOrderItem.product_id == product_id)
+        .where(InboundOrder.status == "confirmed")
+        .where(InboundOrder.confirmed_at.is_not(None))
+        .group_by(PurchaseOrder.id, PurchaseOrder.order_date)
+        .order_by(PurchaseOrder.order_date.desc())
+        .limit(limit)
+    ).all()
+    spans = [
+        (confirmed - ordered).total_seconds() / 86400
+        for ordered, confirmed in rows
+        if ordered and confirmed and confirmed >= ordered
+    ]
+    if not spans:
+        return None
+    return round(sum(spans) / len(spans), 1)
+
+
+def _suggest_order_date(needed_by: Optional[datetime], lead_days: Optional[float]) -> Optional[datetime]:
+    """建议下单日 = 需求日 − 实际提前期；天数向上取整，避免晚下单。"""
+    if not needed_by:
+        return None
+    days = 0 if lead_days is None else int(lead_days) + (1 if float(lead_days) % 1 else 0)
+    return needed_by - timedelta(days=days)
+
+
 def purchase_suggestions(db: Session) -> List[dict]:
-    """缺料 → 采购建议：推荐供应商只依据历史采购记录，数据不足时明确标注。"""
+    """缺料 → 采购建议：数量、来源、建议到货与下单日期全部可解释。"""
+    raw = shortages(db)
     aggregated: Dict[int, dict] = {}
-    for row in shortages(db):
+    for row in raw:
         for item in row["shortages"]:
             entry = aggregated.setdefault(
                 item["product_id"],
@@ -268,6 +379,10 @@ def purchase_suggestions(db: Session) -> List[dict]:
                     "shortage": 0.0,
                     "affect_orders": [],
                     "needed_by": None,
+                    "reserved_qty": item.get("reserved_qty", 0),
+                    "frozen_qty": item.get("frozen_qty", 0),
+                    "available_qty": item.get("available_qty", 0),
+                    "pending_in_qty": item.get("pending_in_qty", 0),
                 },
             )
             entry["shortage"] = round_qty(entry["shortage"] + item["shortage"])
@@ -277,6 +392,7 @@ def purchase_suggestions(db: Session) -> List[dict]:
             ):
                 entry["needed_by"] = row["plan_start"]
 
+    context = stock_context(db, list(aggregated))
     suggestions: List[dict] = []
     for entry in aggregated.values():
         product = db.get(Product, entry["product_id"])
@@ -285,18 +401,43 @@ def purchase_suggestions(db: Session) -> List[dict]:
         unit_price = float(last.unit_price or 0) if last else float(
             product.cost_price if product else 0
         )
+        ctx = context.get(entry["product_id"], {})
+        lead_days = _historical_lead_days(db, entry["product_id"])
+        suggest_date = _suggest_order_date(entry["needed_by"], lead_days)
         suggestions.append(
             {
                 **entry,
                 "unit": product.unit if product else "",
+                "actual_qty": ctx.get("actual_qty", 0),
+                "reserved_qty": ctx.get("reserved_qty", 0),
+                "frozen_qty": ctx.get("frozen_qty", 0),
+                "available_qty": ctx.get("available_qty", 0),
+                "pending_in_qty": ctx.get("pending_in_qty", 0),
+                "in_transit_qty": ctx.get("in_transit_qty", 0),
                 "supplier_id": supplier.id if supplier else None,
                 "supplier_name": supplier.name if supplier else "",
                 "last_price": money(unit_price),
                 "estimated_cost": money(unit_price * entry["shortage"]),
-                "lead_time": "数据不足（系统未记录承诺到货日期）" if not last else "",
+                "lead_days": lead_days,
+                "lead_time": (
+                    f"历史实际平均 {lead_days} 天"
+                    if lead_days is not None
+                    else "数据不足（无已确认到货记录，未虚构提前期）"
+                ),
+                "suggested_order_date": suggest_date,
                 "on_time_rate": None,
                 "quality_rate": None,
-                "basis": "历史最近一次采购价与供应商" if last else "无采购历史，采用商品参考成本",
+                "basis": (
+                    "历史最近一次采购价与供应商；提前期取自真实下单到入库记录"
+                    if last
+                    else "无采购历史，采用商品参考成本，提前期为空"
+                ),
+                "explain": (
+                    f"缺料 {entry['shortage']}（{', '.join(entry['affect_orders'])}）；"
+                    f"可用 {ctx.get('available_qty', 0)} = 实际 {ctx.get('actual_qty', 0)}"
+                    f" − 预留 {ctx.get('reserved_qty', 0)} − 冻结 {ctx.get('frozen_qty', 0)}；"
+                    f"待入库 {ctx.get('pending_in_qty', 0)} 仅作未来供应参考，未抵扣净需求"
+                ),
                 "note": "采购建议仅为需求计算，正式采购订单需人工确认并走审批",
             }
         )
@@ -361,3 +502,231 @@ def build_materials_from_bom(
         )
         for item in exploded["items"]
     ]
+
+
+PLAN_SALES_STATUSES = ("confirmed", "pending")
+
+
+def _sales_demand(db: Session, sales_order_ids: Optional[List[int]] = None) -> Dict[int, dict]:
+    """已确认销售订单的未交付需求：订单数量 − 已出库（shipped/signed）。"""
+    stmt = (
+        select(SalesOrderItem, SalesOrder)
+        .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
+        .where(SalesOrder.status.in_(PLAN_SALES_STATUSES))
+        .options(selectinload(SalesOrderItem.product))
+    )
+    if sales_order_ids:
+        stmt = stmt.where(SalesOrder.id.in_(sales_order_ids))
+    rows = db.execute(stmt).all()
+    if not rows:
+        return {}
+
+    order_ids = {order.id for _, order in rows}
+    shipped_stmt = (
+        select(OutboundItem.product_id, func.sum(OutboundItem.quantity))
+        .join(OutboundOrder, OutboundOrder.id == OutboundItem.outbound_id)
+        .where(OutboundOrder.sales_order_id.in_(order_ids))
+        .where(OutboundOrder.status.in_(("shipped", "signed")))
+        .group_by(OutboundItem.product_id)
+    )
+    shipped = {int(pid): int(qty or 0) for pid, qty in db.execute(shipped_stmt).all()}
+
+    demand: Dict[int, dict] = {}
+    for item, order in rows:
+        remaining = max(int(item.quantity or 0) - shipped.get(item.product_id, 0), 0)
+        if remaining <= 0:
+            continue
+        entry = demand.setdefault(
+            item.product_id,
+            {
+                "product_id": item.product_id,
+                "product_name": item.product.name if item.product else "",
+                "product_sku": item.product.sku if item.product else "",
+                "unit": item.product.unit if item.product else "",
+                "required_qty": 0,
+                "sources": [],
+            },
+        )
+        entry["required_qty"] += remaining
+        entry["sources"].append(
+            {
+                "type": "sales_order",
+                "order_no": order.order_no,
+                "sales_order_id": order.id,
+                "quantity": remaining,
+                "due_date": order.order_date,
+            }
+        )
+    return demand
+
+
+def plan(
+    db: Session,
+    *,
+    sales_order_ids: Optional[List[int]] = None,
+    include_safety_stock: bool = True,
+    product_ids: Optional[List[int]] = None,
+) -> dict:
+    """统一 MRP 计划：销售订单需求 + MTS 安全库存需求 → BOM 展开 → 净需求与建议。
+
+    所有数量都基于 inventory_center 的统一口径，逐项给出需求来源、库存构成与建议日期。
+    """
+    demand = _sales_demand(db, sales_order_ids)
+    if product_ids:
+        allowed = set(int(pid) for pid in product_ids)
+        demand = {pid: row for pid, row in demand.items() if pid in allowed}
+
+    if include_safety_stock:
+        # MTS：安全库存不足本身也是需求；只取已设置安全库存且未停用的商品
+        products = db.scalars(
+            select(Product)
+            .where(Product.safety_stock > 0)
+            .where(Product.is_active.is_(True))
+        ).all()
+        context = stock_context(db, [p.id for p in products])
+        for product in products:
+            available = int(context.get(product.id, {}).get("available_qty", 0))
+            gap = int(product.safety_stock or 0) - available
+            if gap <= 0:
+                continue
+            entry = demand.setdefault(
+                product.id,
+                {
+                    "product_id": product.id,
+                    "product_name": product.name,
+                    "product_sku": product.sku,
+                    "unit": product.unit,
+                    "required_qty": 0,
+                    "sources": [],
+                },
+            )
+            entry["required_qty"] += gap
+            entry["sources"].append(
+                {
+                    "type": "safety_stock",
+                    "order_no": "",
+                    "quantity": gap,
+                    "due_date": None,
+                    "note": f"安全库存 {product.safety_stock}，可用 {available}",
+                }
+            )
+
+    if not demand:
+        return {"items": [], "summary": {"demand_count": 0, "shortage_count": 0}, "note": "没有需要计划的独立需求"}
+
+    # 成品需求先扣成品可用库存，剩余才按 BOM 展开（MTS 先发货存，再排产）
+    demand_context = stock_context(db, list(demand))
+    leaf_demand: Dict[int, dict] = {}
+    warnings: List[str] = []
+    for product_id, row in demand.items():
+        gross = float(row["required_qty"])
+        sales_only = bool(row["sources"]) and all(
+            src["type"] == "sales_order" for src in row["sources"]
+        )
+        finished_available = float(demand_context.get(product_id, {}).get("available_qty", 0))
+        to_produce = gross
+        if sales_only:
+            to_produce = round_qty(max(gross - max(finished_available, 0), 0))
+            row["finished_available_qty"] = finished_available
+            row["net_to_produce"] = to_produce
+        if to_produce <= 0:
+            continue
+        exploded = explode(db, product_id, to_produce)
+        if exploded["items"]:
+            warnings.extend(
+                msg for msg in exploded["warnings"] if "没有启用的 BOM" not in msg
+            )
+            for item in exploded["items"]:
+                leaf = leaf_demand.setdefault(
+                    item["product_id"],
+                    {
+                        "product_id": item["product_id"],
+                        "product_name": item["product_name"],
+                        "product_sku": item["product_sku"],
+                        "unit": item["unit"],
+                        "required_qty": 0.0,
+                        "sources": [],
+                    },
+                )
+                leaf["required_qty"] = round_qty(leaf["required_qty"] + float(item["required_qty"]))
+                leaf["sources"].append(
+                    {
+                        "type": "bom_explosion",
+                        "parent_product_id": product_id,
+                        "parent_product_name": row["product_name"],
+                        "parent_required_qty": gross,
+                        "quantity": round_qty(float(item["required_qty"])),
+                        "bom_no": item.get("bom_no", ""),
+                    }
+                )
+        else:
+            warnings.extend(
+                msg for msg in exploded["warnings"] if "没有启用的 BOM" not in msg
+            )
+            leaf = leaf_demand.setdefault(
+                product_id,
+                {
+                    "product_id": product_id,
+                    "product_name": row["product_name"],
+                    "product_sku": row["product_sku"],
+                    "unit": row["unit"],
+                    "required_qty": 0.0,
+                    "sources": [],
+                },
+            )
+            leaf["required_qty"] = round_qty(leaf["required_qty"] + to_produce)
+            leaf["sources"].extend(row["sources"])
+
+    context = stock_context(db, list(leaf_demand))
+    items: List[dict] = []
+    for product_id, leaf in leaf_demand.items():
+        ctx = context.get(product_id, {})
+        product = db.get(Product, product_id)
+        available = float(ctx.get("available_qty", 0))
+        required = round_qty(leaf["required_qty"])
+        net = round_qty(max(required - available, 0))
+        lead_days = _historical_lead_days(db, product_id)
+        needed_by = min(
+            (src["due_date"] for src in leaf["sources"] if src.get("due_date")),
+            default=None,
+        )
+        items.append(
+            {
+                "product_id": product_id,
+                "product_name": leaf["product_name"],
+                "product_sku": leaf["product_sku"],
+                "unit": leaf["unit"],
+                "required_qty": required,
+                "actual_qty": ctx.get("actual_qty", 0),
+                "reserved_qty": ctx.get("reserved_qty", 0),
+                "frozen_qty": ctx.get("frozen_qty", 0),
+                "available_qty": available,
+                "pending_in_qty": ctx.get("pending_in_qty", 0),
+                "in_transit_qty": ctx.get("in_transit_qty", 0),
+                "net_required": net,
+                "suggested_purchase_qty": net,
+                "safety_stock": int(product.safety_stock or 0) if product else 0,
+                "lead_days": lead_days,
+                "needed_by": needed_by,
+                "suggested_order_date": _suggest_order_date(needed_by, lead_days),
+                "sources": leaf["sources"],
+                "explain": (
+                    f"总需求 {required} − 可用 {available} = 净需求 {net}；"
+                    f"可用 = 实际 {ctx.get('actual_qty', 0)} − 预留 {ctx.get('reserved_qty', 0)}"
+                    f" − 冻结 {ctx.get('frozen_qty', 0)}；待入库 {ctx.get('pending_in_qty', 0)} 未计入可用"
+                ),
+                "status": "shortage" if net > 0 else "covered",
+            }
+        )
+    items.sort(key=lambda row: (-row["net_required"], row["product_name"]))
+    return {
+        "items": items,
+        "warnings": sorted(set(warnings)),
+        "summary": {
+            "demand_count": len(demand),
+            "material_count": len(items),
+            "shortage_count": len([row for row in items if row["net_required"] > 0]),
+            "include_safety_stock": include_safety_stock,
+        },
+        "note": "净需求只扣减可用库存；待入库/在途作为未来供应参考，需人工确认到货日期后参与计划",
+    }

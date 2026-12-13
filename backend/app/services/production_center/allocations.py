@@ -18,7 +18,7 @@ from ...models import (
     StockBalance,
 )
 from .common import parse_dt, round_qty
-from .mrp import order_readiness, shortages, stock_on_hand
+from .mrp import available_stock, order_readiness, shortages
 
 
 def _allocated_total(db: Session, product_id: int, exclude_id: Optional[int] = None) -> float:
@@ -83,7 +83,7 @@ def create_allocation(db: Session, payload: dict, user) -> ProductionMaterialAll
     qty = round_qty(payload.get("quantity") or 0)
     if qty <= 0:
         raise HTTPException(status_code=400, detail="预留数量必须大于 0")
-    free = round_qty(stock_on_hand(db, product_id) - _allocated_total(db, product_id))
+    free = round_qty(available_stock(db, product_id) - _allocated_total(db, product_id))
     if qty > free:
         raise HTTPException(
             status_code=400, detail=f"可用量不足：未被预留的库存仅 {max(free, 0):g}，本次预留 {qty:g}"

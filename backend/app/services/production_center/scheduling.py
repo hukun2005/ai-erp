@@ -35,7 +35,7 @@ from .lines import (
     get_line,
     schedule_conflicts,
 )
-from .mrp import active_bom, order_readiness, stock_on_hand
+from .mrp import active_bom, available_stock, order_readiness, stock_context, stock_on_hand
 
 
 def _horizon_maintenance(db: Session, line_id: int) -> List[ProductionLineMaintenance]:
@@ -592,10 +592,12 @@ def urgent_analysis(
         if not order:
             raise HTTPException(status_code=404, detail="销售订单不存在")
 
-    on_hand = stock_on_hand(db, product_id)
-    reserved = int(reservation.reserved_total(db, product_id))
+    ctx = stock_context(db, [product_id]).get(product_id, {})
+    on_hand = round_qty(ctx.get("actual_qty", 0))
+    reserved = round_qty(ctx.get("reserved_qty", 0))
+    frozen = round_qty(ctx.get("frozen_qty", 0))
     safety = float(product.safety_stock or 0)
-    free = max(on_hand - reserved, 0)
+    free = max(on_hand - reserved - frozen, 0)
     usable = max(free - safety, 0)
     option_a = {
         "key": "stock",
@@ -605,6 +607,7 @@ def urgent_analysis(
         "uses_safety_stock": qty > usable and qty <= free,
         "on_hand": on_hand,
         "reserved": reserved,
+        "frozen": frozen,
         "safety_stock": safety,
         "risk": "low" if qty <= usable else ("medium" if qty <= free else "high"),
         "note": "占用安全库存需负责人审批" if qty > usable and qty <= free else "",
@@ -670,7 +673,8 @@ def order_readiness_for_product(db: Session, product_id: int, quantity: float) -
     for item in bom.items:
         need = round_qty(quantity * float(item.quantity or 0) / float(bom.base_qty or 1))
         on_hand = stock_on_hand(db, item.product_id)
-        shortage = max(round_qty(need - on_hand), 0)
+        available = available_stock(db, item.product_id)
+        shortage = max(round_qty(need - available), 0)
         if shortage > 0:
             ready = False
         items.append(
@@ -679,6 +683,7 @@ def order_readiness_for_product(db: Session, product_id: int, quantity: float) -
                 "product_name": item.product.name if item.product else "",
                 "required_qty": need,
                 "stock_on_hand": on_hand,
+                "available_qty": available,
                 "shortage": shortage,
             }
         )
