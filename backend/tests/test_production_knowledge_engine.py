@@ -337,8 +337,10 @@ def test_date_prediction_respects_material_calendar_and_maintenance(api):
     assert blocked["confidence"]["score"] <= 0.25
 
     # 维护窗口：期间不能排产
+    # 维护窗口从"当前时刻前 1 分钟"开始，覆盖接下来两天，保证无论用例在几点运行，
+    # 当前班次都落在停机窗口内，排产必须跳到窗口结束后，断言结果与运行时间无关。
     _bom(api, material_qty=2, stock=1000)
-    start_at = datetime.now() + timedelta(days=1)
+    start_at = datetime.now() - timedelta(minutes=1)
     end_at = start_at + timedelta(days=2)
     added = api.client.post(
         f"{API}/lines/{line['id']}/maintenances",
