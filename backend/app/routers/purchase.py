@@ -17,7 +17,7 @@ from ..permissions import has_permission
 from ..schemas import PurchaseOrderCreate, PurchaseOrderUpdate, StatusUpdate
 from ..scoping import apply_owner_scope, ensure_owner
 from ..services import alerts, approvals
-from ..services import approval_flow, matching
+from ..services import approval_flow, matching, purchasing
 from ..services.docx_render import build_docx_download, build_purchase_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change, deduct_stock
@@ -114,6 +114,16 @@ def list_orders(
         "sort_options": list_filters.options_payload(),
         "items": [serialize_purchase_order(o) for o in rows],
     }
+
+
+@router.get("/{order_id}/receipts", summary="采购订单到货汇总（多次入库累计）")
+def order_receipts(
+    order_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("purchase:view")),
+):
+    order = _get_order(db, order_id, user)
+    return purchasing.receipt_summary(db, order)
 
 
 @router.get("/{order_id}", summary="采购订单详情")

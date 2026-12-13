@@ -8,10 +8,17 @@ from typing import Dict, List, Optional
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier
+from ..models import (
+    InboundItem,
+    InboundOrder,
+    Product,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    Supplier,
+)
 from ..utils import gen_order_no
 
 PURCHASE_OPEN_STATUS = ("draft", "pending", "ordered")
@@ -110,3 +117,127 @@ def supplier_for_products(db: Session, products: List[Product]) -> Dict[int, int
         for product in products
         if product is not None
     }
+
+
+def receipt_summary(db: Session, order: PurchaseOrder) -> dict:
+    """采购订单到货汇总：多次入库累计、剩余待入、已入库金额与超额提示。
+
+    只统计「已确认」入库单，草稿/取消的入库单不计入，避免未到货就冲减待入。
+    """
+    received_rows = db.execute(
+        select(
+            InboundItem.product_id,
+            func.sum(InboundItem.quantity),
+            func.sum(InboundItem.amount),
+            func.count(InboundItem.id),
+        )
+        .join(InboundOrder, InboundOrder.id == InboundItem.inbound_id)
+        .where(InboundOrder.purchase_order_id == order.id)
+        .where(InboundOrder.status == "confirmed")
+        .group_by(InboundItem.product_id)
+    ).all()
+    received = {
+        int(product_id): {
+            "quantity": int(quantity or 0),
+            "amount": round(float(amount or 0), 2),
+            "receipt_count": int(count or 0),
+        }
+        for product_id, quantity, amount, count in received_rows
+    }
+
+    items: List[dict] = []
+    total_ordered_qty = 0
+    total_received_qty = 0
+    total_ordered_amount = 0.0
+    total_received_amount = 0.0
+    warnings: List[str] = []
+    for item in order.items:
+        product = item.product
+        ordered_qty = int(item.quantity or 0)
+        ordered_amount = round(float(item.amount or 0), 2)
+        if ordered_amount == 0:
+            ordered_amount = round(ordered_qty * float(item.unit_price or 0), 2)
+        got = received.get(item.product_id, {"quantity": 0, "amount": 0.0, "receipt_count": 0})
+        remaining = max(ordered_qty - got["quantity"], 0)
+        over = max(got["quantity"] - ordered_qty, 0)
+        received_amount = got["amount"]
+        remaining_amount = round(remaining * float(item.unit_price or 0), 2)
+        status = "received" if remaining == 0 else ("partial" if got["quantity"] > 0 else "pending")
+        if over:
+            warnings.append(
+                f"{product.name if product else item.product_id} 超额入库 {over}"
+                f"（订购 {ordered_qty}，已入库 {got['quantity']}）"
+            )
+        items.append(
+            {
+                "product_id": item.product_id,
+                "product_sku": product.sku if product else "",
+                "product_name": product.name if product else "",
+                "unit": product.unit if product else "",
+                "ordered_qty": ordered_qty,
+                "unit_price": float(item.unit_price or 0),
+                "ordered_amount": ordered_amount,
+                "received_qty": got["quantity"],
+                "received_amount": received_amount,
+                "remaining_qty": remaining,
+                "remaining_amount": remaining_amount,
+                "over_qty": over,
+                "receipt_count": got["receipt_count"],
+                "status": status,
+            }
+        )
+        total_ordered_qty += ordered_qty
+        total_received_qty += got["quantity"]
+        total_ordered_amount += ordered_amount
+        total_received_amount += received_amount
+
+    inbound_rows = db.execute(
+        select(InboundOrder)
+        .where(InboundOrder.purchase_order_id == order.id)
+        .order_by(InboundOrder.id.desc())
+    ).scalars().all()
+    return {
+        "order_id": order.id,
+        "order_no": order.order_no,
+        "supplier_name": order.supplier.name if order.supplier else "",
+        "status": order.status,
+        "receipt_status": (
+            "received" if total_received_qty >= total_ordered_qty and total_ordered_qty > 0
+            else ("partial" if total_received_qty > 0 else "pending")
+        ),
+        "item_count": len(items),
+        "ordered_qty": total_ordered_qty,
+        "received_qty": total_received_qty,
+        "remaining_qty": max(total_ordered_qty - total_received_qty, 0),
+        "over_qty": max(total_received_qty - total_ordered_qty, 0),
+        "ordered_amount": round(total_ordered_amount, 2),
+        "received_amount": round(total_received_amount, 2),
+        "remaining_amount": round(
+            sum(row["remaining_amount"] for row in items), 2
+        ),
+        "items": items,
+        "inbounds": [
+            {
+                "id": row.id,
+                "inbound_no": row.inbound_no,
+                "status": row.status,
+                "receipt_date": row.receipt_date,
+                "total_amount": row.total_amount,
+                "created_by": row.created_by,
+            }
+            for row in inbound_rows
+        ],
+        "warnings": warnings,
+    }
+
+
+def refresh_receipt_status(db: Session, order: PurchaseOrder) -> dict:
+    """入库确认/取消后回写采购订单状态：全部到货置 received，回滚到部分到货则退回 ordered。"""
+    summary = receipt_summary(db, order)
+    if order.status == "cancelled":
+        return summary
+    if summary["remaining_qty"] == 0 and summary["ordered_qty"] > 0:
+        order.status = "received"
+    elif summary["remaining_qty"] > 0 and order.status == "received":
+        order.status = "ordered"
+    return summary
