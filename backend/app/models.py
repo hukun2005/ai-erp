@@ -4009,3 +4009,47 @@ class CustomerOrderKnowledge(Base):
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+# ---------------- 阶段二：统一单据关联 ----------------
+class DocumentLink(Base):
+    """统一单据关联：任意两张业务单据之间的有向关系。
+
+    设计原则：
+    - 一条记录只表达「来源 → 目标」的一次业务动作，部分收货/部分发货按多条记录累计；
+    - line_id 用 0 表示整单级关联，避免 SQLite 唯一约束对 NULL 失效导致重复关联；
+    - 只允许撤销（status=reversed），不允许物理删除，保证历史可追溯。
+    """
+
+    __tablename__ = "document_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_type",
+            "source_id",
+            "source_line_id",
+            "target_type",
+            "target_id",
+            "target_line_id",
+            "relation_type",
+            name="uq_document_link",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_type: Mapped[str] = mapped_column(String(30), index=True)
+    source_id: Mapped[int] = mapped_column(Integer, index=True)
+    source_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    source_line_id: Mapped[int] = mapped_column(Integer, default=0)
+    target_type: Mapped[str] = mapped_column(String(30), index=True)
+    target_id: Mapped[int] = mapped_column(Integer, index=True)
+    target_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    target_line_id: Mapped[int] = mapped_column(Integer, default=0)
+    relation_type: Mapped[str] = mapped_column(String(30), default="related", index=True)
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/reversed
+    remark: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    reversed_by: Mapped[str] = mapped_column(String(50), default="")
+    reversed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    reverse_reason: Mapped[str] = mapped_column(String(300), default="")

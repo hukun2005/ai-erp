@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Customer, OutboundItem, OutboundOrder, Product, SalesOrder, SalesOrderItem
-from . import reservation
+from . import document_link, reservation
 from .stock import apply_stock_change, compute_cogs, deduct_stock, resolve_target
 
 STATUS_TEXT = {
@@ -250,6 +250,8 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     outbound.status = "shipped"
     outbound.shipped_at = datetime.now()
     outbound.ship_date = outbound.ship_date or outbound.shipped_at
+    # 发货即建立「销售订单 → 出库单」追溯关系（部分发货按行累计）
+    document_link.link_outbound_to_sales(db, outbound, user.username)
     db.flush()
     return outbound
 
@@ -296,6 +298,14 @@ def cancel(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
             )
     outbound.status = "cancelled"
     outbound.cancelled_at = datetime.now()
+    document_link.reverse_links_for(
+        db,
+        doc_type="outbound",
+        doc_id=outbound.id,
+        side="target",
+        reason="出库单取消",
+        username=user.username,
+    )
     db.flush()
     return outbound
 

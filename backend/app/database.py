@@ -41,6 +41,19 @@ LEDGER_INDEXES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("stocktake_items", ("stocktake_id",)),
     ("stocktake_orders", ("created_at",)),
     ("stock_balances", ("expiry_date",)),
+    # 阶段二：统一单据关联的追溯查询按两端 + 时间过滤
+    (
+        "document_links",
+        (
+            "source_type",
+            "source_id",
+            "target_type",
+            "target_id",
+            "relation_type",
+            "status",
+            "created_at",
+        ),
+    ),
 )
 
 
