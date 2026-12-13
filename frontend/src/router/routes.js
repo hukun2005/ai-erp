@@ -654,6 +654,66 @@ export const workspaceRoutes = [
       desc: '数据库一键备份、下载与恢复',
     },
   },
+  {
+    path: 'workflow-overview',
+    name: 'workflow-overview',
+    component: () => import('../views/ProWorkflowOverview.vue'),
+    meta: {
+      title: '业务流程总览',
+      icon: 'Guide',
+      perm: 'dashboard:view',
+      group: '工作台',
+      desc: '销售/采购/入库/出库/生产/库存/BOM/财务八节点的待处理、执行中、异常与最近记录',
+    },
+  },
+  {
+    path: 'pro-inventory',
+    name: 'pro-inventory',
+    component: () => import('../views/ProInventory.vue'),
+    meta: {
+      title: '库存明细',
+      icon: 'Grid',
+      perm: 'inventory:view',
+      group: '库存',
+      desc: '仓库/库位/批次行级库存，可用量口径与库存流水、批次追溯下钻',
+    },
+  },
+  {
+    path: 'purchase-settlement',
+    name: 'purchase-settlement',
+    component: () => import('../views/ProPurchaseSettlement.vue'),
+    meta: {
+      title: '入库结算明细',
+      icon: 'Tickets',
+      perm: 'inbound:view',
+      group: '采购',
+      desc: '入库行 + 订单级发票、应付、真实付款核销，金额可追溯到发票与付款单',
+    },
+  },
+  {
+    path: 'bom-workspace',
+    name: 'bom-workspace',
+    component: () => import('../views/ProBom.vue'),
+    meta: {
+      title: 'BOM 工作台',
+      icon: 'Files',
+      perm: 'bom:view',
+      group: '生产',
+      desc: 'BOM 主从表与编辑工作台：子件、成本、工艺、审核、版本对比与影响分析',
+    },
+  },
+  {
+    path: 'master-data',
+    name: 'master-data',
+    component: () => import('../views/MasterDataCenter.vue'),
+    meta: {
+      title: '基础资料中心',
+      icon: 'FolderOpened',
+      perm: 'product:view',
+      group: '系统',
+      desc: '物料/客户/供应商/仓库/库位/单位分类树，商品 360 含库存分布与 BOM、供应商关系',
+    },
+  },
 ]
 
 /** 导航分组元信息：顺序 + 一句话说明，供侧边栏渲染与命令面板分组使用 */

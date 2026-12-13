@@ -91,6 +91,21 @@ def _pages(total: int, page_size: int) -> int:
     return int(math.ceil(total / page_size)) if page_size else 0
 
 
+def _parse_sorts(sort_by: str, order: str) -> List[Tuple[str, str]]:
+    """解析多字段排序：``actual_qty:desc,unit_cost:asc``，最多 5 个字段。"""
+    items: List[Tuple[str, str]] = []
+    for part in (sort_by or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if ":" in part:
+            key, direction = part.rsplit(":", 1)
+        else:
+            key, direction = part, order or "asc"
+        items.append((key.strip(), "desc" if str(direction).lower() == "desc" else "asc"))
+    return items[:5]
+
+
 def _money(value) -> float:
     return round(float(value or 0), 2)
 
@@ -185,12 +200,16 @@ def _inventory_order(sort_by: str, order: str) -> List:
         Product.sku.asc(),
         StockBalance.batch_no.asc(),
     ]
-    key = (sort_by or "").strip()
-    if key not in INVENTORY_SORT_FIELDS:
+    clauses: List = []
+    for key, direction in _parse_sorts(sort_by, order):
+        if key not in INVENTORY_SORT_FIELDS:
+            continue
+        column = INVENTORY_SORT_FIELDS[key]()
+        clauses.append(column.desc() if direction == "desc" else column.asc())
+    if not clauses:
         return default
-    column = INVENTORY_SORT_FIELDS[key]()
-    direction = column.desc() if (order or "").lower() == "desc" else column.asc()
-    return [direction, StockBalance.id.asc()]
+    clauses.append(StockBalance.id.asc())
+    return clauses
 
 
 def _allocate_reserved(db: Session, product_ids: List[int]) -> Dict[int, int]:
@@ -608,12 +627,14 @@ def purchase_settlement(
         "this_qty": InboundItem.quantity,
         "amount": InboundItem.amount,
     }
-    if sort_by in sort_map:
-        column = sort_map[sort_by]
-        order_clause = column.desc() if (order or "").lower() == "desc" else column.asc()
-        order_clauses = [order_clause, InboundItem.id.asc()]
-    else:
-        order_clauses = [InboundOrder.receipt_date.desc(), InboundItem.id.asc()]
+    order_clauses: List = []
+    for key, direction in _parse_sorts(sort_by, order):
+        if key in sort_map:
+            column = sort_map[key]
+            order_clauses.append(column.desc() if direction == "desc" else column.asc())
+    if not order_clauses:
+        order_clauses = [InboundOrder.receipt_date.desc()]
+    order_clauses.append(InboundItem.id.asc())
     if settlement_status:
         # 结算状态由订单级应付/已付派生，SQL 无法直接过滤：先取全量（上限 1 万行），
         # 过滤后再分页，total 用过滤后的真实行数。
@@ -1236,15 +1257,14 @@ def bom_master_list(
         )
         or 0
     )
-    sort_key = (sort_by or "").strip()
-    if sort_key in BOM_SORT_FIELDS:
-        column = BOM_SORT_FIELDS[sort_key]()
-        order_clauses = [
-            column.desc() if (order or "").lower() == "desc" else column.asc(),
-            BillOfMaterials.id.desc(),
-        ]
-    else:
+    order_clauses: List = []
+    for key, direction in _parse_sorts(sort_by, order):
+        if key in BOM_SORT_FIELDS:
+            column = BOM_SORT_FIELDS[key]()
+            order_clauses.append(column.desc() if direction == "desc" else column.asc())
+    if not order_clauses:
         order_clauses = [BillOfMaterials.id.desc()]
+    order_clauses.append(BillOfMaterials.id.desc())
     rows = db.scalars(
         select(BillOfMaterials)
         .options(selectinload(BillOfMaterials.items).selectinload(BomItem.product))

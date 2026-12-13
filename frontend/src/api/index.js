@@ -960,3 +960,20 @@ export const printCenterApi = {
   historyDetail: (id) => http.get(`/print-center/history/${id}`),
 }
 
+
+/** 3.0 专业数据展示：库存行级明细、采购入库结算、流程总览、BOM 主从与基础资料 360 */
+export const proDataApi = {
+  inventoryLines: (params) => http.get('/pro-data/inventory-lines', { params }),
+  exportInventoryLines: (params) =>
+    http.get('/pro-data/inventory-lines/export', { params, responseType: 'blob' }),
+  purchaseSettlement: (params) => http.get('/pro-data/purchase-settlement', { params }),
+  exportPurchaseSettlement: (params) =>
+    http.get('/pro-data/purchase-settlement/export', { params, responseType: 'blob' }),
+  workflowOverview: () => http.get('/pro-data/workflow-overview'),
+  bomMaster: (params) => http.get('/pro-data/bom-master', { params }),
+  bomMasterDetail: (id) => http.get(`/pro-data/bom-master/${id}`),
+  bomMasterCompare: (params) => http.get('/pro-data/bom-master/compare', { params }),
+  masterDataTree: () => http.get('/pro-data/master-data/tree'),
+  masterDataItems: (params) => http.get('/pro-data/master-data/items', { params }),
+  product360: (id) => http.get(`/pro-data/master-data/product/${id}`),
+}
