@@ -168,6 +168,78 @@ def _ensure_autonomous_columns(conn, tables: Set[str]) -> None:
     )
 
 
+def _ensure_bom_columns(conn, tables: Set[str]) -> None:
+    """2.2 BOM 单据主从字段：老库只补列，不重建表、不动历史用料。
+
+    旧 BOM 没有审核概念，升级时统一视为「已审核」，避免老数据被新审核流挡住；
+    只在 audit_status 列缺失时执行一次回填，后续新建 BOM 仍按草稿流程走。
+    """
+    bom_columns = _columns(conn, tables, "boms")
+    if not bom_columns:
+        return
+    legacy = "audit_status" not in bom_columns
+    for name, ddl in (
+        ("bom_type", "VARCHAR(20) DEFAULT 'standard'"),
+        ("bom_group", "VARCHAR(50) DEFAULT ''"),
+        ("customer_id", "INTEGER"),
+        ("order_no", "VARCHAR(40) DEFAULT ''"),
+        ("effective_date", "DATETIME"),
+        ("expiry_date", "DATETIME"),
+        ("yield_rate", "FLOAT DEFAULT 100"),
+        ("level_count", "INTEGER DEFAULT 1"),
+        ("material_cost", "FLOAT DEFAULT 0"),
+        ("labor_cost", "FLOAT DEFAULT 0"),
+        ("energy_cost", "FLOAT DEFAULT 0"),
+        ("manufacturing_cost", "FLOAT DEFAULT 0"),
+        ("total_cost", "FLOAT DEFAULT 0"),
+        ("cost_source", "VARCHAR(20) DEFAULT 'none'"),
+        ("cost_calculated_at", "DATETIME"),
+        ("audit_status", "VARCHAR(20) DEFAULT 'draft'"),
+        ("auditor", "VARCHAR(50) DEFAULT ''"),
+        ("audited_at", "DATETIME"),
+        ("previous_bom_id", "INTEGER"),
+        ("change_reason", "VARCHAR(300) DEFAULT ''"),
+    ):
+        if name not in bom_columns:
+            conn.execute(text(f"ALTER TABLE boms ADD COLUMN {name} {ddl}"))
+    if legacy:
+        conn.execute(
+            text(
+                "UPDATE boms SET audit_status = 'approved', "
+                "auditor = COALESCE(NULLIF(created_by, ''), 'system'), "
+                "audited_at = created_at, effective_date = created_at"
+            )
+        )
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_boms_audit_status ON boms (audit_status)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_boms_bom_group ON boms (bom_group)"))
+    conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_boms_product_status ON boms (product_id, audit_status)")
+    )
+
+    item_columns = _columns(conn, tables, "bom_items")
+    if not item_columns:
+        return
+    for name, ddl in (
+        ("seq", "INTEGER DEFAULT 0"),
+        ("unit", "VARCHAR(20) DEFAULT ''"),
+        ("loss_rate", "FLOAT DEFAULT 0"),
+        ("usage_ratio", "FLOAT DEFAULT 1"),
+        ("is_customer_supplied", "BOOLEAN DEFAULT 0"),
+        ("customer_product_code", "VARCHAR(60) DEFAULT ''"),
+        ("customer_product_name", "VARCHAR(100) DEFAULT ''"),
+        ("customer_product_spec", "VARCHAR(100) DEFAULT ''"),
+        ("process_name", "VARCHAR(60) DEFAULT ''"),
+        ("unit_price", "FLOAT DEFAULT 0"),
+        ("amount", "FLOAT DEFAULT 0"),
+        ("tax_rate", "FLOAT DEFAULT 0"),
+        ("tax_price", "FLOAT DEFAULT 0"),
+        ("tax_amount", "FLOAT DEFAULT 0"),
+        ("work_amount", "FLOAT DEFAULT 0"),
+    ):
+        if name not in item_columns:
+            conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
+
+
 def _ensure_dynamic_view_columns(conn, tables: Set[str]) -> None:
     """动态视图四级配置依赖的归属列：租户、部门、岗位。
 
@@ -274,6 +346,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_inventory_columns(conn, tables)
         _ensure_autonomous_columns(conn, tables)
         _ensure_dynamic_view_columns(conn, tables)
+        _ensure_bom_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")
@@ -494,6 +567,7 @@ def ensure_schema(target_engine=None) -> None:
                 ("started_at", "DATETIME"),
                 ("frozen", "BOOLEAN DEFAULT 0"),
                 ("bom_version", "VARCHAR(20) DEFAULT ''"),
+                ("bom_snapshot", "TEXT DEFAULT ''"),
                 ("plan_version", "INTEGER DEFAULT 0"),
                 ("reported_qty", "FLOAT DEFAULT 0"),
                 ("good_qty", "FLOAT DEFAULT 0"),
