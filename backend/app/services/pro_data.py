@@ -1001,7 +1001,7 @@ def workflow_overview(db: Session) -> dict:
             {
                 "draft": _count(db, InboundOrder, InboundOrder.status == "draft"),
                 "pending": 0,
-                "running": _count(db, InboundOrder, InboundOrder.status == "draft"),
+                "running": 0,
                 "completed": _count(db, InboundOrder, InboundOrder.status == "confirmed"),
                 "exception": _count(
                     db,
@@ -1257,6 +1257,16 @@ def bom_master_list(
         )
         or 0
     )
+    root_total = int(
+        db.scalar(
+            select(func.count(BillOfMaterials.id))
+            .select_from(BillOfMaterials)
+            .join(Product, Product.id == BillOfMaterials.product_id)
+            .where(*conditions)
+            .where(BillOfMaterials.previous_bom_id.is_(None))
+        )
+        or 0
+    )
     order_clauses: List = []
     for key, direction in _parse_sorts(sort_by, order):
         if key in BOM_SORT_FIELDS:
@@ -1293,7 +1303,7 @@ def bom_master_list(
         "items": items,
         "summary": {
             "bom_count": total,
-            "root_bom_count": len([row for row in items if row["is_root"]]),
+            "root_bom_count": root_total,
             "cost_masked": not can_view,
         },
         "unsupported_fields": dict(BOM_UNSUPPORTED_FIELDS),

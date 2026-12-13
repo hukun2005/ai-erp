@@ -87,6 +87,12 @@ def test_inventory_lines_available_formula(api):
     ).json()
     assert len(paged["items"]) == 1
     assert paged["pages"] >= 1
+    multi = client.get(
+        "/api/pro-data/inventory-lines",
+        params={"sort_by": "actual_qty:desc,frozen_qty:asc", "page_size": 5},
+    )
+    assert multi.status_code == 200
+    assert multi.json()["items"][0]["actual_qty"] == 5
     # 商品级待入库独立成列：下单未入库只进入 pending_in_qty
     _create_po(client, api.supplier_id, api.material_id, 6, 38.5)
     material_lines = client.get(
