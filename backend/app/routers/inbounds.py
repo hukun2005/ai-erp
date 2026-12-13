@@ -16,6 +16,7 @@ from ..schemas import InboundAction, InboundCreate, InboundOut
 from ..scoping import apply_owner_scope, ensure_owner
 from ..services import matching, purchasing
 from ..services import document_link as link_service
+from ..services import quality as quality_service
 from ..services.docx_render import build_docx_download, build_inbound_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change
@@ -417,6 +418,8 @@ def change_status(
         row.confirmed_at = datetime.now()
         # 确认入库即建立「采购订单 → 入库单」追溯关系，随同一事务提交
         link_service.link_inbound_to_purchase(db, row, user.username)
+        # 自动生成 IQC 来料检验任务（待检阶段不冻结库存，不合格由 NCR 隔离）
+        quality_service.auto_iqc_for_inbound(db, row, user)
     elif payload.action == "cancel":
         if row.status == "cancelled":
             raise HTTPException(status_code=400, detail="入库单已取消")

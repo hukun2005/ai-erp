@@ -45,6 +45,9 @@ class Product(Base):
     )  # raw_material 原料 / finished_good 成品
     unit: Mapped[str] = mapped_column(String(20), default="件")
     spec: Mapped[str] = mapped_column(String(100), default="")
+    # 3.0 专业库存明细主数据：产品型号与客户料号（客户侧编码），未维护时为空
+    model: Mapped[str] = mapped_column(String(100), default="", index=True)
+    customer_item_no: Mapped[str] = mapped_column(String(60), default="", index=True)
     cost_price: Mapped[float] = mapped_column(Float, default=0.0)
     avg_cost: Mapped[float] = mapped_column(Float, default=0.0)  # 移动加权平均成本，随入库自动重算
     sale_price: Mapped[float] = mapped_column(Float, default=0.0)
@@ -315,6 +318,19 @@ class AuditLog(Base):
     status_code: Mapped[int] = mapped_column(Integer, default=200)
     ip: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    # ---- 阶段二：经营审计中心扩展（老库由 ensure_schema 补列） ----
+    module: Mapped[str] = mapped_column(String(30), default="", index=True)  # 业务模块
+    action_type: Mapped[str] = mapped_column(String(20), default="", index=True)  # create/update/delete/approve/...
+    doc_type: Mapped[str] = mapped_column(String(30), default="", index=True)
+    doc_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    doc_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    before_json: Mapped[str] = mapped_column(Text, default="")
+    after_json: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    request_id: Mapped[str] = mapped_column(String(60), default="", index=True)
+    # 哈希链：每条日志把上一条的 hash 纳入计算，篡改/删除任意一条都会断链
+    prev_hash: Mapped[str] = mapped_column(String(64), default="")
+    hash: Mapped[str] = mapped_column(String(64), default="", index=True)
 
 
 class SalesOrder(Base):
@@ -1265,6 +1281,13 @@ class BomItem(Base):
     tax_price: Mapped[float] = mapped_column(Float, default=0.0)
     tax_amount: Mapped[float] = mapped_column(Float, default=0.0)
     work_amount: Mapped[float] = mapped_column(Float, default=0.0)  # 加工金额
+    # 子件默认领料仓库/库位：生产领料与备料按此推荐，不改变库存余额口径
+    default_warehouse_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("warehouses.id"), nullable=True, default=None, index=True
+    )
+    default_location_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("storage_locations.id"), nullable=True, default=None
+    )
 
     bom: Mapped["BillOfMaterials"] = relationship(back_populates="items")
     product: Mapped["Product"] = relationship()
@@ -4043,3 +4066,202 @@ class DocumentLink(Base):
     reversed_by: Mapped[str] = mapped_column(String(50), default="")
     reversed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     reverse_reason: Mapped[str] = mapped_column(String(300), default="")
+
+# ---------------- 阶段二：数据一致性中心 ----------------
+class ConsistencyCheck(Base):
+    """一次一致性检测运行记录：谁在什么范围检查了多少数据、发现多少异常。"""
+
+    __tablename__ = "consistency_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope_type: Mapped[str] = mapped_column(String(20), default="all", index=True)  # all/module/document
+    scope_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="running", index=True)  # running/completed/failed
+    checked_count: Mapped[int] = mapped_column(Integer, default=0)
+    issue_count: Mapped[int] = mapped_column(Integer, default=0)
+    high_count: Mapped[int] = mapped_column(Integer, default=0)
+    medium_count: Mapped[int] = mapped_column(Integer, default=0)
+    low_count: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    triggered_by: Mapped[str] = mapped_column(String(50), default="")
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    error_message: Mapped[str] = mapped_column(String(500), default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class ConsistencyIssue(Base):
+    """一致性异常：检测只登记不修改，处理必须人工确认并留痕。
+
+    同一业务问题用 fingerprint 去重：重复检测只更新最近发现时间与次数，
+    已解决/已忽略的问题不会因为再次检测被自动重置，避免异常列表反复跳变。
+    """
+
+    __tablename__ = "consistency_issues"
+    __table_args__ = (UniqueConstraint("fingerprint", name="uq_consistency_fingerprint"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    issue_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    issue_type: Mapped[str] = mapped_column(String(40), default="", index=True)
+    module: Mapped[str] = mapped_column(String(20), default="", index=True)  # inventory/purchase/production/finance/document
+    severity: Mapped[str] = mapped_column(String(10), default="medium", index=True)  # high/medium/low
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    doc_type: Mapped[str] = mapped_column(String(30), default="", index=True)
+    doc_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    doc_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    product_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    product_sku: Mapped[str] = mapped_column(String(50), default="")
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    expected_value: Mapped[str] = mapped_column(String(120), default="")
+    actual_value: Mapped[str] = mapped_column(String(120), default="")
+    risk_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    suggestion: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/processing/resolved/ignored
+    handler: Mapped[str] = mapped_column(String(50), default="")
+    handled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    resolution: Mapped[str] = mapped_column(Text, default="")
+    ignore_reason: Mapped[str] = mapped_column(String(300), default="")
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=1)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    last_check_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+
+# ---------------- 阶段三：企业质量管理 QMS ----------------
+class QualityInspection(Base):
+    """质量检验单：IQC 来料 / IPQC 过程 / FQC 成品 / OQC 出货统一建模。
+
+    检验只记录事实，不直接改库存；不合格数量由 NCR 隔离/处理，
+    放行与冻结通过库存冻结数量体现，保证「质检不绕过库存」。
+    """
+
+    __tablename__ = "quality_inspections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inspection_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(10), default="iqc", index=True)  # iqc/ipqc/fqc/oqc
+    source_type: Mapped[str] = mapped_column(String(20), default="", index=True)  # inbound/production_order/outbound/manual
+    source_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    source_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    supplier_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    customer_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    warehouse_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    process_name: Mapped[str] = mapped_column(String(60), default="")
+    equipment_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    inspection_mode: Mapped[str] = mapped_column(String(10), default="sample")  # full/sample/exempt
+    received_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    qualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    unqualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    standard: Mapped[str] = mapped_column(String(200), default="")
+    # pending/pass/fail/partial；release_status 控制这批货能不能用
+    result: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    release_status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/released/held/rejected/waived
+    inspector: Mapped[str] = mapped_column(String(50), default="")
+    inspected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    exempt_reason: Mapped[str] = mapped_column(String(300), default="")
+    remark: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    items: Mapped[List['QualityInspectionItem']] = relationship(
+        cascade="all, delete-orphan", order_by="QualityInspectionItem.seq"
+    )
+
+
+class QualityInspectionItem(Base):
+    __tablename__ = "quality_inspection_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inspection_id: Mapped[int] = mapped_column(ForeignKey("quality_inspections.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    item_name: Mapped[str] = mapped_column(String(80), default="")
+    standard: Mapped[str] = mapped_column(String(200), default="")
+    method: Mapped[str] = mapped_column(String(60), default="")
+    sample_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    qualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    unqualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    result: Mapped[str] = mapped_column(String(10), default="pending")  # pass/fail/pending
+    defect_type: Mapped[str] = mapped_column(String(60), default="")
+    remark: Mapped[str] = mapped_column(String(200), default="")
+
+
+class NonConformanceReport(Base):
+    """不合格品报告 NCR：数量必须能对上「处理数量 + 剩余数量」，禁止重复处理同一数量。"""
+
+    __tablename__ = "non_conformance_reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ncr_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    inspection_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    source_type: Mapped[str] = mapped_column(String(20), default="", index=True)
+    source_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    source_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    warehouse_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    qty: Mapped[float] = mapped_column(Float, default=0.0)
+    processed_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    remaining_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    analysis: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open/processing/closed/void
+    isolation_status: Mapped[str] = mapped_column(String(20), default="none", index=True)  # none/frozen/released
+    owner: Mapped[str] = mapped_column(String(50), default="")
+    decided_by: Mapped[str] = mapped_column(String(50), default="")
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class NcrDisposition(Base):
+    """NCR 处理明细：返工/返修/让步/报废/退货逐条登记，累计不能超过 NCR 数量。"""
+
+    __tablename__ = "ncr_dispositions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ncr_id: Mapped[int] = mapped_column(ForeignKey("non_conformance_reports.id"), index=True)
+    method: Mapped[str] = mapped_column(String(20), default="rework", index=True)
+    qty: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="executed", index=True)
+    approved_by: Mapped[str] = mapped_column(String(50), default="")
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    remark: Mapped[str] = mapped_column(String(200), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class CapaRecord(Base):
+    """CAPA 纠正与预防措施：关闭必须填写效果验证，且需要质量审批权限。"""
+
+    __tablename__ = "capa_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    capa_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    source_type: Mapped[str] = mapped_column(String(20), default="", index=True)
+    source_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    ncr_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    problem: Mapped[str] = mapped_column(Text, default="")
+    product_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    batch_no: Mapped[str] = mapped_column(String(60), default="")
+    supplier_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    containment: Mapped[str] = mapped_column(Text, default="")
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    corrective: Mapped[str] = mapped_column(Text, default="")
+    preventive: Mapped[str] = mapped_column(Text, default="")
+    owner_dept: Mapped[str] = mapped_column(String(60), default="")
+    owner: Mapped[str] = mapped_column(String(50), default="")
+    due_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    verification: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open/analyzing/implementing/verifying/closed
+    closed_by: Mapped[str] = mapped_column(String(50), default="")
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)

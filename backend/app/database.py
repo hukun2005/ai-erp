@@ -253,6 +253,64 @@ def _ensure_bom_columns(conn, tables: Set[str]) -> None:
             conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
 
 
+def _ensure_audit_columns(conn, tables: Set[str]) -> None:
+    """经营审计中心扩展列：模块、动作类型、单据、改前改后、哈希链。
+
+    老库只补列，不重建表、不动历史日志；历史日志没有 hash 时校验会提示，
+    但不会被自动改写（改写历史日志本身就是被禁止的行为）。
+    """
+    columns = _columns(conn, tables, "audit_logs")
+    if not columns:
+        return
+    for name, ddl in (
+        ("module", "VARCHAR(30) DEFAULT ''"),
+        ("action_type", "VARCHAR(20) DEFAULT ''"),
+        ("doc_type", "VARCHAR(30) DEFAULT ''"),
+        ("doc_id", "INTEGER DEFAULT 0"),
+        ("doc_no", "VARCHAR(60) DEFAULT ''"),
+        ("before_json", "TEXT DEFAULT ''"),
+        ("after_json", "TEXT DEFAULT ''"),
+        ("reason", "VARCHAR(300) DEFAULT ''"),
+        ("request_id", "VARCHAR(60) DEFAULT ''"),
+        ("prev_hash", "VARCHAR(64) DEFAULT ''"),
+        ("hash", "VARCHAR(64) DEFAULT ''"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE audit_logs ADD COLUMN {name} {ddl}"))
+    for column in (
+        "module",
+        "action_type",
+        "doc_type",
+        "doc_id",
+        "doc_no",
+        "request_id",
+        "hash",
+    ):
+        conn.execute(
+            text(f"CREATE INDEX IF NOT EXISTS ix_audit_logs_{column} ON audit_logs ({column})")
+        )
+
+
+def _ensure_audit_triggers(conn, tables: Set[str], dialect: str) -> None:
+    """审计日志只允许追加：数据库层禁止 UPDATE / DELETE。"""
+    if dialect != "sqlite" or "audit_logs" not in tables:
+        return
+    conn.execute(
+        text(
+            "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_update "
+            "BEFORE UPDATE ON audit_logs BEGIN "
+            "SELECT RAISE(ABORT, '审计日志只允许追加，禁止修改'); END"
+        )
+    )
+    conn.execute(
+        text(
+            "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_delete "
+            "BEFORE DELETE ON audit_logs BEGIN "
+            "SELECT RAISE(ABORT, '审计日志只允许追加，禁止删除'); END"
+        )
+    )
+
+
 def _ensure_unit_columns(conn, tables: Set[str]) -> None:
     """3.0 多计量单位：商品单位字段与入库行换算快照，老库升级只补列。"""
     product_columns = _columns(conn, tables, "products")
@@ -394,6 +452,8 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_autonomous_columns(conn, tables)
         _ensure_dynamic_view_columns(conn, tables)
         _ensure_bom_columns(conn, tables)
+        _ensure_audit_columns(conn, tables)
+        _ensure_audit_triggers(conn, tables, target.dialect.name)
         _ensure_unit_columns(conn, tables)
         if "users" not in tables:
             return
@@ -418,6 +478,19 @@ def ensure_schema(target_engine=None) -> None:
             conn.execute(text("UPDATE products SET avg_cost = cost_price WHERE cost_price > 0"))
         if "batch_managed" not in product_columns:
             conn.execute(text("ALTER TABLE products ADD COLUMN batch_managed BOOLEAN DEFAULT 0"))
+        # 3.0 专业库存明细：商品主数据补「产品型号 / 客户料号」
+        for name in ("model", "customer_item_no"):
+            if name not in product_columns:
+                conn.execute(text(f"ALTER TABLE products ADD COLUMN {name} VARCHAR(100) DEFAULT ''"))
+        # BOM 子件默认领料仓库/库位：老库升级补列，不改变历史明细
+        bom_item_columns = _columns(conn, tables, "bom_items")
+        if bom_item_columns:
+            for name, ddl in (
+                ("default_warehouse_id", "INTEGER"),
+                ("default_location_id", "INTEGER"),
+            ):
+                if name not in bom_item_columns:
+                    conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
         # 批次成本层单价：FIFO 成本结转需要；老库升级补列
         balance_columns = _columns(conn, tables, "stock_balances")
         if balance_columns and "unit_cost" not in balance_columns:

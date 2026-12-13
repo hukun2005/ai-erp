@@ -28,6 +28,7 @@ from .routers import (
     backup,
     bank,
     bom,
+    consistency,
     credit,
     credit_admin,
     dashboard,
@@ -52,10 +53,12 @@ from .routers import (
     period,
     pipeline,
     print_center,
+    pro_data,
     business_tags,
     print_jobs,
     production,
     production_center,
+    quality,
     products,
     public_statements,
     purchase,
@@ -144,12 +147,14 @@ app.include_router(partners.router)
 app.include_router(credit.router)
 app.include_router(inventory.router)
 app.include_router(warehouses.router)
+app.include_router(consistency.router)
 app.include_router(transfers.router)
 app.include_router(sales.router)
 app.include_router(purchase.router)
 app.include_router(bom.router)
 app.include_router(production.router)
 app.include_router(production_center.router)
+app.include_router(quality.router)
 app.include_router(quotes.router)
 app.include_router(requisitions.router)
 app.include_router(inquiries.router)
@@ -196,6 +201,7 @@ app.include_router(search.router)
 app.include_router(field_registry.router)
 app.include_router(view_config.router)
 app.include_router(dynamic_view.router)
+app.include_router(pro_data.router)
 app.include_router(print_center.router)
 app.include_router(business_tags.router)
 app.include_router(template_bridge.router)
