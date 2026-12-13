@@ -73,6 +73,7 @@ export const purchaseApi = {
   update: (id, data) => http.put(`/purchase-orders/${id}`, data),
   changeStatus: (id, action, comment = '') => http.post(`/purchase-orders/${id}/status`, { action, comment }),
   approvals: (id) => http.get(`/purchase-orders/${id}/approvals`),
+  receipts: (id) => http.get(`/purchase-orders/${id}/receipts`),
   printDocx: (id, params) => http.get(`/purchase-orders/${id}/print.docx`, { params, responseType: 'blob' }),
   remove: (id) => http.delete(`/purchase-orders/${id}`),
 }
@@ -138,6 +139,8 @@ export const inventoryApi = {
   summary: () => http.get('/inventory/summary'),
   stock: (params) => http.get('/inventory/stock', { params }),
   stockDetail: (id) => http.get(`/inventory/stock/${id}`),
+  realtime: (id) => http.get(`/inventory/realtime/${id}`),
+  freeze: (data) => http.post('/inventory/frozen', data),
   exportStock: (params) => http.get('/inventory/stock/export', { params, responseType: 'blob' }),
   distribution: (params) => http.get('/inventory/distribution', { params }),
   exportDistribution: (params) =>
@@ -496,6 +499,14 @@ export const bomApi = {
   create: (data) => http.post('/boms', data),
   update: (id, data) => http.put(`/boms/${id}`, data),
   remove: (id) => http.delete(`/boms/${id}`),
+  // 2.2 主从管理：审核、版本、树形展开、成本与影响分析
+  audit: (id, data) => http.post(`/boms/${id}/audit`, data),
+  copy: (id) => http.post(`/boms/${id}/copy`),
+  newVersion: (id) => http.post(`/boms/${id}/new-version`),
+  versions: (id) => http.get(`/boms/${id}/versions`),
+  tree: (id, params) => http.get(`/boms/${id}/tree`, { params }),
+  cost: (id, data) => http.post(`/boms/${id}/cost`, data),
+  impact: (id) => http.get(`/boms/${id}/impact`),
 }
 
 export const productionApi = {

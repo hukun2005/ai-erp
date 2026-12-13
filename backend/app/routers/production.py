@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 import math
+import json
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -55,6 +56,8 @@ def serialize_order(order: ProductionOrder) -> dict:
         "unit": order.product.unit if order.product else "",
         "bom_id": order.bom_id,
         "bom_no": order.bom.bom_no if order.bom else "",
+        "bom_version": order.bom_version,
+        "bom_snapshot": json.loads(order.bom_snapshot) if order.bom_snapshot else None,
         "quantity": order.quantity,
         "warehouse_id": order.warehouse_id,
         "warehouse_name": order.warehouse.name if order.warehouse else "",
@@ -249,7 +252,9 @@ def change_status(
         ensure_product_type(order.product, "finished_good", "生产产出")
         ensure_product_type(bom.product, "finished_good", "BOM 成品")
         for item in bom.items:
-            ensure_product_type(item.product, "raw_material", "生产领料")
+            # 半成品（成品类型但有下级 BOM）也允许作为用料，不再强制必须是原料
+            if item.product and item.product.product_type not in ("raw_material", "finished_good"):
+                raise HTTPException(status_code=400, detail=f"物料 {item.product_id} 类型不支持生产领料")
         order.bom_id = bom.id
         order.materials.clear()
         for item in bom.items:
@@ -257,6 +262,31 @@ def change_status(
             order.materials.append(
                 ProductionMaterial(product_id=item.product_id, required_qty=required, issued_qty=0)
             )
+        # 下达即固化 BOM 快照：后续 BOM 改版/新版本不会改写这张工单的用料依据
+        order.bom_version = bom.version
+        order.bom_snapshot = json.dumps(
+            {
+                "bom_id": bom.id,
+                "bom_no": bom.bom_no,
+                "version": bom.version,
+                "base_qty": bom.base_qty,
+                "audit_status": bom.audit_status,
+                "cost_source": bom.cost_source,
+                "items": [
+                    {
+                        "product_id": item.product_id,
+                        "product_sku": item.product.sku if item.product else "",
+                        "product_name": item.product.name if item.product else "",
+                        "quantity": item.quantity,
+                        "loss_rate": item.loss_rate,
+                        "unit": item.unit,
+                    }
+                    for item in bom.items
+                ],
+                "locked_at": datetime.now().isoformat(),
+            },
+            ensure_ascii=False,
+        )
         order.processes.clear()
         for index, name in enumerate(DEFAULT_PROCESSES, start=1):
             order.processes.append(ProductionProcess(seq=index, name=name, status="pending"))
@@ -379,7 +409,11 @@ def issue_materials(
         raise HTTPException(status_code=400, detail="本单用料已全部领齐，无需重复领料")
 
     for material, qty in requests:
-        ensure_product_type(material.product, "raw_material", "生产领料")
+        if material.product.product_type not in ("raw_material", "finished_good"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"物料 {material.product_id} 类型不支持生产领料",
+            )
         apply_stock_change(
             db,
             material.product,

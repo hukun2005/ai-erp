@@ -166,6 +166,8 @@ class StockBalance(Base):
     batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
     expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=0)
+    # 冻结数量：质检/客诉/待处理等不可动用部分，可用量 = quantity - frozen_qty
+    frozen_qty: Mapped[int] = mapped_column(Integer, default=0)
     unit_cost: Mapped[float] = mapped_column(Float, default=0.0)  # 批次成本层单价，FIFO 结转用
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -1145,8 +1147,39 @@ class BillOfMaterials(Base):
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    # ---- 2.2 BOM 单据主表字段：老库由 ensure_schema 增量补列 ----
+    bom_type: Mapped[str] = mapped_column(String(20), default="standard", index=True)  # standard/assembly/customer
+    bom_group: Mapped[str] = mapped_column(String(50), default="", index=True)  # BOM 分类，企业自定义
+    customer_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("customers.id"), nullable=True, default=None, index=True
+    )  # 客户专用 BOM，可空
+    order_no: Mapped[str] = mapped_column(String(40), default="")  # 关联销售订单号（文本留痕，不建强引用）
+    effective_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    yield_rate: Mapped[float] = mapped_column(Float, default=100.0)  # 成品率（%）
+    level_count: Mapped[int] = mapped_column(Integer, default=1)  # 多级展开层数（保存时计算）
+    material_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    labor_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    energy_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    manufacturing_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    total_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    # 成本来源：cost_price / moving_average / purchase / manual / none；未计算时为 none
+    cost_source: Mapped[str] = mapped_column(String(20), default="none")
+    cost_calculated_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime, nullable=True, default=None
+    )
+    # 审核状态：draft 草稿 / pending 待审核 / approved 已审核 / rejected 已驳回 / obsolete 已停用
+    audit_status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    auditor: Mapped[str] = mapped_column(String(50), default="")
+    audited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    # 版本链：修改已审核 BOM 时新增一行，指向被替代的旧版本，旧版本不删除
+    previous_bom_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("boms.id"), nullable=True, default=None, index=True
+    )
+    change_reason: Mapped[str] = mapped_column(String(300), default="")
 
     product: Mapped["Product"] = relationship()
+    customer: Mapped[Optional["Customer"]] = relationship()
     items: Mapped[List['BomItem']] = relationship(
         back_populates="bom", cascade="all, delete-orphan"
     )
@@ -1162,6 +1195,22 @@ class BomItem(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     quantity: Mapped[float] = mapped_column(Float, default=1.0)
     remark: Mapped[str] = mapped_column(String(200), default="")
+    # ---- 2.2 BOM 子件明细字段 ----
+    seq: Mapped[int] = mapped_column(Integer, default=0)  # 行号
+    unit: Mapped[str] = mapped_column(String(20), default="")  # 子件单位快照
+    loss_rate: Mapped[float] = mapped_column(Float, default=0.0)  # 损耗率（0.02 = 2%）
+    usage_ratio: Mapped[float] = mapped_column(Float, default=1.0)  # 用量比例
+    is_customer_supplied: Mapped[bool] = mapped_column(Boolean, default=False)  # 客供料
+    customer_product_code: Mapped[str] = mapped_column(String(60), default="")
+    customer_product_name: Mapped[str] = mapped_column(String(100), default="")
+    customer_product_spec: Mapped[str] = mapped_column(String(100), default="")
+    process_name: Mapped[str] = mapped_column(String(60), default="")  # 所属工序/工艺
+    unit_price: Mapped[float] = mapped_column(Float, default=0.0)  # 0 表示按成本来源实时取价
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    tax_rate: Mapped[float] = mapped_column(Float, default=0.0)  # 税率（%）
+    tax_price: Mapped[float] = mapped_column(Float, default=0.0)
+    tax_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    work_amount: Mapped[float] = mapped_column(Float, default=0.0)  # 加工金额
 
     bom: Mapped["BillOfMaterials"] = relationship(back_populates="items")
     product: Mapped["Product"] = relationship()
@@ -1203,6 +1252,8 @@ class ProductionOrder(Base):
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     frozen: Mapped[bool] = mapped_column(Boolean, default=False)  # 计划冻结：不参与自动重排
     bom_version: Mapped[str] = mapped_column(String(20), default="")  # 下达时固化的 BOM 版本
+    # 2.2：下达瞬间固化的 BOM 明细快照（JSON），后续 BOM 改版不影响历史工单用料
+    bom_snapshot: Mapped[str] = mapped_column(Text, default="")
     plan_version: Mapped[int] = mapped_column(Integer, default=0)  # 最近一次排程版本
     reported_qty: Mapped[float] = mapped_column(Float, default=0.0)  # 累计实际投产数量
     good_qty: Mapped[float] = mapped_column(Float, default=0.0)
