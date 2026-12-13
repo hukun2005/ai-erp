@@ -74,6 +74,8 @@ def validate_row(
         _validate_inventory(normalized, match, issues)
     elif module in ("purchase_order", "sales_order", "quotation"):
         _validate_order(db, module, normalized, match, issues)
+    elif module == "bom":
+        _validate_bom(normalized, match, issues)
 
     if duplicate_keys and row_no:
         key = duplicate_key(module, normalized)
@@ -203,6 +205,40 @@ def _validate_order(
             issues.append(_issue("error", "销售单据只能使用成品商品：%s 是原料" % record.name, "item.product_name"))
 
 
+def _validate_bom(normalized: Dict[str, object], match: dict, issues: List[dict]) -> None:
+    """BOM 导入：成品必须有编码/名称，子件允许在导入时自动创建为原料。"""
+    for warning in match.get("warnings") or []:
+        issues.append(_issue("warning", str(warning), ""))
+    if _empty(normalized.get("parent_sku")) and _empty(normalized.get("parent_name")):
+        issues.append(
+            _issue("error", "缺少成品物料（表头区未解析到「物料代码」）", "parent_sku")
+        )
+    product = match.get("product") or {}
+    if product.get("status") == "conflict":
+        issues.append(_issue("error", "子件匹配存在冲突，请补充子件物料编码", "sku"))
+    elif product.get("status") != "matched":
+        issues.append(
+            _issue("warning", "子件在系统中不存在，导入时将自动创建为原料商品", "product_name")
+        )
+    if _empty(normalized.get("sku")):
+        issues.append(_issue("warning", "缺少子件物料编码，将按名称匹配或创建", "sku"))
+    quantity = normalized.get("quantity")
+    if quantity in (None, ""):
+        issues.append(_issue("error", "缺少用量", "quantity"))
+    elif float(quantity) <= 0:
+        issues.append(_issue("error", "用量必须大于 0", "quantity"))
+    warehouse_name = str(normalized.get("warehouse_name") or "").strip()
+    warehouse = match.get("warehouse") or {}
+    if warehouse_name and not warehouse.get("entity_id"):
+        issues.append(
+            _issue(
+                "warning",
+                "发料仓库「%s」在系统中不存在，已留空，可在 BOM 页面补充" % warehouse_name,
+                "warehouse_name",
+            )
+        )
+
+
 def duplicate_key(module: str, normalized: Dict[str, object]) -> str:
     if module == "customer":
         return str(normalized.get("name") or "").strip()
@@ -215,6 +251,10 @@ def duplicate_key(module: str, normalized: Dict[str, object]) -> str:
             str(normalized.get(key) or "")
             for key in ("sku", "product_name", "warehouse_name", "batch_no")
         )
+    if module == "bom":
+        parent = str(normalized.get("parent_sku") or normalized.get("parent_name") or "").strip()
+        child = str(normalized.get("sku") or normalized.get("product_name") or "").strip()
+        return "%s|%s" % (parent, child) if parent and child else ""
     order_no = str(normalized.get("order_no") or normalized.get("quote_no") or "").strip()
     sku = str(normalized.get("item.sku") or normalized.get("item.product_name") or "").strip()
     return "%s|%s" % (order_no, sku) if order_no else ""

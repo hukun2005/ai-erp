@@ -76,6 +76,17 @@ def normalize_int(value) -> int:
     return int(round(number))
 
 
+def normalize_number(value, digits: int = 6) -> float:
+    """非金额的小数（BOM 用量、损耗率）：不做 2 位小数舍入，避免 0.0005 变 0。"""
+    text = _text(value).replace(",", "").replace("，", "")
+    if not text:
+        return 0.0
+    try:
+        return round(float(text), digits)
+    except ValueError as exc:
+        raise ValueError("数值格式不合法：%s" % _text(value)) from exc
+
+
 def normalize_date(value) -> str:
     """统一为 yyyy-mm-dd；无法确定格式时明确报错，不猜测。"""
     text = _text(value)
@@ -144,6 +155,9 @@ def normalize_field(module: str, field: str, value) -> Tuple[object, str]:
     if original == "":
         return ("", "")
 
+    if field_type == "number":
+        number = normalize_number(value)
+        return (number, "" if original == str(number) else "%s → %s" % (original, number))
     if field_type == "float":
         number = normalize_money(value)
         return (number, "" if original == str(number) else "%s → %s" % (original, number))

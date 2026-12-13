@@ -57,6 +57,8 @@ desktop/tools/cloudflared.exe
 
 # ================= 运行时数据 =================
 backend/uploads/
+# AI 模型密钥文件（运行时生成，含明文密钥）
+backend/ai_keys/
 # ================= Playwright =================
 frontend/test-results/
 frontend/playwright-report/

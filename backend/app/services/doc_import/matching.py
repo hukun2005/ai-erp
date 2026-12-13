@@ -244,4 +244,33 @@ def apply_match(module: str, normalized: Dict[str, object], db: Session) -> Dict
                 "name": warehouse.name if warehouse else "",
             },
         }
+    if module == "bom":
+        product = match_product(
+            db,
+            {
+                "sku": normalized.get("sku", ""),
+                "name": normalized.get("product_name", ""),
+                "spec": normalized.get("spec", ""),
+                "unit": normalized.get("unit", ""),
+            },
+        )
+        parent = match_product(
+            db,
+            {
+                "sku": normalized.get("parent_sku", ""),
+                "name": normalized.get("parent_name", ""),
+                "spec": normalized.get("parent_spec", ""),
+            },
+        )
+        warehouse = match_warehouse(db, str(normalized.get("warehouse_name") or ""))
+        return {
+            "status": product.get("status", "none"),
+            "product": product,
+            "parent": parent,
+            "warehouse": {
+                "entity_id": warehouse.id if warehouse else None,
+                "name": warehouse.name if warehouse else "",
+            },
+            "warnings": list(parent.get("warnings") or []) + list(product.get("warnings") or []),
+        }
     return _result("none")

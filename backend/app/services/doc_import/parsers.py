@@ -75,6 +75,8 @@ def _text_like(value) -> bool:
 
 
 LABEL_RE = re.compile(r"^([^：:]{1,24})[：:]\s*(.*)$")
+LABEL_CELL_RE = re.compile(r"^([^：:]{1,24})[：:]\s*$")
+PLACEHOLDER_HEADER_RE = re.compile(r"^(?:col|column|列|字段|field)\s*\d+$", re.IGNORECASE)
 
 
 def extract_context(lines: List[str]) -> Dict[str, str]:
@@ -90,6 +92,41 @@ def extract_context(lines: List[str]) -> Dict[str, str]:
             value = match.group(2).strip()
             if key and value and key not in context:
                 context[key] = value
+    return context
+
+
+def context_from_cells(rows: List[List[str]]) -> Dict[str, str]:
+    """从表头区的单元格还原「标签：值」。
+
+    单据模板常把标签和取值放在相邻两个单元格（「BOM单编号:」+「BOM000285」），
+    按整行拼接会把后面的标签一起吃进值里，所以这里按单元格配对读取。
+    """
+    context: Dict[str, str] = {}
+    for row in rows:
+        cells = [str(cell or "").strip() for cell in row]
+        for index, cell in enumerate(cells):
+            if not cell:
+                continue
+            label = LABEL_CELL_RE.match(cell)
+            if label:
+                key = label.group(1).strip()
+                value = ""
+                for later in cells[index + 1 :]:
+                    if not later:
+                        continue
+                    if LABEL_CELL_RE.match(later):
+                        break  # 右边又是标签，说明这个标签没有取值
+                    value = later
+                    break
+                if key and value:
+                    context.setdefault(key, value)
+                continue
+            match = LABEL_RE.match(cell)
+            if match:
+                key = match.group(1).strip()
+                value = match.group(2).strip()
+                if key and value:
+                    context.setdefault(key, value)
     return context
 
 
@@ -371,6 +408,22 @@ def _merge_map(sheet) -> Dict[Tuple[int, int], Tuple[int, int]]:
     return mapping
 
 
+def _is_placeholder_header(cells: List[str]) -> bool:
+    """「Col 1 / 列1」这类占位表头不是真实列名。"""
+    if len(cells) < 2:
+        return False
+    hits = sum(1 for cell in cells if PLACEHOLDER_HEADER_RE.match(str(cell).strip()))
+    return hits >= max(2, int(len(cells) * 0.6))
+
+
+def _is_label_row(cells: List[str]) -> bool:
+    """「BOM单组别: / S2剃须刀 / BOM单编号: / BOM000285」是表头信息区，不是列名。"""
+    if len(cells) < 2:
+        return False
+    labels = sum(1 for cell in cells if re.search(r"[：:]\s*$", str(cell).strip()))
+    return labels >= max(2, int(len(cells) * 0.5))
+
+
 def _detect_header(
     rows: List[List[str]], max_scan: int = 12, header_merge: bool = False
 ) -> Tuple[int, List[str], List[str]]:
@@ -383,6 +436,12 @@ def _detect_header(
         cells = [c for c in row if c]
         if len(cells) < 2:
             continue
+        if _is_placeholder_header(cells):
+            warnings.append("已跳过「%s」等占位表头行，按后续真实表头识别" % cells[0][:20])
+            continue
+        if _is_label_row(cells):
+            warnings.append("已跳过表头信息区（「%s」等标签行）" % cells[0][:20])
+            continue
         text_cells = [c for c in cells if not re.fullmatch(r"[-+]?[\d,.]+%?", c)]
         if len(text_cells) >= max(2, int(len(cells) * 0.6)):
             chosen = index
@@ -392,9 +451,11 @@ def _detect_header(
         return 0, ["列%d" % i for i in range(1, width + 1)], ["未识别到明确表头，已按列序号生成字段名"]
 
     header = list(rows[chosen])
-    # 两行表头：必须有合并单元格或空位作为结构信号；否则下一行按数据行处理，
-    # 避免把首条数据（例如客户名称、联系人）误当成子表头而丢掉整行。
-    has_blank = any(c == "" for c in header)
+    # 只看有效内容范围内的空位：末尾整列为空不算「表头有空位」，否则会把首条数据并进表头
+    content_width = len(header)
+    while content_width and header[content_width - 1] == "":
+        content_width -= 1
+    has_blank = any(c == "" for c in header[:content_width])
     if chosen + 2 < len(rows) and (header_merge or has_blank):
         next_row = rows[chosen + 1]
         next_cells = [c for c in next_row if c]
@@ -507,7 +568,9 @@ def parse_xlsx(content: bytes) -> dict:
         headers = (headers + ["列%d" % i for i in range(len(headers) + 1, width + 1)])[:width]
         data_rows = matrix[header_index + 1 :]
         # 去掉表头之前可能存在的标题行，但保留为上下文
-        context = extract_context([" ".join(c for c in row if c) for row in matrix[:header_index]])
+        context = context_from_cells(matrix[:header_index]) or extract_context(
+            [" ".join(c for c in row if c) for row in matrix[:header_index]]
+        )
         if not data_rows:
             warnings.append("工作表「%s」只有表头，没有数据行" % sheet.title)
         if len(data_rows) > MAX_ROWS():
