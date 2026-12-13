@@ -112,7 +112,10 @@ async function loadColumnConfig() {
     columnState.value = merged
     personalViewId.value = view.view_ids?.personal || null
     if (sorts.value.length === 0 && Array.isArray(view.sorts) && view.sorts.length) {
-      sorts.value = view.sorts
+      sorts.value = view.sorts.map((item) => ({
+        field: item.field,
+        direction: item.order === 'asc' ? 'asc' : 'desc',
+      }))
       emit('sorts-change', sortByParam.value)
     }
   } catch (error) {
@@ -174,7 +177,7 @@ async function saveView() {
         ),
         align: Object.fromEntries(columnState.value.map((column) => [column.key, column.align])),
       },
-      sorts: sorts.value,
+      sorts: sorts.value.map((item) => ({ field: item.field, order: item.direction })),
       is_default: true,
     }
     if (personalViewId.value) payload.id = personalViewId.value
