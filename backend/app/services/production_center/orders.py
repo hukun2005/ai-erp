@@ -21,7 +21,7 @@ from ...models import (
 from ...utils import gen_order_no
 from . import materials
 from .common import parse_dt, round_qty
-from .mrp import active_bom, build_materials_from_bom, explode
+from .mrp import active_bom, build_materials_from_bom, explode, stock_context
 
 STRATEGIES = ("mto", "mts", "hybrid")
 
@@ -212,15 +212,20 @@ def _wip_qty(db: Session, product_id: int) -> float:
 def analyze_sales_order(db: Session, sales_order: SalesOrder) -> dict:
     """销售订单生产需求分析：库存、预留、在制、在途与缺口的真实计算。"""
     items: List[dict] = []
+    context = stock_context(
+        db, [item.product_id for item in sales_order.items if item.product]
+    )
     for item in sales_order.items:
         product = item.product
         if not product:
             continue
         policy = policy_for(db, product.id)
-        on_hand = int(product.stock_qty or 0)
+        ctx = context.get(product.id, {})
+        on_hand = int(ctx.get("actual_qty", 0))
+        frozen = int(ctx.get("frozen_qty", 0))
         reserved_others = _reserved_by_others(db, product.id, sales_order.id)
         safety = float(policy["safety_stock"] or 0)
-        allocatable = max(on_hand - reserved_others, 0)
+        allocatable = max(on_hand - frozen - reserved_others, 0)
         usable = max(allocatable - safety, 0) if item.quantity <= allocatable else allocatable
         deliver_now = min(int(item.quantity), int(usable))
         need = max(int(item.quantity) - deliver_now, 0)
@@ -235,7 +240,10 @@ def analyze_sales_order(db: Session, sales_order: SalesOrder) -> dict:
                 "product_sku": product.sku,
                 "quantity": int(item.quantity),
                 "stock_on_hand": on_hand,
+                "frozen_qty": frozen,
                 "reserved_by_others": reserved_others,
+                "available_qty": int(ctx.get("available_qty", 0)),
+                "pending_in_qty": int(ctx.get("pending_in_qty", 0)),
                 "safety_stock": safety,
                 "deliver_now": deliver_now,
                 "need_produce": need,

@@ -805,6 +805,26 @@ def mrp_view(
     }
 
 
+@router.get("/mrp/plan", summary="统一 MRP 计划（销售订单需求 + 安全库存需求）")
+def mrp_plan_view(
+    sales_order_ids: str = Query("", description="销售订单 ID，逗号分隔；为空表示全部已确认/待确认订单"),
+    include_safety_stock: bool = Query(True, description="是否把安全库存缺口纳入需求"),
+    product_ids: str = Query("", description="只看指定商品，逗号分隔"),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    def _ids(raw: str):
+        values = [int(part) for part in raw.split(",") if part.strip().isdigit()]
+        return values or None
+
+    return mrp.plan(
+        db,
+        sales_order_ids=_ids(sales_order_ids),
+        include_safety_stock=include_safety_stock,
+        product_ids=_ids(product_ids),
+    )
+
+
 @router.get("/shortages", summary="全局缺料分析")
 def shortage_list(
     db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
