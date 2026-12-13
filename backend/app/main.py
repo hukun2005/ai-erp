@@ -34,6 +34,7 @@ from .routers import (
     data_exchange,
     decision,
     document_center,
+    document_links,
     document_import,
     dynamic_view,
     field_registry,
@@ -162,6 +163,7 @@ app.include_router(outbounds.router)
 app.include_router(print_jobs.router)
 app.include_router(templates.router)
 app.include_router(document_center.router)
+app.include_router(document_links.router)
 app.include_router(uploads.router)
 app.include_router(receivables.router)
 app.include_router(payables.router)

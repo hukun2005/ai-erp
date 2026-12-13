@@ -15,6 +15,7 @@ from ..models import InboundItem, InboundOrder, Product, PurchaseOrder, Supplier
 from ..schemas import InboundAction, InboundCreate, InboundOut
 from ..scoping import apply_owner_scope, ensure_owner
 from ..services import matching, purchasing
+from ..services import document_link as link_service
 from ..services.docx_render import build_docx_download, build_inbound_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change
@@ -398,6 +399,8 @@ def change_status(
             )
         row.status = "confirmed"
         row.confirmed_at = datetime.now()
+        # 确认入库即建立「采购订单 → 入库单」追溯关系，随同一事务提交
+        link_service.link_inbound_to_purchase(db, row, user.username)
     elif payload.action == "cancel":
         if row.status == "cancelled":
             raise HTTPException(status_code=400, detail="入库单已取消")
@@ -421,6 +424,14 @@ def change_status(
                 )
         row.status = "cancelled"
         row.cancelled_at = datetime.now()
+        link_service.reverse_links_for(
+            db,
+            doc_type="inbound",
+            doc_id=row.id,
+            side="target",
+            reason="入库单取消",
+            username=user.username,
+        )
     else:
         raise HTTPException(status_code=400, detail="不支持的操作")
 
