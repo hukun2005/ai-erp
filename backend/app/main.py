@@ -75,6 +75,7 @@ from .routers import (
     template_bridge,
     templates,
     transfers,
+    units,
     uploads,
     users,
     view_config,
@@ -138,6 +139,7 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(products.router)
+app.include_router(units.router)
 app.include_router(vision.router)
 app.include_router(partners.router)
 app.include_router(credit.router)
