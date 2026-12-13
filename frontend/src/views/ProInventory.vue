@@ -14,6 +14,8 @@ const payload = ref({ items: [], total: 0, summary: {}, field_notes: {} })
 const page = ref(1)
 const pageSize = ref(20)
 const sortBy = ref('')
+// 分组只影响当前页展示，不改变服务端分页与筛选口径
+const groupBy = ref('')
 const exporting = ref(false)
 const warehouses = ref([])
 const categories = ref([])
@@ -228,11 +230,13 @@ onMounted(async () => {
 
     <ProTable
       module-key="inventory_lines"
+      module="inventory"
       :columns="columns"
       :data="payload.items"
       :loading="loading"
       :error="error"
       :total="payload.total"
+      :group-by="groupBy"
       v-model:page="page"
       v-model:page-size="pageSize"
       selectable
@@ -279,6 +283,11 @@ onMounted(async () => {
         </el-select>
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
+        <el-select v-model="groupBy" placeholder="分组" clearable style="width: 130px">
+          <el-option label="按仓库分组" value="warehouse_code" />
+          <el-option label="按物料组别分组" value="category" />
+          <el-option label="按批次分组" value="batch_no" />
+        </el-select>
       </template>
 
       <template #batch-actions>

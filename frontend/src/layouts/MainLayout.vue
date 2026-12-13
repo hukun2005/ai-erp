@@ -12,6 +12,7 @@ import { useTabsStore } from '../stores/tabs'
 import { inboxApi } from '../api'
 import { availableQuickActions, buildNavGroups, recentNavItems, rememberVisit, visibleRoutes } from '../utils/nav'
 import CommandPalette from '../components/CommandPalette.vue'
+import AiContextPanel from '../components/AiContextPanel.vue'
 import SideNav from '../components/SideNav.vue'
 
 const route = useRoute()
@@ -349,6 +350,7 @@ async function handleLogout() {
     </div>
 
     <CommandPalette />
+    <AiContextPanel />
   </div>
 </template>
 

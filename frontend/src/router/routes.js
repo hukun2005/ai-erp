@@ -765,6 +765,29 @@ export const workspaceRoutes = [
   },
 ]
 
+/** AI 页面上下文：按路径声明业务上下文，避免每个页面各写一套判断 */
+const AI_CONTEXT_BY_PATH = {
+  quotations: 'sales',
+  'sales-orders': 'sales',
+  'purchase-orders': 'purchase',
+  'purchase-settlement': 'purchase',
+  inventory: 'inventory',
+  'pro-inventory': 'inventory',
+  production: 'production',
+  'production-center': 'production',
+  boms: 'bom',
+  'bom-workspace': 'bom',
+  finance: 'finance',
+  receivables: 'finance',
+  payables: 'finance',
+  quality: 'quality',
+}
+
+for (const route of workspaceRoutes) {
+  const context = AI_CONTEXT_BY_PATH[route.path]
+  if (context) route.meta.aiContext = context
+}
+
 /** 导航分组元信息：顺序 + 一句话说明，供侧边栏渲染与命令面板分组使用 */
 export const navGroupMeta = {
   经营工作台: { order: 0, hint: '每天从这里开始' },
