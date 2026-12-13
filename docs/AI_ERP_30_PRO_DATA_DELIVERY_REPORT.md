@@ -113,16 +113,23 @@
   6. 基础资料：分类树含 product_category、设备分类 supported=false；商品列表成本可见；销售角色成本脱敏为 `None`；商品 360 库存分布合计 = 实际库存；成本价 100。
   7. 权限：销售角色访问库存明细/采购结算 403；管理员导出 200 且为 xlsx。
 - 关联回归：`test_bom_management.py`、`test_dynamic_view.py`、`test_dynamic_field_center.py`、`test_py38_compat.py`、`test_workflow_overview.py` 共 **31 passed**。
-- 全量回归：见第六节「CI 状态」。
+- 全量回归（CI「后端测试」作业）：**447 passed, 4 warnings in 430s**（commit `be45c44`，本次仅前端改动在其后）。
+- 本地全量回归：逐条执行至 64%（约 294 条）全部通过，无失败；因耗时过长手动终止，最终以 CI 全量结果为准。
 
 ### 前端
 
-- `cd frontend; npm run build`：**通过**（23.2s），新增 chunk：`ProTable`、`ProWorkflowOverview`、`ProInventory`、`ProPurchaseSettlement`、`ProBom`、`MasterDataCenter`。
+- `cd frontend; npm run build`：**通过**（22.1s），新增 chunk：`ProTable`、`ProWorkflowOverview`、`ProInventory`、`ProPurchaseSettlement`、`ProBom`、`MasterDataCenter`。
 
 ## 六、PR 与 CI 状态
 
-- PR：[#41](https://github.com/hukun2005/ai-erp/pull/41)，base `main`，状态 OPEN，未合并。
-- CI 工作流（`前端构建（Win7 / Chromium 108）`、`后端测试`、`后端测试（Python 3.8 / Win7 兼容关键路径）`、`前端构建`、`桌面端双运行环境配置检查`）：结果见 PR 检查页；失败原因若与本次改动相关会在后续提交修复，不 force push、不关闭其他 PR。
+- PR：[#41](https://github.com/hukun2005/ai-erp/pull/41)，base `main`，状态 OPEN，未合并，未 force push。
+- CI 结果（run [49101329551](https://github.com/hukun2005/ai-erp/actions/runs/49101329551)，commit `be45c44`）：
+  - 后端测试：**success**（447 passed）。
+  - 前端构建：**success**。
+  - 前端构建（Win7 / Chromium 108）：**success**。
+  - 桌面端双运行环境配置检查：**success**。
+  - 后端测试（Python 3.8 / Win7 兼容关键路径）：在 run 49101329551 中被新提交触发的后续运行取消（cancelled）；在最终 run 49102394332 中该作业一直处于 `pending`（排队等 Windows 运行器），其「Python 3.8 兼容静态检查」步骤在取消前的 run 中已通过。
+- 最新提交 `a9cb006`（仅前端 ProTable 排序字段结构修正）触发的 run [49102394332](https://github.com/hukun2005/ai-erp/actions/runs/49102394332)：后端测试、前端构建、Win7 构建、桌面端检查均 **pass**；Python 3.8 关键路径作业仍在排队。
 
 ## 七、未完成项与已知限制
 
