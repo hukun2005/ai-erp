@@ -9,6 +9,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { viewConfigApi } from '../api'
+import StatusTag from './StatusTag.vue'
 
 const props = defineProps({
   moduleKey: { type: String, default: '' },
@@ -25,6 +26,12 @@ const props = defineProps({
   summaryNote: { type: String, default: '' },
   defaultSorts: { type: Array, default: () => [] },
   emptyText: { type: String, default: '当前筛选条件下没有数据' },
+  // 状态列的模块标识：交给我们统一的状态字典映射颜色与文字
+  module: { type: String, default: 'common' },
+  // 固定表头高度：传入后表头固定、表体滚动（大数据量时避免整页滚动找不到表头）
+  height: { type: [Number, String], default: '' },
+  // 分组字段：当前页数据按该字段分组并插入分组小标题，服务端分页口径不变
+  groupBy: { type: String, default: '' },
 })
 
 const emit = defineEmits([
@@ -50,6 +57,35 @@ const newSortField = ref('')
 const newSortDirection = ref('asc')
 
 const visibleColumns = computed(() => columnState.value.filter((column) => column.visible !== false))
+
+// 分组：仅对当前页数据分组并插入小标题行，不改变服务端分页/排序
+const displayData = computed(() => {
+  if (!props.groupBy) return props.data
+  const key = props.groupBy
+  const groupColumn = columnState.value.find((column) => column.key === key)
+  const buckets = new Map()
+  for (const row of props.data) {
+    const raw = row[key]
+    const value = raw === null || raw === undefined || raw === '' ? '未填写' : raw
+    if (!buckets.has(value)) buckets.set(value, [])
+    buckets.get(value).push(row)
+  }
+  const rows = []
+  for (const [value, items] of buckets) {
+    rows.push({
+      __group: true,
+      __groupKey: `${key}:${value}`,
+      __groupLabel: groupColumn ? formatValue(groupColumn, value) : value,
+      __groupCount: items.length,
+    })
+    rows.push(...items)
+  }
+  return rows
+})
+
+function rowClassName({ row }) {
+  return row.__group ? 'group-row' : ''
+}
 const sortableColumns = computed(() => columnState.value.filter((column) => column.sortable))
 const sortByParam = computed(() =>
   sorts.value.map((item) => `${item.field}:${item.direction}`).join(','),
@@ -223,10 +259,6 @@ function statusLabel(column, value) {
   return options[value] || value || '—'
 }
 
-function statusTagType(column, value) {
-  return (column.statusColors || {})[value] || 'info'
-}
-
 function formatValue(column, value) {
   if (value === null || value === undefined || value === '') return '—'
   switch (column.type) {
@@ -236,6 +268,9 @@ function formatValue(column, value) {
         maximumFractionDigits: 2,
       })
     case 'number':
+      return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
+    case 'quantity':
+      // 数量按计量精度展示，最多 4 位小数，去掉无意义的尾随 0
       return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
     case 'percent':
       return `${(Number(value) * 100).toFixed(2)}%`
@@ -252,9 +287,10 @@ function formatValue(column, value) {
   }
 }
 
-function cellClass(column) {
-  if (column.type === 'money' || column.type === 'number' || column.type === 'percent') {
-    return 'num-cell'
+function cellClass(column, value) {
+  if (column.type === 'money' || column.type === 'number' || column.type === 'quantity' || column.type === 'percent') {
+    // 负数统一标红，避免和正数同样颜色被忽略
+    return Number(value) < 0 ? 'num-cell negative' : 'num-cell'
   }
   if (column.type === 'code') return 'code-cell'
   return ''
@@ -307,9 +343,11 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
     <el-table
       v-else
       v-loading="loading"
-      :data="data"
+      :data="displayData"
       :size="densitySize"
       :row-key="rowKey"
+      :height="height || undefined"
+      :row-class-name="rowClassName"
       border
       show-overflow-tooltip
       :default-sort="defaultSort"
@@ -319,7 +357,7 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
     >
       <el-table-column v-if="selectable" type="selection" width="44" fixed="left" />
       <el-table-column
-        v-for="column in visibleColumns"
+        v-for="(column, columnIndex) in visibleColumns"
         :key="column.key"
         :prop="column.key"
         :label="column.label"
@@ -331,16 +369,22 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
         :column-key="column.key"
       >
         <template #default="{ row }">
-          <slot :name="`cell-${column.key}`" :row="row" :value="row[column.key]">
-            <el-tag
+          <span v-if="row.__group" :class="{ 'group-label': columnIndex === 0 }">
+            <template v-if="columnIndex === 0">
+              {{ row.__groupLabel }}
+              <span class="group-count">（{{ row.__groupCount }} 条）</span>
+            </template>
+          </span>
+          <slot v-else :name="`cell-${column.key}`" :row="row" :value="row[column.key]">
+            <StatusTag
               v-if="column.type === 'status'"
+              :value="row[column.key]"
+              :module="module"
               size="small"
-              :type="statusTagType(column, row[column.key])"
-              effect="light"
-            >
-              {{ statusLabel(column, row[column.key]) }}
-            </el-tag>
-            <span v-else :class="cellClass(column)">{{ formatValue(column, row[column.key]) }}</span>
+            />
+            <span v-else :class="cellClass(column, row[column.key])">
+              {{ formatValue(column, row[column.key]) }}
+            </span>
           </slot>
         </template>
       </el-table-column>
@@ -462,8 +506,35 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
 .grid {
   width: 100%;
 }
+/* 分组小标题行：与服务端分页共存，仅对当前页做视觉分组 */
+:deep(.group-row td.el-table__cell) {
+  background: var(--erp-bg-subtle);
+  color: var(--erp-text-secondary);
+  font-weight: var(--erp-font-weight-semibold);
+}
+.group-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--erp-text-primary);
+}
+.group-count {
+  font-weight: var(--erp-font-weight-regular);
+  color: var(--erp-text-tertiary);
+  font-size: var(--erp-font-size-xs);
+}
+/* 固定表头：传入 height 后表体滚动、表头保持可见 */
+:deep(.el-table__header-wrapper) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
 .num-cell {
   font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.num-cell.negative {
+  color: var(--erp-danger);
 }
 .code-cell {
   font-family: 'Cascadia Mono', 'Consolas', monospace;
