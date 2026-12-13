@@ -7,6 +7,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { useUserStore } from '../stores/user'
+import { useUiStore } from '../stores/ui'
+import { useTabsStore } from '../stores/tabs'
 import { inboxApi } from '../api'
 import { availableQuickActions, buildNavGroups, recentNavItems, rememberVisit, visibleRoutes } from '../utils/nav'
 import CommandPalette from '../components/CommandPalette.vue'
@@ -15,6 +17,10 @@ import SideNav from '../components/SideNav.vue'
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const uiStore = useUiStore()
+const tabsStore = useTabsStore()
+
+uiStore.init()
 
 const NARROW_BREAKPOINT = 1200
 const COLLAPSED_KEY = 'erp.nav.collapsed'
@@ -40,12 +46,13 @@ async function loadUnread() {
 
 const routes = computed(() => visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm))
 const groups = computed(() => buildNavGroups(routes.value))
+const tabs = computed(() => tabsStore.tabs)
 const recent = computed(() => {
   recentVersion.value
   return recentNavItems(routes.value)
 })
 const currentRoute = computed(() => routes.value.find((item) => `/${item.path}` === route.path))
-const currentGroupName = computed(() => currentRoute.value?.meta.group || '工作台')
+const currentGroupName = computed(() => currentRoute.value?.meta.group || '经营工作台')
 const currentTitle = computed(() => route.meta.title || currentRoute.value?.meta.title || '经营看板')
 
 // 快捷新建：从任何页面一步进入开单，权限不足的入口直接不显示
@@ -55,6 +62,12 @@ const navToggleLabel = computed(() => {
   if (isNarrow.value) return drawerOpen.value ? '关闭导航' : '打开导航'
   return collapsed.value ? '展开侧栏' : '收起侧栏'
 })
+
+const densityOptions = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'loose', label: '宽松' },
+]
 
 function toggleNav() {
   if (isNarrow.value) {
@@ -89,10 +102,38 @@ watch(
     if (!name) return
     rememberVisit(name)
     recentVersion.value += 1
+    if (route.meta?.title) tabsStore.addTab(route)
     if (isNarrow.value) drawerOpen.value = false
   },
   { immediate: true },
 )
+
+function isActiveTab(tab) {
+  return tab.path === route.fullPath || tab.path === route.path
+}
+
+function openTab(tab) {
+  if (isActiveTab(tab)) return
+  router.push(tab.path)
+}
+
+function closeTab(tab) {
+  const next = tabsStore.removeTab(tab.path)
+  if (isActiveTab(tab)) router.push(next || '/dashboard')
+}
+
+function closeOtherTabs() {
+  tabsStore.closeOthers(route.fullPath)
+}
+
+function closeAllTabs() {
+  const next = tabsStore.closeAll()
+  router.push(next || '/dashboard')
+}
+
+function refreshCurrent() {
+  tabsStore.refresh(route.fullPath)
+}
 
 onMounted(() => {
   window.addEventListener('resize', onResize)
@@ -172,6 +213,38 @@ async function handleLogout() {
         </div>
 
         <div class="topbar-right">
+          <button
+            type="button"
+            class="icon-btn"
+            :aria-label="uiStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
+            :title="uiStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
+            @click="uiStore.toggleTheme()"
+          >
+            <el-icon>
+              <Sunny v-if="uiStore.isDark" />
+              <Moon v-else />
+            </el-icon>
+          </button>
+
+          <el-dropdown trigger="click" placement="bottom-end">
+            <button type="button" class="icon-btn" aria-label="显示密度" title="显示密度">
+              <el-icon><Setting /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item disabled>表格密度</el-dropdown-item>
+                <el-dropdown-item
+                  v-for="option in densityOptions"
+                  :key="option.value"
+                  @click="uiStore.setDensity(option.value)"
+                >
+                  <el-icon v-if="uiStore.density === option.value"><Check /></el-icon>
+                  <span :class="{ 'density-active': uiStore.density === option.value }">{{ option.label }}</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
           <router-link
             to="/inbox"
             class="bell-btn"
@@ -227,10 +300,49 @@ async function handleLogout() {
         </div>
       </header>
 
+      <nav class="page-tabs" aria-label="已打开页面">
+        <div class="tabs-scroll">
+          <button
+            v-for="tab in tabs"
+            :key="tab.path"
+            type="button"
+            class="page-tab"
+            :class="{ active: isActiveTab(tab) }"
+            :title="tab.title"
+            @click="openTab(tab)"
+          >
+            <span class="tab-title">{{ tab.title }}</span>
+            <span
+              v-if="!tab.fixed"
+              class="tab-close"
+              role="button"
+              :aria-label="`关闭 ${tab.title}`"
+              @click.stop="closeTab(tab)"
+            >
+              <el-icon><Close /></el-icon>
+            </span>
+          </button>
+        </div>
+        <el-dropdown trigger="click" placement="bottom-end">
+          <button type="button" class="tabs-more" aria-label="页签操作" title="页签操作">
+            <el-icon><MoreFilled /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item @click="refreshCurrent">刷新当前页</el-dropdown-item>
+              <el-dropdown-item @click="closeOtherTabs">关闭其他页签</el-dropdown-item>
+              <el-dropdown-item @click="closeAllTabs">关闭全部页签</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </nav>
+
       <main class="content">
         <router-view v-slot="{ Component }">
           <transition name="page-fade" mode="out-in">
-            <component :is="Component" />
+            <keep-alive :max="10">
+              <component :is="Component" :key="tabsStore.cacheKey(route)" />
+            </keep-alive>
           </transition>
         </router-view>
       </main>
@@ -249,7 +361,7 @@ async function handleLogout() {
 }
 
 .sidebar {
-  background: #111827;
+  background: var(--erp-nav-bg);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -318,7 +430,7 @@ async function handleLogout() {
   width: 268px;
   max-width: 82vw;
   height: 100%;
-  background: #111827;
+  background: var(--erp-nav-bg);
   display: flex;
   flex-direction: column;
   transform: translateX(-100%);
@@ -362,10 +474,10 @@ async function handleLogout() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 58px;
+  height: var(--erp-topbar-height);
   padding: 0 18px;
-  background: #fff;
-  border-bottom: 1px solid var(--border);
+  background: var(--erp-bg-canvas);
+  border-bottom: 1px solid var(--erp-border-base);
   flex-shrink: 0;
 }
 
@@ -385,7 +497,7 @@ async function handleLogout() {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #475569;
+  color: var(--erp-text-secondary);
   cursor: pointer;
   font-size: 17px;
   transition: background 0.16s, color 0.16s;
@@ -460,17 +572,17 @@ async function handleLogout() {
   padding: 0 9px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
-  color: var(--text-secondary);
+  background: var(--erp-bg-canvas);
+  color: var(--erp-text-secondary);
   font-size: 12.5px;
   cursor: pointer;
   transition: border-color 0.16s, color 0.16s, background 0.16s;
 }
 
 .search-btn:hover {
-  border-color: #c7cbf5;
-  color: var(--brand-dark);
-  background: #f8f9ff;
+  border-color: var(--erp-primary-border);
+  color: var(--erp-primary);
+  background: var(--erp-primary-soft);
 }
 
 .search-btn kbd {
@@ -479,8 +591,8 @@ async function handleLogout() {
   padding: 0 4px;
   font-size: 10.5px;
   font-family: inherit;
-  color: #94a3b8;
-  background: #f8fafc;
+  color: var(--erp-text-tertiary);
+  background: var(--erp-bg-subtle);
 }
 
 .create-btn {
@@ -512,8 +624,8 @@ async function handleLogout() {
   height: 32px;
   padding: 0 11px;
   border-radius: 999px;
-  background: #eef2ff;
-  color: #4f46e5;
+  background: var(--erp-primary-soft);
+  color: var(--erp-primary);
   font-size: 12.5px;
   font-weight: 500;
   text-decoration: none;
@@ -521,7 +633,7 @@ async function handleLogout() {
 }
 
 .ai-chip:hover {
-  background: #e0e7ff;
+  background: var(--erp-primary-border);
 }
 
 .user-chip {
@@ -533,7 +645,7 @@ async function handleLogout() {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #374151;
+  color: var(--erp-text-primary);
   font-size: 12.5px;
   cursor: pointer;
   transition: background 0.16s;
@@ -559,7 +671,102 @@ async function handleLogout() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--erp-bg-body);
+}
+
+/* 页签栏：多页签切换与关闭 */
+.page-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--erp-tabs-height);
+  padding: 0 12px;
+  background: var(--erp-bg-canvas);
+  border-bottom: 1px solid var(--erp-border-base);
+  flex-shrink: 0;
+}
+
+.tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.page-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--erp-radius-sm);
+  background: transparent;
+  color: var(--erp-text-secondary);
+  font-size: var(--erp-font-size-sm);
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--erp-transition), color var(--erp-transition);
+}
+
+.page-tab:hover {
+  background: var(--erp-bg-hover);
+  color: var(--erp-text-primary);
+}
+
+.page-tab.active {
+  background: var(--erp-primary-soft);
+  border-color: var(--erp-primary-border);
+  color: var(--erp-primary);
+  font-weight: var(--erp-font-weight-semibold);
+}
+
+.tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 10px;
+  color: inherit;
+  opacity: 0.55;
+}
+
+.tab-close:hover {
+  background: var(--erp-bg-hover);
+  opacity: 1;
+}
+
+.tabs-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--erp-radius-sm);
+  background: transparent;
+  color: var(--erp-text-tertiary);
+  cursor: pointer;
+}
+
+.tabs-more:hover {
+  background: var(--erp-bg-hover);
+  color: var(--erp-text-primary);
+}
+
+.density-active {
+  font-weight: var(--erp-font-weight-semibold);
+  color: var(--erp-primary);
 }
 
 .page-fade-enter-active,

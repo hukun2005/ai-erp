@@ -4,6 +4,7 @@
  * 分组展开状态按账号记在 localStorage；搜索时强制展开全部命中分组。
  */
 import { computed, ref, watch } from 'vue'
+import { favoriteNavItems, isFavorite, toggleFavorite } from '../utils/nav'
 
 const props = defineProps({
   groups: { type: Array, default: () => [] },
@@ -76,6 +77,34 @@ const filteredGroups = computed(() => {
 // 当前页在分组里已经有高亮，最近访问里不再重复出现
 const recentItems = computed(() => props.recent.filter((item) => item.path !== props.activePath))
 
+// 收藏用版本号触发重算：收藏状态存在 localStorage，切换后侧栏立即刷新
+const favoriteVersion = ref(0)
+const favoriteItems = computed(() => {
+  favoriteVersion.value
+  return favoriteNavItems(buildRouteProxies()).filter((item) => item.path !== props.activePath)
+})
+
+function buildRouteProxies() {
+  // SideNav 只拿到分组后的导航项，这里还原成 visibleRoutes 需要的 { name, meta } 结构
+  return props.groups.flatMap((group) =>
+    group.items.map((item) => ({
+      name: item.name,
+      path: item.path,
+      meta: { title: item.title, icon: item.icon, desc: item.desc, group: group.name },
+    })),
+  )
+}
+
+function isFav(name) {
+  favoriteVersion.value
+  return isFavorite(name)
+}
+
+function toggleFav(name) {
+  toggleFavorite(name)
+  favoriteVersion.value += 1
+}
+
 function clearKeyword() {
   keyword.value = ''
 }
@@ -92,6 +121,29 @@ function clearKeyword() {
     </div>
 
     <div class="nav-body">
+      <section v-if="!collapsed && !keyword.trim() && favoriteItems.length" class="nav-recent nav-favorite">
+        <p class="section-label">收藏</p>
+        <div v-for="item in favoriteItems" :key="`fav-${item.name}`" class="nav-row">
+          <router-link
+            :to="item.path"
+            class="nav-item recent-item"
+            :class="{ active: item.path === activePath }"
+            :title="item.desc"
+          >
+            <el-icon class="item-icon"><component :is="item.icon" /></el-icon>
+            <span class="item-label">{{ item.title }}</span>
+          </router-link>
+          <button
+            type="button"
+            class="star-btn on"
+            :aria-label="`取消收藏 ${item.title}`"
+            @click.stop.prevent="toggleFav(item.name)"
+          >
+            <el-icon><StarFilled /></el-icon>
+          </button>
+        </div>
+      </section>
+
       <section v-if="!collapsed && !keyword.trim() && recentItems.length" class="nav-recent">
         <p class="section-label">最近访问</p>
         <router-link
@@ -119,17 +171,30 @@ function clearKeyword() {
           <el-icon class="group-chevron" :class="{ closed: !isOpen(group.name) }"><ArrowDown /></el-icon>
         </button>
         <div v-show="collapsed || isOpen(group.name)" class="group-items">
-          <router-link
-            v-for="item in group.items"
-            :key="item.name"
-            :to="item.path"
-            class="nav-item"
-            :class="{ active: item.path === activePath }"
-            :title="collapsed ? `${item.title} · ${item.desc}` : item.desc"
-          >
-            <el-icon class="item-icon"><component :is="item.icon" /></el-icon>
-            <span v-if="!collapsed" class="item-label">{{ item.title }}</span>
-          </router-link>
+          <div v-for="item in group.items" :key="item.name" class="nav-row">
+            <router-link
+              :to="item.path"
+              class="nav-item"
+              :class="{ active: item.path === activePath }"
+              :title="collapsed ? `${item.title} · ${item.desc}` : item.desc"
+            >
+              <el-icon class="item-icon"><component :is="item.icon" /></el-icon>
+              <span v-if="!collapsed" class="item-label">{{ item.title }}</span>
+            </router-link>
+            <button
+              v-if="!collapsed"
+              type="button"
+              class="star-btn"
+              :class="{ on: isFav(item.name) }"
+              :aria-label="isFav(item.name) ? `取消收藏 ${item.title}` : `收藏 ${item.title}`"
+              @click.stop.prevent="toggleFav(item.name)"
+            >
+              <el-icon>
+                <StarFilled v-if="isFav(item.name)" />
+                <Star v-else />
+              </el-icon>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -325,6 +390,54 @@ function clearKeyword() {
 
 .nav-item.active .item-icon {
   color: #a5b4fc;
+}
+
+/* 收藏：整行悬停时出现星标，已收藏常亮 */
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-row .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.star-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--erp-radius-sm);
+  background: transparent;
+  color: var(--erp-nav-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--erp-transition), color var(--erp-transition), background var(--erp-transition);
+}
+
+.nav-row:hover .star-btn,
+.nav-row:focus-within .star-btn {
+  opacity: 1;
+}
+
+.star-btn.on {
+  opacity: 1;
+  color: #f59e0b;
+}
+
+.star-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fbbf24;
+}
+
+.star-btn:focus-visible {
+  opacity: 1;
+  outline: 1px solid var(--erp-primary);
 }
 
 .item-icon {
