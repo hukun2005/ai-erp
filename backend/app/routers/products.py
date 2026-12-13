@@ -11,10 +11,11 @@ from sqlalchemy.orm import Session
 from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
-from ..models import Product, PurchaseOrderItem, SalesOrderItem, User
+from ..models import Product, PurchaseOrderItem, SalesOrderItem, StockBalance, User
 from ..permissions import can_view_cost  # noqa: F401  (兼容旧调用)
 from ..services import field_guard
 from ..schemas import ProductCreate, ProductOut, ProductQuickCreate, ProductUpdate
+from ..services import units as unit_service
 from ..services.importer import (
     XLSX_MEDIA_TYPE,
     build_template,
@@ -115,6 +116,13 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db),
     _ensure_barcode_free(db, payload.barcode)
     data = payload.model_dump()
     data["barcode"] = (data.get("barcode") or "").strip()
+    unit_service.apply_product_units(db, None, data)
+    if not data.get("purchase_unit"):
+        data["purchase_unit"] = data["unit"]
+    if not data.get("sale_unit"):
+        data["sale_unit"] = data["unit"]
+    if not data.get("production_unit"):
+        data["production_unit"] = data["unit"]
     product = Product(**data)
     db.add(product)
     db.commit()
@@ -172,6 +180,29 @@ def update_product(product_id: int, payload: ProductUpdate, db: Session = Depend
     if "barcode" in data:
         data["barcode"] = (data["barcode"] or "").strip()
         _ensure_barcode_free(db, data["barcode"], exclude_id=product_id)
+    unit_fields = ("unit", "purchase_unit", "sale_unit", "production_unit")
+    if "unit_group_id" in data or any(field in data for field in unit_fields):
+        new_group = data.get("unit_group_id", product.unit_group_id)
+        if new_group and new_group != product.unit_group_id:
+            has_stock = db.scalar(
+                select(func.count()).select_from(StockBalance).where(
+                    StockBalance.product_id == product_id
+                )
+            )
+            if has_stock:
+                raise HTTPException(
+                    status_code=400,
+                    detail="该商品已有库存记录，不能切换单位组；请通过库存调整处理后新建商品",
+                )
+        merged = {field: getattr(product, field) for field in unit_fields}
+        merged["unit_group_id"] = new_group
+        for field in unit_fields:
+            if field in data:
+                merged[field] = data[field]
+        unit_service.apply_product_units(db, product, merged)
+        for field in unit_fields:
+            data[field] = merged[field]
+        data["unit_group_id"] = merged.get("unit_group_id")
     for key, value in data.items():
         setattr(product, key, value)
     db.commit()

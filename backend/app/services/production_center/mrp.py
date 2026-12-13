@@ -150,7 +150,13 @@ def explode(
     base = float(bom.base_qty or 1) or 1.0
     for item in bom.items:
         child = db.get(Product, item.product_id)
-        need = round_qty(quantity * float(item.quantity or 0) / base)
+        # BOM 用量按其行单位录入，统一换算成子件基本单位后再累计
+        unit_factor = 1.0
+        if child is not None and (item.unit or "").strip():
+            from .. import units as unit_service
+
+            unit_factor, _ = unit_service.factor_to_base(db, child, item.unit)
+        need = round_qty(quantity * float(item.quantity or 0) * unit_factor / base)
         if need <= 0:
             continue
         child_bom = active_bom(db, item.product_id)

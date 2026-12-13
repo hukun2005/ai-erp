@@ -20,6 +20,7 @@ from ..services import quality as quality_service
 from ..services.docx_render import build_docx_download, build_inbound_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change
+from ..services import units as unit_service
 from ..utils import gen_order_no, photo_pages
 from .vision import recognize_uploaded
 
@@ -50,6 +51,9 @@ def _serialize(row: InboundOrder) -> dict:
                 "product_name": item.product.name if item.product else "",
                 "product_sku": item.product.sku if item.product else "",
                 "quantity": item.quantity,
+                "transaction_qty": item.transaction_qty or item.quantity,
+                "unit": item.unit or (item.product.unit if item.product else ""),
+                "unit_factor": item.unit_factor or 1,
                 "unit_price": item.unit_price,
                 "amount": item.amount,
                 "batch_no": item.batch_no,
@@ -107,12 +111,19 @@ def _build_items(db: Session, items) -> Tuple[List[InboundItem], float]:
         ensure_product_type(product, "raw_material", "入库单")
         if product.batch_managed and not (item.batch_no or "").strip():
             raise HTTPException(status_code=400, detail=f"商品「{product.name}」已启用批次管理，入库必须填写批次号")
-        amount = round(item.quantity * item.unit_price, 2)
+        # 采购可按箱等交易单位录入，库存永远按基本单位落账，比例存快照
+        base_qty, factor, transaction_qty, base_unit = unit_service.to_base(
+            db, product, item.quantity, item.unit
+        )
+        amount = round(transaction_qty * item.unit_price, 2)
         total += amount
         rows.append(
             InboundItem(
                 product_id=item.product_id,
-                quantity=item.quantity,
+                quantity=base_qty,
+                transaction_qty=transaction_qty,
+                unit=item.unit or base_unit,
+                unit_factor=factor,
                 unit_price=item.unit_price,
                 amount=amount,
                 batch_no=item.batch_no,
@@ -396,7 +407,12 @@ def change_status(
                 biz_type="入库单",
                 ref_no=row.inbound_no,
                 username=user.username,
-                unit_cost=item.unit_price,
+                # 批次成本按金额/基本单位数量折算，交易单位是箱时也正确
+                unit_cost=(
+                    round(float(item.amount or 0) / float(item.quantity or 1), 4)
+                    if item.quantity
+                    else float(item.unit_price or 0)
+                ),
             )
         row.status = "confirmed"
         row.confirmed_at = datetime.now()
