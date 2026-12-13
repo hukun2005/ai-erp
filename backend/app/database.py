@@ -253,6 +253,64 @@ def _ensure_bom_columns(conn, tables: Set[str]) -> None:
             conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
 
 
+def _ensure_audit_columns(conn, tables: Set[str]) -> None:
+    """经营审计中心扩展列：模块、动作类型、单据、改前改后、哈希链。
+
+    老库只补列，不重建表、不动历史日志；历史日志没有 hash 时校验会提示，
+    但不会被自动改写（改写历史日志本身就是被禁止的行为）。
+    """
+    columns = _columns(conn, tables, "audit_logs")
+    if not columns:
+        return
+    for name, ddl in (
+        ("module", "VARCHAR(30) DEFAULT ''"),
+        ("action_type", "VARCHAR(20) DEFAULT ''"),
+        ("doc_type", "VARCHAR(30) DEFAULT ''"),
+        ("doc_id", "INTEGER DEFAULT 0"),
+        ("doc_no", "VARCHAR(60) DEFAULT ''"),
+        ("before_json", "TEXT DEFAULT ''"),
+        ("after_json", "TEXT DEFAULT ''"),
+        ("reason", "VARCHAR(300) DEFAULT ''"),
+        ("request_id", "VARCHAR(60) DEFAULT ''"),
+        ("prev_hash", "VARCHAR(64) DEFAULT ''"),
+        ("hash", "VARCHAR(64) DEFAULT ''"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE audit_logs ADD COLUMN {name} {ddl}"))
+    for column in (
+        "module",
+        "action_type",
+        "doc_type",
+        "doc_id",
+        "doc_no",
+        "request_id",
+        "hash",
+    ):
+        conn.execute(
+            text(f"CREATE INDEX IF NOT EXISTS ix_audit_logs_{column} ON audit_logs ({column})")
+        )
+
+
+def _ensure_audit_triggers(conn, tables: Set[str], dialect: str) -> None:
+    """审计日志只允许追加：数据库层禁止 UPDATE / DELETE。"""
+    if dialect != "sqlite" or "audit_logs" not in tables:
+        return
+    conn.execute(
+        text(
+            "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_update "
+            "BEFORE UPDATE ON audit_logs BEGIN "
+            "SELECT RAISE(ABORT, '审计日志只允许追加，禁止修改'); END"
+        )
+    )
+    conn.execute(
+        text(
+            "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_delete "
+            "BEFORE DELETE ON audit_logs BEGIN "
+            "SELECT RAISE(ABORT, '审计日志只允许追加，禁止删除'); END"
+        )
+    )
+
+
 def _ensure_dynamic_view_columns(conn, tables: Set[str]) -> None:
     """动态视图四级配置依赖的归属列：租户、部门、岗位。
 
@@ -360,6 +418,8 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_autonomous_columns(conn, tables)
         _ensure_dynamic_view_columns(conn, tables)
         _ensure_bom_columns(conn, tables)
+        _ensure_audit_columns(conn, tables)
+        _ensure_audit_triggers(conn, tables, target.dialect.name)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

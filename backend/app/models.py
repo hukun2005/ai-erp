@@ -265,6 +265,19 @@ class AuditLog(Base):
     status_code: Mapped[int] = mapped_column(Integer, default=200)
     ip: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    # ---- 阶段二：经营审计中心扩展（老库由 ensure_schema 补列） ----
+    module: Mapped[str] = mapped_column(String(30), default="", index=True)  # 业务模块
+    action_type: Mapped[str] = mapped_column(String(20), default="", index=True)  # create/update/delete/approve/...
+    doc_type: Mapped[str] = mapped_column(String(30), default="", index=True)
+    doc_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    doc_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    before_json: Mapped[str] = mapped_column(Text, default="")
+    after_json: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    request_id: Mapped[str] = mapped_column(String(60), default="", index=True)
+    # 哈希链：每条日志把上一条的 hash 纳入计算，篡改/删除任意一条都会断链
+    prev_hash: Mapped[str] = mapped_column(String(64), default="")
+    hash: Mapped[str] = mapped_column(String(64), default="", index=True)
 
 
 class SalesOrder(Base):
@@ -3989,3 +4002,63 @@ class DocumentLink(Base):
     reversed_by: Mapped[str] = mapped_column(String(50), default="")
     reversed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     reverse_reason: Mapped[str] = mapped_column(String(300), default="")
+
+# ---------------- 阶段二：数据一致性中心 ----------------
+class ConsistencyCheck(Base):
+    """一次一致性检测运行记录：谁在什么范围检查了多少数据、发现多少异常。"""
+
+    __tablename__ = "consistency_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope_type: Mapped[str] = mapped_column(String(20), default="all", index=True)  # all/module/document
+    scope_key: Mapped[str] = mapped_column(String(60), default="", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="running", index=True)  # running/completed/failed
+    checked_count: Mapped[int] = mapped_column(Integer, default=0)
+    issue_count: Mapped[int] = mapped_column(Integer, default=0)
+    high_count: Mapped[int] = mapped_column(Integer, default=0)
+    medium_count: Mapped[int] = mapped_column(Integer, default=0)
+    low_count: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    triggered_by: Mapped[str] = mapped_column(String(50), default="")
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    error_message: Mapped[str] = mapped_column(String(500), default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class ConsistencyIssue(Base):
+    """一致性异常：检测只登记不修改，处理必须人工确认并留痕。
+
+    同一业务问题用 fingerprint 去重：重复检测只更新最近发现时间与次数，
+    已解决/已忽略的问题不会因为再次检测被自动重置，避免异常列表反复跳变。
+    """
+
+    __tablename__ = "consistency_issues"
+    __table_args__ = (UniqueConstraint("fingerprint", name="uq_consistency_fingerprint"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    issue_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    issue_type: Mapped[str] = mapped_column(String(40), default="", index=True)
+    module: Mapped[str] = mapped_column(String(20), default="", index=True)  # inventory/purchase/production/finance/document
+    severity: Mapped[str] = mapped_column(String(10), default="medium", index=True)  # high/medium/low
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    doc_type: Mapped[str] = mapped_column(String(30), default="", index=True)
+    doc_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    doc_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    product_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    product_sku: Mapped[str] = mapped_column(String(50), default="")
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    expected_value: Mapped[str] = mapped_column(String(120), default="")
+    actual_value: Mapped[str] = mapped_column(String(120), default="")
+    risk_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    suggestion: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/processing/resolved/ignored
+    handler: Mapped[str] = mapped_column(String(50), default="")
+    handled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    resolution: Mapped[str] = mapped_column(Text, default="")
+    ignore_reason: Mapped[str] = mapped_column(String(300), default="")
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=1)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    last_check_id: Mapped[int] = mapped_column(Integer, default=0, index=True)

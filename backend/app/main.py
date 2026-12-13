@@ -28,6 +28,7 @@ from .routers import (
     backup,
     bank,
     bom,
+    consistency,
     credit,
     credit_admin,
     dashboard,
@@ -142,6 +143,7 @@ app.include_router(partners.router)
 app.include_router(credit.router)
 app.include_router(inventory.router)
 app.include_router(warehouses.router)
+app.include_router(consistency.router)
 app.include_router(transfers.router)
 app.include_router(sales.router)
 app.include_router(purchase.router)
