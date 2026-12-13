@@ -25,9 +25,10 @@
 - 新增申请人自审拦截：存在其他可审批人时禁止自审；单人企业显式放行。
 - 与质量高风险动作（让步、报废、免检、CAPA 关闭）通过 `quality:approve` 形成授权闸门。
 
-### 4. 文档
+### 4. 文档与前端（PR [#40](https://github.com/hukun2005/ai-erp/pull/40)）
 - 阶段二：现有审计、单据关联/追溯报告、一致性报告、审计报告、交付报告。
 - 阶段三：现有审计、QMS 报告、权限报告、审批报告、安全报告、本交付报告。
+- 前端：业务追溯、数据一致性、质量管理三个工作台页面，全部接真实接口，`npm run build` 通过。
 
 ## 二、未完成（如实列出）
 
@@ -79,7 +80,7 @@
 2. [#37](https://github.com/hukun2005/ai-erp/pull/37) 一致性中心 + 审计中心（阶段二）
 3. [#38](https://github.com/hukun2005/ai-erp/pull/38) QMS（阶段三）
 4. [#39](https://github.com/hukun2005/ai-erp/pull/39) 字段权限 + 自审拦截（阶段三）
-5. 文档/UI PR：本分支 `docs/phase23-delivery`
+5. 文档/UI PR：[#40](https://github.com/hukun2005/ai-erp/pull/40)（本分支 `docs/phase23-delivery`）
 
 合并顺序：36 → 37 → 38 → 39 → 文档/UI。均未自动合并，未创建 Release，未更新安装包。
 
