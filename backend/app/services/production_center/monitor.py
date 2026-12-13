@@ -478,6 +478,26 @@ def correct(db: Session, user, *, dry_run: bool = True, order_ids: Optional[List
         if not order or order.status in ("completed", "cancelled"):
             skipped.append({"order_id": exception.production_id, "reason": "工单已结束"})
             continue
+        # 幂等保护：同一工单 30 分钟内已自动纠错成功，重复触发不再重排计划。
+        # 之前只按「预计完成时间的小时数」做键，跨小时后会重复执行，导致重复顺延。
+        if not dry_run:
+            recent_correction = db.scalar(
+                select(ProductionAiDecision.id)
+                .where(ProductionAiDecision.decision_type == "self_correction")
+                .where(ProductionAiDecision.production_id == order.id)
+                .where(ProductionAiDecision.auto_executed.is_(True))
+                .where(ProductionAiDecision.created_at >= now - timedelta(minutes=30))
+                .limit(1)
+            )
+            if recent_correction:
+                skipped.append(
+                    {
+                        "order_id": order.id,
+                        "order_no": order.order_no,
+                        "reason": "同一目标时间的纠错已执行过（幂等保护）",
+                    }
+                )
+                continue
         remaining = max(float(order.quantity or 0) - float(order.good_qty or 0), 0.0)
         projected = _project_finish(db, order, remaining)
         finish = projected.get("finish")
@@ -622,6 +642,31 @@ def correct(db: Session, user, *, dry_run: bool = True, order_ids: Optional[List
             )
         handled.append(item)
     if not dry_run:
+        # 重复触发且偏差已被上次纠错消除时，也要明确告知「幂等跳过」，
+        # 不能返回空 skipped 让人误以为没有执行过。
+        handled_ids = {row.get("order_id") for row in handled}
+        skipped_ids = {row.get("order_id") for row in skipped}
+        recent_rows = db.execute(
+            select(ProductionAiDecision.production_id)
+            .where(ProductionAiDecision.decision_type == "self_correction")
+            .where(ProductionAiDecision.auto_executed.is_(True))
+            .where(ProductionAiDecision.created_at >= now - timedelta(minutes=30))
+        ).all()
+        for (production_id,) in recent_rows:
+            if not production_id or production_id in handled_ids or production_id in skipped_ids:
+                continue
+            order = db.get(ProductionOrder, production_id)
+            if not order or order.status in ("completed", "cancelled"):
+                continue
+            if order.plan_end and order.plan_end <= now:
+                continue
+            skipped.append(
+                {
+                    "order_id": order.id,
+                    "order_no": order.order_no,
+                    "reason": "同一目标时间的纠错已执行过（幂等保护）",
+                }
+            )
         db.commit()
     return {
         "dry_run": dry_run,
