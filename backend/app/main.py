@@ -57,6 +57,7 @@ from .routers import (
     print_jobs,
     production,
     production_center,
+    quality,
     products,
     public_statements,
     purchase,
@@ -152,6 +153,7 @@ app.include_router(purchase.router)
 app.include_router(bom.router)
 app.include_router(production.router)
 app.include_router(production_center.router)
+app.include_router(quality.router)
 app.include_router(quotes.router)
 app.include_router(requisitions.router)
 app.include_router(inquiries.router)
