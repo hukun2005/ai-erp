@@ -95,6 +95,13 @@ ALL_PERMISSIONS = [
     "field:permission:manage",
     "document:view",
     "document:import",
+    # 阶段二：数据一致性与审计中心
+    "consistency:view",
+    "consistency:manage",
+    # 阶段三：质量管理体系
+    "quality:view",
+    "quality:manage",
+    "quality:approve",
 ]
 
 ROLE_DEFINITIONS: Dict[str, dict] = {
@@ -177,6 +184,7 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "bom:view",
             "production:view",
             "report:view",
+            "consistency:view",
             "transfer:view",
             "inbound:view",
             "outbound:view",
@@ -227,6 +235,7 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "production:schedule",
             "production:issue",
             "report:view",
+            "consistency:view",
             "inbound:view",
             "inbound:manage",
             "outbound:view",
@@ -294,6 +303,8 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "bank:manage",
             "period:manage",
             "ledger:view",
+            "consistency:view",
+            "consistency:manage",
             "ledger:manage",
             "ai:assist",
             "ai:insight",
