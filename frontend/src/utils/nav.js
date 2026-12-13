@@ -6,6 +6,8 @@ import { navGroupMeta, workspaceRoutes } from '../router/routes'
 
 const RECENT_KEY = 'erp.nav.recent'
 const RECENT_LIMIT = 5
+const FAVORITE_KEY = 'erp.nav.favorites'
+const FAVORITE_LIMIT = 8
 
 /** 权限判断：meta.perm 命中即可；只有 meta.permAny 时任一命中即可 */
 export function canSeeRoute(route, hasPerm, hasAnyPerm) {
@@ -71,6 +73,39 @@ export function rememberVisit(name) {
 /** 最近访问对应的导航项；已无权访问或已下线的页面自动跳过 */
 export function recentNavItems(routes) {
   return readRecentNames()
+    .map((name) => routes.find((route) => route.name === name))
+    .filter(Boolean)
+    .map(toNavItem)
+}
+
+/** 收藏的页面名列表；存储损坏时返回空数组 */
+export function readFavoriteNames() {
+  try {
+    const value = JSON.parse(localStorage.getItem(FAVORITE_KEY) || '[]')
+    return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function isFavorite(name) {
+  return !!name && readFavoriteNames().includes(name)
+}
+
+/** 切换收藏；超过上限时先移除最早收藏的一条，返回切换后的收藏列表 */
+export function toggleFavorite(name) {
+  if (!name) return readFavoriteNames()
+  const list = readFavoriteNames()
+  const index = list.indexOf(name)
+  if (index >= 0) list.splice(index, 1)
+  else list.unshift(name)
+  localStorage.setItem(FAVORITE_KEY, JSON.stringify(list.slice(0, FAVORITE_LIMIT)))
+  return readFavoriteNames()
+}
+
+/** 收藏对应的导航项；无权限的页面不显示 */
+export function favoriteNavItems(routes) {
+  return readFavoriteNames()
     .map((name) => routes.find((route) => route.name === name))
     .filter(Boolean)
     .map(toNavItem)

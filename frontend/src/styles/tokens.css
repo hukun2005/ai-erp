@@ -1,0 +1,293 @@
+/**
+ * AI-ERP 设计令牌（Design Tokens）
+ *
+ * 全系统唯一的设计变量来源：字体、字号、字重、主色/辅助色、状态色、间距、
+ * 圆角、边框、阴影、布局尺寸与表格密度。页面与组件只允许引用这里的变量，
+ * 不允许各自硬编码颜色和圆角，避免同一状态在不同模块出现不同颜色。
+ *
+ * 主题通过 <html data-theme="light|dark" data-density="compact|standard|loose">
+ * 切换；Element Plus 的 --el-* 变量在这里统一映射，组件无需单独换肤。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ── 字体 ───────────────────────────────────────────── */
+  --erp-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, -apple-system,
+    sans-serif;
+  --erp-font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  --erp-font-size-xs: 11px;
+  --erp-font-size-sm: 12px;
+  --erp-font-size-base: 13px;
+  --erp-font-size-md: 14px;
+  --erp-font-size-lg: 16px;
+  --erp-font-size-xl: 20px;
+  --erp-font-size-2xl: 24px;
+  --erp-font-size-3xl: 28px;
+  --erp-font-weight-regular: 400;
+  --erp-font-weight-medium: 500;
+  --erp-font-weight-semibold: 600;
+  --erp-font-weight-bold: 700;
+  --erp-line-height-tight: 1.25;
+  --erp-line-height-normal: 1.5;
+  --erp-line-height-relaxed: 1.7;
+
+  /* ── 品牌色 ─────────────────────────────────────────── */
+  --erp-primary: #2563eb;
+  --erp-primary-hover: #1d4ed8;
+  --erp-primary-active: #1e40af;
+  --erp-primary-soft: #eff6ff;
+  --erp-primary-border: #bfdbfe;
+  --erp-accent: #7c3aed;
+
+  /* ── 状态色（统一语义，不允许模块自定义）──────────────── */
+  --erp-success: #15803d;
+  --erp-success-soft: #f0fdf4;
+  --erp-success-border: #bbf7d0;
+  --erp-warning: #b45309;
+  --erp-warning-soft: #fffbeb;
+  --erp-warning-border: #fde68a;
+  --erp-danger: #b91c1c;
+  --erp-danger-soft: #fef2f2;
+  --erp-danger-border: #fecaca;
+  --erp-info: #0e7490;
+  --erp-info-soft: #ecfeff;
+  --erp-info-border: #a5f3fc;
+  --erp-neutral: #475569;
+  --erp-neutral-soft: #f1f5f9;
+  --erp-neutral-border: #e2e8f0;
+
+  /* ── 背景与文本 ─────────────────────────────────────── */
+  --erp-bg-body: #f5f7fb;
+  --erp-bg-canvas: #ffffff;
+  --erp-bg-subtle: #f8fafc;
+  --erp-bg-hover: #f1f5f9;
+  --erp-bg-mask: rgba(15, 23, 42, 0.45);
+  --erp-text-primary: #0f172a;
+  --erp-text-secondary: #475569;
+  --erp-text-tertiary: #64748b;
+  --erp-text-disabled: #94a3b8;
+  --erp-text-inverse: #ffffff;
+
+  /* ── 边框 ───────────────────────────────────────────── */
+  --erp-border-strong: #cbd5e1;
+  --erp-border-base: #e2e8f0;
+  --erp-border-subtle: #eef2f7;
+
+  /* ── 侧边导航 ───────────────────────────────────────── */
+  --erp-nav-bg: #0f172a;
+  --erp-nav-bg-elevated: rgba(255, 255, 255, 0.05);
+  --erp-nav-text: #b6bfcd;
+  --erp-nav-text-muted: #7c8798;
+  --erp-nav-text-active: #ffffff;
+  --erp-nav-hover: rgba(255, 255, 255, 0.06);
+  --erp-nav-active: rgba(37, 99, 235, 0.28);
+
+  /* ── 圆角 ───────────────────────────────────────────── */
+  --erp-radius-xs: 4px;
+  --erp-radius-sm: 6px;
+  --erp-radius-md: 8px;
+  --erp-radius-lg: 12px;
+  --erp-radius-xl: 16px;
+  --erp-radius-pill: 999px;
+
+  /* ── 间距（4px 基数）────────────────────────────────── */
+  --erp-space-1: 4px;
+  --erp-space-2: 8px;
+  --erp-space-3: 12px;
+  --erp-space-4: 16px;
+  --erp-space-5: 20px;
+  --erp-space-6: 24px;
+  --erp-space-8: 32px;
+  --erp-space-10: 40px;
+
+  /* ── 阴影与焦点 ─────────────────────────────────────── */
+  --erp-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --erp-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --erp-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --erp-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.16);
+  --erp-focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  --erp-transition: 160ms ease;
+
+  /* ── 布局 ───────────────────────────────────────────── */
+  --erp-sidebar-width: 224px;
+  --erp-sidebar-width-collapsed: 64px;
+  --erp-topbar-height: 56px;
+  --erp-tabs-height: 38px;
+  --erp-page-padding: var(--erp-space-5);
+
+  /* ── 表格密度（compact 默认）────────────────────────── */
+  --erp-table-font: var(--erp-font-size-base);
+  --erp-table-cell-py: 6px;
+  --erp-table-cell-px: 10px;
+  --erp-table-header-bg: var(--erp-bg-subtle);
+  --erp-table-row-height: 36px;
+}
+
+html[data-density='standard'] {
+  --erp-table-font: 13.5px;
+  --erp-table-cell-py: 9px;
+  --erp-table-cell-px: 12px;
+  --erp-table-row-height: 44px;
+}
+
+html[data-density='loose'] {
+  --erp-table-font: var(--erp-font-size-md);
+  --erp-table-cell-py: 12px;
+  --erp-table-cell-px: 14px;
+  --erp-table-row-height: 52px;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  --erp-primary: #60a5fa;
+  --erp-primary-hover: #93c5fd;
+  --erp-primary-active: #3b82f6;
+  --erp-primary-soft: rgba(96, 165, 250, 0.12);
+  --erp-primary-border: rgba(96, 165, 250, 0.36);
+
+  --erp-success: #4ade80;
+  --erp-success-soft: rgba(74, 222, 128, 0.12);
+  --erp-success-border: rgba(74, 222, 128, 0.32);
+  --erp-warning: #fbbf24;
+  --erp-warning-soft: rgba(251, 191, 36, 0.12);
+  --erp-warning-border: rgba(251, 191, 36, 0.32);
+  --erp-danger: #f87171;
+  --erp-danger-soft: rgba(248, 113, 113, 0.12);
+  --erp-danger-border: rgba(248, 113, 113, 0.32);
+  --erp-info: #22d3ee;
+  --erp-info-soft: rgba(34, 211, 238, 0.12);
+  --erp-info-border: rgba(34, 211, 238, 0.3);
+  --erp-neutral: #94a3b8;
+  --erp-neutral-soft: rgba(148, 163, 184, 0.12);
+  --erp-neutral-border: rgba(148, 163, 184, 0.28);
+
+  --erp-bg-body: #0b1220;
+  --erp-bg-canvas: #111a2c;
+  --erp-bg-subtle: #16213a;
+  --erp-bg-hover: #1b2740;
+  --erp-bg-mask: rgba(2, 6, 23, 0.65);
+  --erp-text-primary: #e2e8f0;
+  --erp-text-secondary: #b6c2d4;
+  --erp-text-tertiary: #94a3b8;
+  --erp-text-disabled: #64748b;
+
+  --erp-border-strong: #334155;
+  --erp-border-base: #24324b;
+  --erp-border-subtle: #1c2942;
+
+  --erp-nav-bg: #080e1a;
+  --erp-nav-text: #a9b6c9;
+  --erp-nav-text-muted: #6b7a90;
+
+  --erp-shadow-sm: 0 1px 3px rgba(2, 6, 23, 0.5);
+  --erp-shadow-md: 0 6px 18px rgba(2, 6, 23, 0.5);
+  --erp-shadow-lg: 0 16px 40px rgba(2, 6, 23, 0.6);
+  --erp-focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.28);
+
+  --erp-table-header-bg: #16213a;
+}
+
+/* ============ Element Plus 变量映射 ============ */
+:root {
+  --el-font-family: var(--erp-font-sans);
+  --el-font-size-base: var(--erp-font-size-base);
+  --el-font-size-small: var(--erp-font-size-sm);
+  --el-font-size-extra-small: var(--erp-font-size-xs);
+  --el-font-size-medium: var(--erp-font-size-md);
+  --el-font-size-large: var(--erp-font-size-lg);
+
+  --el-color-primary: var(--erp-primary);
+  --el-color-primary-light-3: #5b8ef7;
+  --el-color-primary-light-5: #8fb2f9;
+  --el-color-primary-light-7: #c2d5fc;
+  --el-color-primary-light-8: #dbe6fd;
+  --el-color-primary-light-9: var(--erp-primary-soft);
+  --el-color-primary-dark-2: var(--erp-primary-active);
+
+  --el-color-success: var(--erp-success);
+  --el-color-success-light-3: #4ba56a;
+  --el-color-success-light-5: #88c69d;
+  --el-color-success-light-7: #c3e3ce;
+  --el-color-success-light-8: #dbeedf;
+  --el-color-success-light-9: var(--erp-success-soft);
+  --el-color-warning: var(--erp-warning);
+  --el-color-warning-light-3: #c67d33;
+  --el-color-warning-light-5: #dcaa78;
+  --el-color-warning-light-7: #eccfb3;
+  --el-color-warning-light-8: #f4e2ce;
+  --el-color-warning-light-9: var(--erp-warning-soft);
+  --el-color-danger: var(--erp-danger);
+  --el-color-danger-light-3: #cd5252;
+  --el-color-danger-light-5: #e08e8e;
+  --el-color-danger-light-7: #eec4c4;
+  --el-color-danger-light-8: #f5d9d9;
+  --el-color-danger-light-9: var(--erp-danger-soft);
+  --el-color-error: var(--erp-danger);
+  --el-color-info: var(--erp-neutral);
+  --el-color-info-light-3: #7c8798;
+  --el-color-info-light-5: #aab3c1;
+  --el-color-info-light-7: #d3d9e2;
+  --el-color-info-light-8: #e4e8ee;
+  --el-color-info-light-9: var(--erp-neutral-soft);
+
+  --el-text-color-primary: var(--erp-text-primary);
+  --el-text-color-regular: var(--erp-text-secondary);
+  --el-text-color-secondary: var(--erp-text-tertiary);
+  --el-text-color-placeholder: var(--erp-text-disabled);
+  --el-text-color-disabled: var(--erp-text-disabled);
+
+  --el-bg-color: var(--erp-bg-canvas);
+  --el-bg-color-page: var(--erp-bg-body);
+  --el-bg-color-overlay: var(--erp-bg-canvas);
+  --el-fill-color-blank: var(--erp-bg-canvas);
+  --el-fill-color-light: var(--erp-bg-subtle);
+  --el-fill-color-lighter: var(--erp-bg-subtle);
+  --el-fill-color-extra-light: var(--erp-bg-subtle);
+  --el-fill-color-dark: var(--erp-bg-hover);
+
+  --el-border-color: var(--erp-border-base);
+  --el-border-color-light: var(--erp-border-base);
+  --el-border-color-lighter: var(--erp-border-subtle);
+  --el-border-color-extra-light: var(--erp-border-subtle);
+  --el-border-color-dark: var(--erp-border-strong);
+  --el-border-color-darker: var(--erp-border-strong);
+
+  --el-border-radius-base: var(--erp-radius-md);
+  --el-border-radius-small: var(--erp-radius-sm);
+  --el-border-radius-round: var(--erp-radius-pill);
+
+  --el-box-shadow-light: var(--erp-shadow-sm);
+  --el-box-shadow: var(--erp-shadow-md);
+  --el-box-shadow-dark: var(--erp-shadow-lg);
+}
+
+html[data-density='compact'] {
+  --el-component-size: 30px;
+  --el-component-size-small: 26px;
+  --el-component-size-large: 36px;
+  --el-font-size-base: 13px;
+}
+
+html[data-density='standard'] {
+  --el-component-size: 32px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 38px;
+}
+
+html[data-density='loose'] {
+  --el-component-size: 36px;
+  --el-component-size-small: 30px;
+  --el-component-size-large: 42px;
+}
+
+/* 深色模式下 Element Plus 的浮层与填充需要单独覆盖，否则弹窗仍是白底 */
+html[data-theme='dark'] {
+  --el-mask-color: rgba(2, 6, 23, 0.65);
+  --el-mask-color-extra-light: rgba(2, 6, 23, 0.3);
+  --el-disabled-bg-color: var(--erp-bg-subtle);
+  --el-disabled-text-color: var(--erp-text-disabled);
+  --el-disabled-border-color: var(--erp-border-base);
+  --el-overlay-color-lighter: rgba(2, 6, 23, 0.72);
+}

@@ -12,7 +12,17 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import get_current_user
-from ..models import Customer, InboundOrder, Product, PurchaseOrder, SalesOrder, Supplier, User
+from ..models import (
+    Customer,
+    InboundOrder,
+    Product,
+    ProductionOrder,
+    PurchaseOrder,
+    SalesOrder,
+    StockBalance,
+    Supplier,
+    User,
+)
 from ..permissions import has_permission
 from ..scoping import own_scope
 
@@ -32,6 +42,13 @@ PURCHASE_STATUS = {
     "pending": "待审批",
     "ordered": "已下单",
     "received": "已入库",
+    "cancelled": "已取消",
+}
+PRODUCTION_STATUS = {
+    "draft": "草稿",
+    "released": "已下达",
+    "in_progress": "生产中",
+    "completed": "已完工",
     "cancelled": "已取消",
 }
 
@@ -197,6 +214,53 @@ def global_search(
                     "subtitle": f"{'已入库' if row.status == 'confirmed' else '草稿'} · {_money(row.total_amount)}",
                     "path": "/inbounds",
                     "query": {"keyword": row.inbound_no},
+                }
+                for row in rows
+            ],
+        )
+
+    if has_permission(role, "production:view"):
+        rows = db.scalars(
+            select(ProductionOrder)
+            .where(ProductionOrder.order_no.like(like))
+            .order_by(ProductionOrder.id.desc())
+            .limit(LIMIT)
+        ).all()
+        add(
+            "production",
+            "生产工单",
+            "SetUp",
+            [
+                {
+                    "id": row.id,
+                    "title": f"{row.order_no} · {row.product.name if row.product else '未知产品'}",
+                    "subtitle": f"{PRODUCTION_STATUS.get(row.status, row.status)} · 数量 {row.quantity}",
+                    "path": "/production",
+                    "query": {"keyword": row.order_no},
+                }
+                for row in rows
+            ],
+        )
+
+    if has_permission(role, "inventory:view"):
+        # 批次号在库存余额里存的是字符串，直接按前缀模糊匹配，仅返回仍有库存的批次
+        rows = db.scalars(
+            select(StockBalance)
+            .where(StockBalance.batch_no.like(like), StockBalance.quantity > 0)
+            .order_by(StockBalance.id.desc())
+            .limit(LIMIT)
+        ).all()
+        add(
+            "batches",
+            "批次",
+            "Connection",
+            [
+                {
+                    "id": row.id,
+                    "title": row.batch_no,
+                    "subtitle": f"{row.product.name if row.product else '未知商品'} · 现存 {row.quantity}",
+                    "path": "/batch-trace",
+                    "query": {"batch_no": row.batch_no},
                 }
                 for row in rows
             ],

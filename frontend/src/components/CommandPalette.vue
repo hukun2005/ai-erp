@@ -20,6 +20,26 @@ const activeIndex = ref(0)
 const remoteGroups = ref([])
 const inputRef = ref()
 
+const HISTORY_KEY = 'erp.search.history'
+
+function readHistory() {
+  try {
+    const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
+    return Array.isArray(list) ? list.filter((item) => typeof item === 'string').slice(0, 6) : []
+  } catch {
+    return []
+  }
+}
+
+const history = ref(readHistory())
+
+function rememberKeyword(text) {
+  const value = (text || '').trim()
+  if (!value) return
+  history.value = [value, ...readHistory().filter((item) => item !== value)].slice(0, 6)
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value))
+}
+
 let debounceTimer = null
 let requestSeq = 0
 
@@ -57,6 +77,22 @@ const groups = computed(() => {
   const list = []
 
   if (!text) {
+    if (history.value.length) {
+      list.push({
+        key: 'history',
+        title: '最近搜索',
+        items: history.value.map((item) => ({
+          key: `history-${item}`,
+          title: item,
+          subtitle: '再次搜索',
+          icon: 'Search',
+          path: '',
+          query: {},
+          badge: '',
+          history: true,
+        })),
+      })
+    }
     if (recent.value.length) {
       list.push({ key: 'recent', title: '最近访问', items: recent.value.map(navEntry) })
     }
@@ -121,6 +157,13 @@ function close() {
 
 function choose(item) {
   if (!item) return
+  // 历史搜索项：回填关键字继续搜，不关面板
+  if (item.history) {
+    keyword.value = item.title
+    nextTick(() => inputRef.value?.focus())
+    return
+  }
+  if (item.badge) rememberKeyword(keyword.value)
   close()
   router.push({ path: item.path, query: item.query || {} })
 }
@@ -212,7 +255,7 @@ onBeforeUnmount(() => {
             <input
               ref="inputRef"
               v-model="keyword"
-              placeholder="搜索商品、客户、订单单号，或输入模块名…"
+              placeholder="搜索物料/单据号/客户/批次，或输入模块名…"
               aria-label="搜索内容"
               @keydown="onKeydown"
             />
