@@ -8,6 +8,7 @@ import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import { aiApi, approvalApi, dashboardApi } from '../api'
 import { useUserStore } from '../stores/user'
+import WorkflowBoard from '../components/WorkflowBoard.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -366,6 +367,8 @@ onBeforeUnmount(() => {
         <span>{{ action.label }}</span>
       </button>
     </div>
+
+    <WorkflowBoard v-if="userStore.hasPerm('dashboard:view')" />
 
     <div class="stat-grid">
       <button
