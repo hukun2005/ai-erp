@@ -945,6 +945,37 @@ export const dynamicViewApi = {
     http.get(`/dynamic-view/${moduleKey}/export`, { params, responseType: 'blob' }),
 }
 
+export const documentLinkApi = {
+  search: (params) => http.get('/doc-links/search', { params }),
+  trace: (params) => http.get('/doc-links/trace', { params }),
+  document: (docType, docId) => http.get(`/doc-links/document/${docType}/${docId}`),
+  timeline: (docType, docId) => http.get(`/doc-links/timeline/${docType}/${docId}`),
+}
+
+export const consistencyApi = {
+  summary: (days = 7) => http.get('/consistency/summary', { params: { days } }),
+  runCheck: (data) => http.post('/consistency/checks', data),
+  checks: (params) => http.get('/consistency/checks', { params }),
+  issues: (params) => http.get('/consistency/issues', { params }),
+  issueDetail: (id) => http.get(`/consistency/issues/${id}`),
+  updateIssueStatus: (id, data) => http.post(`/consistency/issues/${id}/status`, data),
+}
+
+export const qualityApi = {
+  overview: () => http.get('/quality/overview'),
+  inspections: (params) => http.get('/quality/inspections', { params }),
+  inspectionDetail: (id) => http.get(`/quality/inspections/${id}`),
+  submitInspection: (id, data) => http.post(`/quality/inspections/${id}/submit`, data),
+  ncrs: (params) => http.get('/quality/ncrs', { params }),
+  ncrDetail: (id) => http.get(`/quality/ncrs/${id}`),
+  disposeNcr: (id, data) => http.post(`/quality/ncrs/${id}/dispose`, data),
+  capas: (params) => http.get('/quality/capas', { params }),
+  createCapa: (data) => http.post('/quality/capas', data),
+  closeCapa: (id, data) => http.post(`/quality/capas/${id}/close`, data),
+  suppliers: (days = 90) => http.get('/quality/suppliers', { params: { days } }),
+  batchTrace: (batchNo) => http.get('/quality/batch-trace', { params: { batch_no: batchNo } }),
+}
+
 export const printCenterApi = {
   templates: (params) => http.get('/print-center/templates', { params }),
   createTemplate: (data) => http.post('/print-center/templates', data),
