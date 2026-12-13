@@ -73,6 +73,7 @@ export const purchaseApi = {
   update: (id, data) => http.put(`/purchase-orders/${id}`, data),
   changeStatus: (id, action, comment = '') => http.post(`/purchase-orders/${id}/status`, { action, comment }),
   approvals: (id) => http.get(`/purchase-orders/${id}/approvals`),
+  receipts: (id) => http.get(`/purchase-orders/${id}/receipts`),
   printDocx: (id, params) => http.get(`/purchase-orders/${id}/print.docx`, { params, responseType: 'blob' }),
   remove: (id) => http.delete(`/purchase-orders/${id}`),
 }

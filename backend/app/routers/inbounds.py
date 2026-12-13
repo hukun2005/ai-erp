@@ -14,7 +14,7 @@ from ..deps import require_perm
 from ..models import InboundItem, InboundOrder, Product, PurchaseOrder, Supplier, User
 from ..schemas import InboundAction, InboundCreate, InboundOut
 from ..scoping import apply_owner_scope, ensure_owner
-from ..services import matching
+from ..services import matching, purchasing
 from ..services.docx_render import build_docx_download, build_inbound_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change
@@ -69,6 +69,26 @@ def _get(db: Session, inbound_id: int) -> InboundOrder:
     if not row:
         raise HTTPException(status_code=404, detail="入库单不存在")
     return row
+
+
+def _validate_purchase_link(db: Session, payload: InboundCreate) -> None:
+    """入库单关联采购订单时，供应商与商品必须属于该订单，避免串单到货。"""
+    if not payload.purchase_order_id:
+        return
+    order = db.get(PurchaseOrder, payload.purchase_order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="关联的采购订单不存在")
+    if order.status == "cancelled":
+        raise HTTPException(status_code=400, detail="采购订单已取消，不能再入库")
+    if order.supplier_id != payload.supplier_id:
+        raise HTTPException(status_code=400, detail="入库供应商与采购订单供应商不一致")
+    ordered_ids = {item.product_id for item in order.items}
+    wrong = sorted({item.product_id for item in payload.items} - ordered_ids)
+    if wrong:
+        raise HTTPException(
+            status_code=400,
+            detail=f"商品 {wrong} 不在采购订单 {order.order_no} 的明细中，请拆单入库",
+        )
 
 
 def _build_items(db: Session, items) -> Tuple[List[InboundItem], float]:
@@ -261,6 +281,7 @@ def create_inbound(
     supplier = db.get(Supplier, payload.supplier_id)
     if not supplier:
         raise HTTPException(status_code=404, detail="供应商不存在")
+    _validate_purchase_link(db, payload)
     items, total = _build_items(db, payload.items)
     row = InboundOrder(
         inbound_no=gen_order_no(db, InboundOrder, "RK", field="inbound_no"),
@@ -309,6 +330,7 @@ def update_inbound(
     supplier = db.get(Supplier, payload.supplier_id)
     if not supplier:
         raise HTTPException(status_code=404, detail="供应商不存在")
+    _validate_purchase_link(db, payload)
     items, total = _build_items(db, payload.items)
     row.supplier_id = payload.supplier_id
     row.warehouse_id = payload.warehouse_id
@@ -404,6 +426,15 @@ def change_status(
 
     db.commit()
     row = _get(db, inbound_id)
+    receipt = None
+    if row.purchase_order_id:
+        order = db.get(PurchaseOrder, row.purchase_order_id)
+        if order:
+            receipt = purchasing.refresh_receipt_status(db, order)
+            db.commit()
+    data = _serialize(row)
+    if receipt is not None:
+        data["purchase_receipt"] = receipt
     record(
         username=user.username,
         role=user.role,
@@ -412,7 +443,7 @@ def change_status(
         detail=f"{'确认入库' if payload.action == 'confirm' else '取消入库单'} {row.inbound_no}",
         request=request,
     )
-    return _serialize(row)
+    return data
 
 
 @router.delete("/{inbound_id}", summary="删除入库单草稿")

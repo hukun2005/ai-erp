@@ -296,6 +296,30 @@ async function viewDetail(row) {
   detailVisible.value = true
 }
 
+// 多次入库累计：到货进度、剩余待入、已入库金额与超额提示
+const receiptVisible = ref(false)
+const receiptLoading = ref(false)
+const receiptData = ref(null)
+
+async function viewReceipts(row) {
+  receiptVisible.value = true
+  receiptLoading.value = true
+  receiptData.value = null
+  try {
+    receiptData.value = await purchaseApi.receipts(row.id)
+  } finally {
+    receiptLoading.value = false
+  }
+}
+
+function receiptText(status) {
+  return { pending: '未到货', partial: '部分到货', received: '已到齐' }[status] || status
+}
+
+function receiptTag(status) {
+  return status === 'received' ? 'success' : status === 'partial' ? 'warning' : 'info'
+}
+
 async function changeStatus(row, action, label) {
   await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
   await purchaseApi.changeStatus(row.id, action)
@@ -436,6 +460,7 @@ onMounted(async () => {
           <template #default="{ row }">
             <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
             <el-button link type="info" :loading="printingId === row.id" @click="printOrder(row)">打印 Word</el-button>
+            <el-button link type="primary" @click="viewReceipts(row)">到货进度</el-button>
             <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="success" @click="changeStatus(row, 'submit', '提交审批')">提交审批</el-button>
             <el-button v-if="row.status === 'pending' && userStore.hasPerm('purchase:approve')" link type="success" @click="approveOrder(row)">通过</el-button>
@@ -610,6 +635,75 @@ onMounted(async () => {
       @created="onSupplierCreated"
     />
   </div>
+    <el-dialog v-model="receiptVisible" title="到货进度（多次入库累计）" width="760px">
+      <div v-loading="receiptLoading">
+        <template v-if="receiptData">
+          <el-alert
+            v-for="warning in receiptData.warnings"
+            :key="warning"
+            :title="warning"
+            type="warning"
+            :closable="false"
+            style="margin-bottom: 8px"
+          />
+          <el-descriptions :column="3" border size="small">
+            <el-descriptions-item label="采购单号">{{ receiptData.order_no }}</el-descriptions-item>
+            <el-descriptions-item label="供应商">{{ receiptData.supplier_name }}</el-descriptions-item>
+            <el-descriptions-item label="到货状态">
+              <el-tag :type="receiptTag(receiptData.receipt_status)" size="small">
+                {{ receiptText(receiptData.receipt_status) }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="订购 / 已入 / 剩余">
+              {{ receiptData.ordered_qty }} / {{ receiptData.received_qty }} / {{ receiptData.remaining_qty }}
+            </el-descriptions-item>
+            <el-descriptions-item label="订购金额">{{ money(receiptData.ordered_amount) }}</el-descriptions-item>
+            <el-descriptions-item label="已入库金额">{{ money(receiptData.received_amount) }}</el-descriptions-item>
+            <el-descriptions-item label="未入库金额">{{ money(receiptData.remaining_amount) }}</el-descriptions-item>
+            <el-descriptions-item label="超额入库">
+              <span :class="{ 'text-warn': receiptData.over_qty > 0 }">{{ receiptData.over_qty }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="入库单数">{{ receiptData.inbounds.length }}</el-descriptions-item>
+          </el-descriptions>
+
+          <h4 class="section-title">明细到货进度</h4>
+          <el-table :data="receiptData.items" size="small">
+            <el-table-column prop="product_name" label="商品" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="ordered_qty" label="订购" width="80" align="right" />
+            <el-table-column prop="received_qty" label="已入库" width="90" align="right" />
+            <el-table-column prop="remaining_qty" label="剩余" width="80" align="right" />
+            <el-table-column label="超额" width="80" align="right">
+              <template #default="{ row }">
+                <span :class="{ 'text-warn': row.over_qty > 0 }">{{ row.over_qty }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="已入库金额" width="120" align="right">
+              <template #default="{ row }">{{ money(row.received_amount) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag :type="receiptTag(row.status)" size="small">{{ receiptText(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <h4 class="section-title">关联入库单</h4>
+          <el-table :data="receiptData.inbounds" size="small" empty-text="暂无入库单">
+            <el-table-column prop="inbound_no" label="入库单号" width="170" />
+            <el-table-column label="状态" width="90" align="center">
+              <template #default="{ row }">{{ row.status === 'confirmed' ? '已入库' : row.status === 'draft' ? '草稿' : '已取消' }}</template>
+            </el-table-column>
+            <el-table-column label="入库日期" width="170">
+              <template #default="{ row }">{{ String(row.receipt_date || '').replace('T', ' ').slice(0, 16) }}</template>
+            </el-table-column>
+            <el-table-column label="金额" width="120" align="right">
+              <template #default="{ row }">{{ money(row.total_amount) }}</template>
+            </el-table-column>
+            <el-table-column prop="created_by" label="制单" width="90" />
+          </el-table>
+        </template>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -791,5 +885,15 @@ onMounted(async () => {
   height: 90px;
   border-radius: 4px;
   border: 1px solid var(--border);
+}
+
+.section-title {
+  margin: 16px 0 8px;
+  font-size: 13px;
+}
+
+.text-warn {
+  color: #b45309;
+  font-weight: 600;
 }
 </style>
