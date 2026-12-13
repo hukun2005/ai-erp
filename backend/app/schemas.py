@@ -195,6 +195,8 @@ class ProductBase(BaseModel):
     product_type: Literal["raw_material", "finished_good"] = "finished_good"
     unit: str = "件"
     spec: str = ""
+    model: str = ""
+    customer_item_no: str = ""
     cost_price: float = 0.0
     sale_price: float = 0.0
     stock_qty: int = 0
@@ -235,6 +237,8 @@ class ProductUpdate(BaseModel):
     product_type: Optional[Literal["raw_material", "finished_good"]] = None
     unit: Optional[str] = None
     spec: Optional[str] = None
+    model: Optional[str] = None
+    customer_item_no: Optional[str] = None
     cost_price: Optional[float] = None
     sale_price: Optional[float] = None
     stock_qty: Optional[int] = None
@@ -261,6 +265,8 @@ class ProductOut(ORMBase):
     product_type: Literal["raw_material", "finished_good"] = "finished_good"
     unit: str
     spec: str
+    model: str = ""
+    customer_item_no: str = ""
     cost_price: float
     avg_cost: float = 0.0
     sale_price: float
@@ -874,6 +880,8 @@ class BomItemIn(BaseModel):
     unit_price: float = Field(default=0.0, ge=0)
     tax_rate: float = Field(default=0.0, ge=0, le=100)
     work_amount: float = Field(default=0.0, ge=0)
+    default_warehouse_id: Optional[int] = None
+    default_location_id: Optional[int] = None
 
 
 class BomIn(BaseModel):
