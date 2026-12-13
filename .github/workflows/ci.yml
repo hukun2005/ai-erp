@@ -81,6 +81,7 @@ jobs:
           tests/test_bom_management.py
           tests/test_inventory_center.py
           tests/test_purchase_receipts.py
+          tests/test_workflow_overview.py
 
   frontend-win7:
     name: 前端构建（Win7 / Chromium 108）

@@ -131,6 +131,10 @@ export const dashboardApi = {
   recentOrders: () => http.get('/dashboard/recent-orders'),
 }
 
+export const workflowApi = {
+  overview: () => http.get('/workflow/overview'),
+}
+
 export const inventoryApi = {
   summary: () => http.get('/inventory/summary'),
   stock: (params) => http.get('/inventory/stock', { params }),

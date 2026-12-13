@@ -78,6 +78,7 @@ from .routers import (
     view_config,
     vision,
     warehouses,
+    workflow,
 )
 
 
@@ -168,6 +169,7 @@ app.include_router(reconciliation.router)
 app.include_router(invoices.router)
 app.include_router(public_statements.router)
 app.include_router(dashboard.router)
+app.include_router(workflow.router)
 app.include_router(decision.router)
 app.include_router(data_exchange.router)
 app.include_router(document_import.router)
