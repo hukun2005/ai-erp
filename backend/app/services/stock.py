@@ -156,13 +156,15 @@ def apply_stock_change(
             raise HTTPException(status_code=400, detail="盘点数量与该库位当前库存一致，无需调整")
     else:
         before = balance.quantity if balance else 0
+        frozen = int(balance.frozen_qty or 0) if balance else 0
         delta = quantity if change_type == "in" else -quantity
-        if delta < 0 and before + delta < 0:
+        if delta < 0 and before - frozen + delta < 0:
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"库存不足：{warehouse.name} / {location.code}"
-                    f"{' 批次 ' + batch if batch else ''} 当前 {before}，需出库 {quantity}"
+                    f"{' 批次 ' + batch if batch else ''} 现存 {before}，"
+                    f"冻结 {frozen}，可用 {before - frozen}，需出库 {quantity}"
                 ),
             )
 
@@ -185,7 +187,7 @@ def apply_stock_change(
         updated = db.execute(
             update(StockBalance)
             .where(StockBalance.id == balance.id)
-            .where(StockBalance.quantity >= quantity)
+            .where(StockBalance.quantity - StockBalance.frozen_qty >= quantity)
             .values(quantity=StockBalance.quantity - quantity)
         )
         if updated.rowcount == 0:
@@ -299,7 +301,7 @@ def _check_location_total(
             .where(StockBalance.product_id == product.id)
             .where(StockBalance.warehouse_id == warehouse.id)
             .where(StockBalance.location_id == location.id)
-            .where(StockBalance.quantity > 0)
+            .where(StockBalance.quantity > StockBalance.frozen_qty)
             .order_by(
                 StockBalance.batch_no == "",
                 StockBalance.expiry_date.is_(None),
@@ -307,10 +309,19 @@ def _check_location_total(
                 StockBalance.id,
             )
         ).all()
+        if sum(int(row.quantity) - int(row.frozen_qty or 0) for row in rows) < need:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"盘点调整失败：{warehouse.name} / {location.code} 可动用库存不足，"
+                    "冻结数量不参与盘亏调整"
+                ),
+            )
         for row in rows:
             if need <= 0:
                 break
-            take = min(int(row.quantity), need)
+            available = int(row.quantity) - int(row.frozen_qty or 0)
+            take = min(available, need)
             row_before = int(row.quantity)
             row.quantity = row_before - take
             need -= take
@@ -364,7 +375,7 @@ def deduct_stock(
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
         .join(StorageLocation, StorageLocation.id == StockBalance.location_id)
         .where(StockBalance.product_id == product.id)
-        .where(StockBalance.quantity > 0)
+        .where(StockBalance.quantity > StockBalance.frozen_qty)
         .where(Warehouse.is_active == True)  # noqa: E712
         .where(StorageLocation.is_active == True)  # noqa: E712
         .order_by(
@@ -379,7 +390,7 @@ def deduct_stock(
         )
     ).all()
 
-    available = sum(row[0].quantity for row in rows)
+    available = sum(int(row[0].quantity) - int(row[0].frozen_qty or 0) for row in rows)
     if available < quantity:
         raise HTTPException(
             status_code=400,
@@ -391,13 +402,13 @@ def deduct_stock(
     for balance, wh_code, wh_name, loc_code, loc_name in rows:
         if remaining <= 0:
             break
-        take = min(balance.quantity, remaining)
+        take = min(int(balance.quantity) - int(balance.frozen_qty or 0), remaining)
         before = balance.quantity
         # 原子条件扣减：并发下保证不超卖，行数不符说明已被其他单据占用
         updated = db.execute(
             update(StockBalance)
             .where(StockBalance.id == balance.id)
-            .where(StockBalance.quantity >= take)
+            .where(StockBalance.quantity - StockBalance.frozen_qty >= take)
             .values(quantity=StockBalance.quantity - take)
         )
         if updated.rowcount == 0:

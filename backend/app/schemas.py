@@ -106,6 +106,14 @@ class StockAdjust(BaseModel):
     reason: str = ""
 
 
+class StockFreezeIn(BaseModel):
+    """库存冻结/解冻：quantity=0 表示解冻，必须填写原因。"""
+
+    balance_id: int
+    quantity: int = Field(ge=0)
+    reason: str = Field(min_length=1, max_length=200)
+
+
 class StockLogOut(ORMBase):
     id: int
     product_id: int

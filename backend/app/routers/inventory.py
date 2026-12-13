@@ -33,8 +33,8 @@ from ..models import (
     User,
     Warehouse,
 )
-from ..schemas import StockAdjust, StockLogOut
-from ..services import alerts, reservation, transfer
+from ..schemas import StockAdjust, StockFreezeIn, StockLogOut
+from ..services import alerts, inventory_center, reservation, transfer
 from ..services.importer import PRODUCT_TYPE_LABELS
 from ..services.stock import apply_stock_change, deduct_stock
 
@@ -146,6 +146,10 @@ def stock_list(
     ).all()
     in_transit = transfer.in_transit_map(db)
     reserved = reservation.reserved_map(db, [p.id for p in rows])
+    product_ids = [p.id for p in rows]
+    frozen = inventory_center.frozen_map(db, product_ids)
+    pending_in = inventory_center.pending_in_map(db, product_ids)
+    moves = inventory_center.last_move_map(db, product_ids)
     return {
         "total": total,
         "items": [
@@ -157,10 +161,17 @@ def stock_list(
                 "product_type": p.product_type,
                 "unit": p.unit,
                 "stock_qty": p.stock_qty,
-                # 可用量 = 现存 − 已确认订单占用，避免业务按「现存」承诺交期
+                # 可用量 = 现存 − 已确认订单占用 − 冻结，避免业务按「现存」承诺交期
                 "reserved_qty": reserved.get(p.id, 0),
-                "available_qty": int(p.stock_qty or 0) - reserved.get(p.id, 0),
+                "frozen_qty": frozen.get(p.id, 0),
+                "available_qty": int(p.stock_qty or 0)
+                - reserved.get(p.id, 0)
+                - frozen.get(p.id, 0),
                 "in_transit_qty": in_transit.get(p.id, 0),
+                "pending_in_qty": pending_in.get(p.id, 0),
+                "pending_out_qty": reserved.get(p.id, 0),
+                "last_in_at": moves.get(p.id, {}).get("last_in_at"),
+                "last_out_at": moves.get(p.id, {}).get("last_out_at"),
                 "safety_stock": p.safety_stock,
                 "cost_price": p.cost_price,
                 "stock_value": round(p.stock_qty * p.cost_price, 2),
@@ -1218,6 +1229,9 @@ def stock_detail(
 
     in_transit = transfer.in_transit_map(db)
     reserved = reservation.reserved_map(db, [product.id])
+    frozen = inventory_center.frozen_map(db, [product.id]).get(product.id, 0)
+    pending_in = inventory_center.pending_in_map(db, [product.id]).get(product.id, 0)
+    moves = inventory_center.last_move_map(db, [product.id]).get(product.id, {})
 
     balances = db.scalars(
         select(StockBalance)
@@ -1241,8 +1255,13 @@ def stock_detail(
             "sale_price": product.sale_price,
             "stock_qty": product.stock_qty,
             "reserved_qty": reserved.get(product.id, 0),
-            "available_qty": int(product.stock_qty or 0) - reserved.get(product.id, 0),
+            "frozen_qty": frozen,
+            "available_qty": int(product.stock_qty or 0) - reserved.get(product.id, 0) - frozen,
+            "pending_in_qty": pending_in,
+            "pending_out_qty": reserved.get(product.id, 0),
             "in_transit_qty": in_transit.get(product.id, 0),
+            "last_in_at": moves.get("last_in_at"),
+            "last_out_at": moves.get("last_out_at"),
             "safety_stock": product.safety_stock,
             "stock_value": round(product.stock_qty * product.cost_price, 2),
             "status": (
@@ -1264,9 +1283,45 @@ def stock_detail(
                 "batch_no": b.batch_no,
                 "expiry_date": b.expiry_date,
                 "quantity": b.quantity,
+                "frozen_qty": b.frozen_qty or 0,
+                "available_qty": int(b.quantity or 0) - int(b.frozen_qty or 0),
                 "updated_at": b.updated_at,
             }
             for b in balances
         ],
     }
+
+
+@router.get("/realtime/{product_id}", summary="库存实时口径明细（实际/预留/冻结/可用/待入/待出/在途）")
+def realtime_detail(
+    product_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("inventory:view")),
+):
+    return inventory_center.product_snapshot(db, product_id)
+
+
+@router.post("/frozen", summary="库存冻结 / 解冻")
+def freeze_stock(
+    payload: StockFreezeIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("inventory:adjust")),
+):
+    """冻结数量只影响可用量，不改实际库存，也不写库存流水（避免伪造出入库）。"""
+    result = inventory_center.set_frozen(
+        db, payload.balance_id, payload.quantity, payload.reason, user.username
+    )
+    record(
+        username=user.username,
+        role=user.role,
+        action="库存冻结" if payload.quantity else "库存解冻",
+        resource=f"库存行 {payload.balance_id}",
+        detail=(
+            f"商品 {result['product_id']} 批次「{result['batch_no'] or '无'}」冻结 "
+            f"{result['frozen_before']} → {result['frozen_qty']}，原因：{payload.reason}"
+        ),
+        request=request,
+    )
+    return result
 

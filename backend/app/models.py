@@ -166,6 +166,8 @@ class StockBalance(Base):
     batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
     expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=0)
+    # 冻结数量：质检/客诉/待处理等不可动用部分，可用量 = quantity - frozen_qty
+    frozen_qty: Mapped[int] = mapped_column(Integer, default=0)
     unit_cost: Mapped[float] = mapped_column(Float, default=0.0)  # 批次成本层单价，FIFO 结转用
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
