@@ -35,7 +35,7 @@ from .lines import (
     get_line,
     schedule_conflicts,
 )
-from .mrp import active_bom, available_stock, order_readiness, stock_context, stock_on_hand
+from .mrp import active_bom, explode, order_readiness, stock_context, stock_on_hand
 
 
 def _horizon_maintenance(db: Session, line_id: int) -> List[ProductionLineMaintenance]:
@@ -664,26 +664,37 @@ def urgent_analysis(
 
 
 def order_readiness_for_product(db: Session, product_id: int, quantity: float) -> dict:
-    """按产品数量检查 BOM 齐套，不创建工单。"""
+    """按产品数量检查 BOM 齐套（多级展开 + 单位换算 + 可用量），不创建工单。"""
     bom = active_bom(db, product_id)
     if not bom:
         return {"ready": False, "reason": "缺少启用 BOM", "items": []}
+    exploded = explode(db, product_id, quantity)
+    if not exploded["items"]:
+        return {
+            "ready": False,
+            "reason": "；".join(exploded["warnings"]) or "BOM 展开后没有可用原料",
+            "items": [],
+            "bom_no": bom.bom_no,
+        }
+    context = stock_context(db, [item["product_id"] for item in exploded["items"]])
     items = []
     ready = True
-    for item in bom.items:
-        need = round_qty(quantity * float(item.quantity or 0) / float(bom.base_qty or 1))
-        on_hand = stock_on_hand(db, item.product_id)
-        available = available_stock(db, item.product_id)
-        shortage = max(round_qty(need - available), 0)
+    for item in exploded["items"]:
+        ctx = context.get(item["product_id"], {})
+        on_hand = round_qty(ctx.get("actual_qty", 0))
+        available = round_qty(ctx.get("available_qty", 0))
+        shortage = max(round_qty(float(item["required_qty"]) - available), 0)
         if shortage > 0:
             ready = False
         items.append(
             {
-                "product_id": item.product_id,
-                "product_name": item.product.name if item.product else "",
-                "required_qty": need,
+                "product_id": item["product_id"],
+                "product_name": item["product_name"],
+                "required_qty": round_qty(item["required_qty"]),
                 "stock_on_hand": on_hand,
                 "available_qty": available,
+                "reserved_qty": round_qty(ctx.get("reserved_qty", 0)),
+                "frozen_qty": round_qty(ctx.get("frozen_qty", 0)),
                 "shortage": shortage,
             }
         )
