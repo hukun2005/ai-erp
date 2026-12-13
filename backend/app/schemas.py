@@ -201,6 +201,15 @@ class ProductBase(BaseModel):
     safety_stock: int = 0
     is_active: bool = True
     batch_managed: bool = False
+    serial_managed: bool = False
+    unit_group_id: Optional[int] = None
+    purchase_unit: str = ""
+    sale_unit: str = ""
+    production_unit: str = ""
+    min_purchase_qty: float = 0.0
+    lead_time_days: int = 0
+    default_supplier_id: Optional[int] = None
+    image_path: str = ""
 
 
 class ProductCreate(ProductBase):
@@ -232,6 +241,15 @@ class ProductUpdate(BaseModel):
     safety_stock: Optional[int] = None
     is_active: Optional[bool] = None
     batch_managed: Optional[bool] = None
+    serial_managed: Optional[bool] = None
+    unit_group_id: Optional[int] = None
+    purchase_unit: Optional[str] = None
+    sale_unit: Optional[str] = None
+    production_unit: Optional[str] = None
+    min_purchase_qty: Optional[float] = None
+    lead_time_days: Optional[int] = None
+    default_supplier_id: Optional[int] = None
+    image_path: Optional[str] = None
 
 
 class ProductOut(ORMBase):
@@ -250,6 +268,15 @@ class ProductOut(ORMBase):
     safety_stock: int
     is_active: bool
     batch_managed: bool = False
+    serial_managed: bool = False
+    unit_group_id: Optional[int] = None
+    purchase_unit: str = ""
+    sale_unit: str = ""
+    production_unit: str = ""
+    min_purchase_qty: float = 0.0
+    lead_time_days: int = 0
+    default_supplier_id: Optional[int] = None
+    image_path: str = ""
     created_at: datetime
 
 
@@ -729,8 +756,9 @@ class TemplateOut(ORMBase):
 # ---------- 入库单 ----------
 class InboundItemIn(BaseModel):
     product_id: int
-    quantity: int = Field(gt=0)
+    quantity: float = Field(gt=0)
     unit_price: float = Field(ge=0)
+    unit: str = ""  # 交易单位；为空按商品基本单位
     batch_no: str = ""
     expiry_date: Optional[datetime] = None
     remark: str = ""
