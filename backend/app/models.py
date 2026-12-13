@@ -52,8 +52,58 @@ class Product(Base):
     safety_stock: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     batch_managed: Mapped[bool] = mapped_column(Boolean, default=False)  # 是否启用批次管理
+    serial_managed: Mapped[bool] = mapped_column(Boolean, default=False)  # 是否启用序列号管理
+    # 多计量单位：unit 为基本单位；采购/销售/生产可各用不同单位，换算走 UnitGroup
+    unit_group_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("unit_groups.id"), nullable=True, default=None, index=True
+    )
+    purchase_unit: Mapped[str] = mapped_column(String(20), default="")
+    sale_unit: Mapped[str] = mapped_column(String(20), default="")
+    production_unit: Mapped[str] = mapped_column(String(20), default="")
+    min_purchase_qty: Mapped[float] = mapped_column(Float, default=0.0)  # 最小采购量（采购单位）
+    lead_time_days: Mapped[int] = mapped_column(Integer, default=0)  # 采购提前期（天）
+    default_supplier_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("suppliers.id"), nullable=True, default=None
+    )
+    image_path: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class UnitGroup(Base):
+    """计量单位组：一个基本单位 + 若干换算单位（如 件 / 箱=12 件）。
+
+    库存余额、BOM 用量、生产领料统一使用基本单位；采购/销售单据可录入交易单位，
+    换算比例在单据行快照保存，后续调整换算率不影响历史单据。
+    """
+
+    __tablename__ = "unit_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    base_unit: Mapped[str] = mapped_column(String(20))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class UnitConversion(Base):
+    """单位换算行：1 个 unit_name = factor 个基本单位。"""
+
+    __tablename__ = "unit_conversions"
+    __table_args__ = (UniqueConstraint("group_id", "unit_name", name="uq_unit_conversion"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("unit_groups.id"), index=True)
+    unit_name: Mapped[str] = mapped_column(String(20))
+    factor: Mapped[float] = mapped_column(Float, default=1.0)
+    remark: Mapped[str] = mapped_column(String(200), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    group: Mapped[UnitGroup] = relationship()
 
 
 class SystemSetting(Base):
@@ -1078,7 +1128,11 @@ class InboundItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     inbound_id: Mapped[int] = mapped_column(ForeignKey("inbound_orders.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    # quantity 始终是基本单位数量；transaction_qty/unit/unit_factor 是交易单位快照
     quantity: Mapped[int] = mapped_column(Integer, default=1)
+    transaction_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    unit: Mapped[str] = mapped_column(String(20), default="")
+    unit_factor: Mapped[float] = mapped_column(Float, default=1.0)
     unit_price: Mapped[float] = mapped_column(Float, default=0.0)
     amount: Mapped[float] = mapped_column(Float, default=0.0)
     batch_no: Mapped[str] = mapped_column(String(60), default="")

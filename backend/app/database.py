@@ -240,6 +240,40 @@ def _ensure_bom_columns(conn, tables: Set[str]) -> None:
             conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
 
 
+def _ensure_unit_columns(conn, tables: Set[str]) -> None:
+    """3.0 多计量单位：商品单位字段与入库行换算快照，老库升级只补列。"""
+    product_columns = _columns(conn, tables, "products")
+    if product_columns:
+        for name, ddl in (
+            ("serial_managed", "BOOLEAN DEFAULT 0"),
+            ("unit_group_id", "INTEGER"),
+            ("purchase_unit", "VARCHAR(20) DEFAULT ''"),
+            ("sale_unit", "VARCHAR(20) DEFAULT ''"),
+            ("production_unit", "VARCHAR(20) DEFAULT ''"),
+            ("min_purchase_qty", "FLOAT DEFAULT 0"),
+            ("lead_time_days", "INTEGER DEFAULT 0"),
+            ("default_supplier_id", "INTEGER"),
+            ("image_path", "VARCHAR(300) DEFAULT ''"),
+        ):
+            if name not in product_columns:
+                conn.execute(text(f"ALTER TABLE products ADD COLUMN {name} {ddl}"))
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_products_unit_group_id "
+                "ON products (unit_group_id)"
+            )
+        )
+    item_columns = _columns(conn, tables, "inbound_items")
+    if item_columns:
+        for name, ddl in (
+            ("transaction_qty", "FLOAT DEFAULT 0"),
+            ("unit", "VARCHAR(20) DEFAULT ''"),
+            ("unit_factor", "FLOAT DEFAULT 1"),
+        ):
+            if name not in item_columns:
+                conn.execute(text(f"ALTER TABLE inbound_items ADD COLUMN {name} {ddl}"))
+
+
 def _ensure_dynamic_view_columns(conn, tables: Set[str]) -> None:
     """动态视图四级配置依赖的归属列：租户、部门、岗位。
 
@@ -347,6 +381,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_autonomous_columns(conn, tables)
         _ensure_dynamic_view_columns(conn, tables)
         _ensure_bom_columns(conn, tables)
+        _ensure_unit_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")
