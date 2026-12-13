@@ -543,6 +543,29 @@ onMounted(refreshAll)
             <span v-else class="no-perm">-</span>
           </template>
         </el-table-column>
+        <el-table-column label="冻结" width="80" align="center">
+          <template #default="{ row }">
+            <span v-if="row.frozen_qty" class="text-warn">{{ row.frozen_qty }}</span>
+            <span v-else class="no-perm">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="待入库" width="90" align="center">
+          <template #default="{ row }">
+            <span v-if="row.pending_in_qty" class="in-transit">+{{ row.pending_in_qty }}</span>
+            <span v-else class="no-perm">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="待出库" width="90" align="center">
+          <template #default="{ row }">
+            <span v-if="row.pending_out_qty" class="reserved">-{{ row.pending_out_qty }}</span>
+            <span v-else class="no-perm">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="最后入库" width="160" align="center">
+          <template #default="{ row }">
+            {{ row.last_in_at ? String(row.last_in_at).replace('T', ' ').slice(0, 16) : '-' }}
+          </template>
+        </el-table-column>
         <el-table-column label="在途" width="90" align="center">
           <template #default="{ row }">
             <span v-if="row.in_transit_qty" class="in-transit">+{{ row.in_transit_qty }}</span>
@@ -583,7 +606,7 @@ onMounted(refreshAll)
         <h3>商品详情</h3>
         <span class="hint">已定位到单个商品：{{ list[0].sku }} {{ list[0].name }}</span>
       </div>
-      <StockDetailPanel :product-id="list[0].id" />
+      <StockDetailPanel :product-id="list[0].id" @changed="loadStock" />
     </div>
 
     <div class="card dist-card">

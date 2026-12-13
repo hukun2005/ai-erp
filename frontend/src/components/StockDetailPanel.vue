@@ -7,6 +7,7 @@ import { saveBlob } from '../utils/download'
 const props = defineProps({
   productId: { type: Number, required: true },
 })
+const emit = defineEmits(['changed'])
 
 const loading = ref(false)
 const basic = ref(null)
@@ -17,6 +18,9 @@ const logPage = ref(1)
 const logPageSize = ref(10)
 const logLoading = ref(false)
 const logExporting = ref(false)
+const freezeVisible = ref(false)
+const freezeSaving = ref(false)
+const freezeForm = ref({ balance_id: null, quantity: 0, reason: '', max: 0, batch: '' })
 
 async function loadDetail() {
   loading.value = true
@@ -75,6 +79,43 @@ function refresh() {
   logTotal.value = 0
   loadDetail()
   loadLogs()
+}
+
+// 冻结/解冻：只改可用量，不写库存流水，避免把冻结伪造成出入库
+function openFreeze(row) {
+  freezeForm.value = {
+    balance_id: row.balance_id,
+    quantity: row.frozen_qty || 0,
+    reason: '',
+    max: row.quantity,
+    batch: row.batch_no || '',
+  }
+  freezeVisible.value = true
+}
+
+async function saveFreeze() {
+  if (!freezeForm.value.reason.trim()) {
+    ElMessage.warning('请填写冻结/解冻原因')
+    return
+  }
+  freezeSaving.value = true
+  try {
+    await inventoryApi.freeze({
+      balance_id: freezeForm.value.balance_id,
+      quantity: freezeForm.value.quantity,
+      reason: freezeForm.value.reason,
+    })
+    ElMessage.success(freezeForm.value.quantity ? '已冻结' : '已解冻')
+    freezeVisible.value = false
+    loadDetail()
+    emit('changed')
+  } finally {
+    freezeSaving.value = false
+  }
+}
+
+function timeText(value) {
+  return value ? String(value).replace('T', ' ').slice(0, 16) : '-'
 }
 
 watch(() => props.productId, refresh, { immediate: true })
@@ -137,7 +178,12 @@ function changeText(type) {
         <el-descriptions-item label="可用 / 已占用">
           {{ basic.available_qty }} / {{ basic.reserved_qty }} {{ basic.unit }}
         </el-descriptions-item>
+        <el-descriptions-item label="冻结">{{ basic.frozen_qty ?? 0 }} {{ basic.unit }}</el-descriptions-item>
+        <el-descriptions-item label="待入库">+{{ basic.pending_in_qty ?? 0 }} {{ basic.unit }}</el-descriptions-item>
+        <el-descriptions-item label="待出库">-{{ basic.pending_out_qty ?? 0 }} {{ basic.unit }}</el-descriptions-item>
         <el-descriptions-item label="在途">{{ basic.in_transit_qty }} {{ basic.unit }}</el-descriptions-item>
+        <el-descriptions-item label="最后入库">{{ timeText(basic.last_in_at) }}</el-descriptions-item>
+        <el-descriptions-item label="最后出库">{{ timeText(basic.last_out_at) }}</el-descriptions-item>
         <el-descriptions-item label="库存金额">{{ money(basic.stock_value) }}</el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="statusTag(basic.status)" size="small" effect="light">
@@ -172,7 +218,42 @@ function changeText(type) {
         <el-table-column label="库位库存" width="110" align="right">
           <template #default="{ row }">{{ row.quantity }} {{ basic.unit }}</template>
         </el-table-column>
+        <el-table-column label="冻结" width="90" align="right">
+          <template #default="{ row }">
+            <span v-if="row.frozen_qty" class="text-warn">{{ row.frozen_qty }}</span>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="可用" width="90" align="right">
+          <template #default="{ row }">{{ row.available_qty }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="90" align="center">
+          <template #default="{ row }">
+            <el-button v-perm="'inventory:adjust'" link type="warning" @click="openFreeze(row)">冻结</el-button>
+          </template>
+        </el-table-column>
       </el-table>
+
+      <el-dialog v-model="freezeVisible" title="库存冻结 / 解冻" width="420px">
+        <el-form label-width="90px">
+          <el-form-item label="批次">
+            <span>{{ freezeForm.batch || '不启用批次' }}</span>
+          </el-form-item>
+          <el-form-item label="实际库存">
+            <span>{{ freezeForm.max }}</span>
+          </el-form-item>
+          <el-form-item label="冻结数量">
+            <el-input-number v-model="freezeForm.quantity" :min="0" :max="freezeForm.max" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="原因" required>
+            <el-input v-model="freezeForm.reason" type="textarea" :rows="2" placeholder="如：质检待判定 / 客诉待处理；填 0 表示解冻" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="freezeVisible = false">取消</el-button>
+          <el-button type="primary" :loading="freezeSaving" @click="saveFreeze">保存</el-button>
+        </template>
+      </el-dialog>
 
       <div class="panel-head detail-section">
         <h3>出入库流水</h3>
