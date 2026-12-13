@@ -77,6 +77,18 @@ async function loadColumnConfig() {
   if (!props.moduleKey) return
   try {
     const view = await viewConfigApi.effective({ module_key: props.moduleKey })
+    // 生效视图只返回可见列，用户隐藏的列要到个人视图里读 hidden，否则隐藏列会被当成新列重新出现
+    let hiddenKeys = []
+    try {
+      const personalId = view.view_ids?.personal
+      if (personalId) {
+        const views = await viewConfigApi.views({ module_key: props.moduleKey })
+        const personal = (views.items || []).find((item) => item.id === personalId)
+        hiddenKeys = personal?.columns?.hidden || []
+      }
+    } catch (error) {
+      hiddenKeys = []
+    }
     const defs = Object.fromEntries(props.columns.map((column) => [column.key, column]))
     const merged = []
     for (const item of view.columns || []) {
@@ -93,7 +105,8 @@ async function loadColumnConfig() {
     }
     for (const column of props.columns) {
       if (!merged.find((item) => item.key === column.key)) {
-        merged.push({ ...column, visible: false })
+        // 目录里没有登记的列（如不同主数据类型的差异列）默认可见，不做静默隐藏
+        merged.push({ ...column, visible: !hiddenKeys.includes(column.key) })
       }
     }
     columnState.value = merged

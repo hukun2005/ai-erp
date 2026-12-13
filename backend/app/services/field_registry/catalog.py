@@ -1273,7 +1273,7 @@ FIELDS: List[dict] = [
        source="bom_items.process_name", width=110),
 
     # ================= 基础资料中心 =================
-    _f("master_data", "sku", "编码", group="basic",
+    _f("master_data", "code", "编码", group="basic",
        source="products.sku / customers.id / suppliers.id", searchable=True, width=130),
     _f("master_data", "name", "名称", group="basic",
        source="products.name / customers.name / suppliers.name", searchable=True,
@@ -1298,6 +1298,9 @@ FIELDS: List[dict] = [
        source="products.safety_stock", width=100, align="right", fmt="number"),
     _f("master_data", "is_active", "启用状态", "boolean", group="basic",
        source="products.is_active", width=100, align="center"),
+    _f("master_data", "cost_price", "成本价", "money", group="cost",
+       source="products.cost_price", sensitive=True, sensitive_group="cost",
+       width=110, align="right", fmt="money"),
 ]
 
 FIELD_MAP: Dict[str, List[dict]] = {}
@@ -1398,7 +1401,7 @@ DEFAULT_LIST: Dict[str, List[str]] = {
         "auditor",
     ],
     "master_data": [
-        "sku",
+        "code",
         "name",
         "spec",
         "model",
