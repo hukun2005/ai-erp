@@ -51,6 +51,7 @@ from .routers import (
     period,
     pipeline,
     print_center,
+    pro_data,
     business_tags,
     print_jobs,
     production,
@@ -194,6 +195,7 @@ app.include_router(search.router)
 app.include_router(field_registry.router)
 app.include_router(view_config.router)
 app.include_router(dynamic_view.router)
+app.include_router(pro_data.router)
 app.include_router(print_center.router)
 app.include_router(business_tags.router)
 app.include_router(template_bridge.router)

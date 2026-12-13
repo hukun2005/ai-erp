@@ -405,6 +405,19 @@ def ensure_schema(target_engine=None) -> None:
             conn.execute(text("UPDATE products SET avg_cost = cost_price WHERE cost_price > 0"))
         if "batch_managed" not in product_columns:
             conn.execute(text("ALTER TABLE products ADD COLUMN batch_managed BOOLEAN DEFAULT 0"))
+        # 3.0 专业库存明细：商品主数据补「产品型号 / 客户料号」
+        for name in ("model", "customer_item_no"):
+            if name not in product_columns:
+                conn.execute(text(f"ALTER TABLE products ADD COLUMN {name} VARCHAR(100) DEFAULT ''"))
+        # BOM 子件默认领料仓库/库位：老库升级补列，不改变历史明细
+        bom_item_columns = _columns(conn, tables, "bom_items")
+        if bom_item_columns:
+            for name, ddl in (
+                ("default_warehouse_id", "INTEGER"),
+                ("default_location_id", "INTEGER"),
+            ):
+                if name not in bom_item_columns:
+                    conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
         # 批次成本层单价：FIFO 成本结转需要；老库升级补列
         balance_columns = _columns(conn, tables, "stock_balances")
         if balance_columns and "unit_cost" not in balance_columns:

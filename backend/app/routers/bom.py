@@ -28,6 +28,7 @@ from ..models import (
     PurchaseOrder,
     PurchaseOrderItem,
     StockBalance,
+    StorageLocation,
     User,
 )
 from ..schemas import BomAuditIn, BomCostIn, BomIn
@@ -112,6 +113,8 @@ def serialize_item(item: BomItem, stock_qty: Optional[int] = None) -> dict:
         "work_amount": item.work_amount,
         "cost_price": float(product.cost_price or 0) if product else 0.0,
         "stock_qty": stock_qty if stock_qty is not None else 0,
+        "default_warehouse_id": item.default_warehouse_id,
+        "default_location_id": item.default_location_id,
         "remark": item.remark,
     }
 
@@ -198,6 +201,13 @@ def _validate_items(db: Session, items, product_id: int) -> None:
             raise HTTPException(
                 status_code=400, detail=f"物料「{material.sku} {material.name}」已停用，不能加入 BOM"
             )
+        # 子件默认库位必须属于所选仓库，避免领料时推荐到不存在的库位
+        if item.default_location_id:
+            location = db.get(StorageLocation, item.default_location_id)
+            if not location:
+                raise HTTPException(status_code=400, detail="子件默认库位不存在")
+            if item.default_warehouse_id and location.warehouse_id != item.default_warehouse_id:
+                raise HTTPException(status_code=400, detail="子件默认库位不属于所选仓库")
 
 
 def _cycle_warning(db: Session, product_id: int, child_ids: List[int]) -> Optional[str]:
@@ -420,6 +430,8 @@ def _new_bom_from(
                 tax_price=item.tax_price,
                 tax_amount=item.tax_amount,
                 work_amount=item.work_amount,
+                default_warehouse_id=item.default_warehouse_id,
+                default_location_id=item.default_location_id,
             )
         )
     db.add(clone)
@@ -479,6 +491,8 @@ def _apply_payload(db: Session, bom: BillOfMaterials, payload: BomIn) -> Product
                 unit_price=item.unit_price,
                 tax_rate=item.tax_rate,
                 work_amount=item.work_amount,
+                default_warehouse_id=item.default_warehouse_id,
+                default_location_id=item.default_location_id,
             )
         )
     db.flush()

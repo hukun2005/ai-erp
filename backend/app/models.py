@@ -45,6 +45,9 @@ class Product(Base):
     )  # raw_material 原料 / finished_good 成品
     unit: Mapped[str] = mapped_column(String(20), default="件")
     spec: Mapped[str] = mapped_column(String(100), default="")
+    # 3.0 专业库存明细主数据：产品型号与客户料号（客户侧编码），未维护时为空
+    model: Mapped[str] = mapped_column(String(100), default="", index=True)
+    customer_item_no: Mapped[str] = mapped_column(String(60), default="", index=True)
     cost_price: Mapped[float] = mapped_column(Float, default=0.0)
     avg_cost: Mapped[float] = mapped_column(Float, default=0.0)  # 移动加权平均成本，随入库自动重算
     sale_price: Mapped[float] = mapped_column(Float, default=0.0)
@@ -1265,6 +1268,13 @@ class BomItem(Base):
     tax_price: Mapped[float] = mapped_column(Float, default=0.0)
     tax_amount: Mapped[float] = mapped_column(Float, default=0.0)
     work_amount: Mapped[float] = mapped_column(Float, default=0.0)  # 加工金额
+    # 子件默认领料仓库/库位：生产领料与备料按此推荐，不改变库存余额口径
+    default_warehouse_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("warehouses.id"), nullable=True, default=None, index=True
+    )
+    default_location_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("storage_locations.id"), nullable=True, default=None
+    )
 
     bom: Mapped["BillOfMaterials"] = relationship(back_populates="items")
     product: Mapped["Product"] = relationship()
