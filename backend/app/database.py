@@ -365,6 +365,17 @@ def _ensure_consistency_columns(conn, tables: Set[str]) -> None:
         )
 
 
+def _ensure_system_setting_columns(conn, tables: Set[str]) -> None:
+    """系统设置新增策略列：老库升级只补列，默认 off 保持与旧版本一致的出库行为。"""
+    columns = _columns(conn, tables, "system_settings")
+    if not columns:
+        return
+    if "oqc_enforce_mode" not in columns:
+        conn.execute(
+            text("ALTER TABLE system_settings ADD COLUMN oqc_enforce_mode VARCHAR(20) DEFAULT 'off'")
+        )
+
+
 def _ensure_quality_columns(conn, tables: Set[str]) -> None:
     """质量检验标准快照列：老库升级只补列，历史检验单保持原值（版本 0）。"""
     columns = _columns(conn, tables, "quality_inspections")
@@ -492,6 +503,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_unit_columns(conn, tables)
         _ensure_consistency_columns(conn, tables)
         _ensure_quality_columns(conn, tables)
+        _ensure_system_setting_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

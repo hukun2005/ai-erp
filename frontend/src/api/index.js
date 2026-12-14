@@ -1001,6 +1001,8 @@ export const qualityApi = {
   inspections: (params) => http.get('/quality/inspections', { params }),
   inspectionDetail: (id) => http.get(`/quality/inspections/${id}`),
   submitInspection: (id, data) => http.post(`/quality/inspections/${id}/submit`, data),
+  // 质量授权放行：仅 quality:approve，必须填写原因并写审计
+  waiveInspection: (id, reason) => http.post(`/quality/inspections/${id}/waive`, { reason }),
   ncrs: (params) => http.get('/quality/ncrs', { params }),
   ncrDetail: (id) => http.get(`/quality/ncrs/${id}`),
   disposeNcr: (id, data) => http.post(`/quality/ncrs/${id}/dispose`, data),

@@ -15,9 +15,16 @@ router = APIRouter(prefix="/api/settings", tags=["系统设置"])
 
 def _payload(db: Session) -> dict:
     row = settings_service.get(db)
+    mode = settings_service.effective_oqc_mode(db)
     return {
         "cost_method": row.cost_method,
         "cost_method_label": settings_service.COST_METHOD_LABELS.get(row.cost_method, row.cost_method),
+        "oqc_enforce_mode": mode,
+        "oqc_enforce_label": settings_service.OQC_MODE_LABELS.get(mode, mode),
+        "oqc_modes": [
+            {"value": value, "label": settings_service.OQC_MODE_LABELS[value]}
+            for value in settings_service.OQC_MODES
+        ],
         "updated_by": row.updated_by,
         "updated_at": row.updated_at,
     }
@@ -35,14 +42,21 @@ def update_settings(
     user: User = Depends(require_perm("notify:manage")),
 ):
     settings_service.update(db, payload.cost_method, user.username)
+    detail = (
+        "成本核算方式切换为 "
+        f"{settings_service.COST_METHOD_LABELS.get(payload.cost_method, payload.cost_method)}"
+    )
+    if payload.oqc_enforce_mode is not None:
+        settings_service.update_oqc_mode(db, payload.oqc_enforce_mode, user.username)
+        detail += (
+            "；OQC 出库策略调整为 "
+            f"{settings_service.OQC_MODE_LABELS.get(payload.oqc_enforce_mode, payload.oqc_enforce_mode)}"
+        )
     record(
         username=user.username,
         role=user.role,
         action="update",
         resource="system_setting",
-        detail=(
-            "成本核算方式切换为 "
-            f"{settings_service.COST_METHOD_LABELS.get(payload.cost_method, payload.cost_method)}"
-        ),
+        detail=detail,
     )
     return _payload(db)
