@@ -63,6 +63,7 @@ backend/ai_keys/
 frontend/test-results/
 frontend/playwright-report/
 frontend/playwright/.cache/
+backend/uvicorn-e2e.log
 
 
 # electron-builder 临时配置（desktop/scripts/build-flavor.mjs 生成）
