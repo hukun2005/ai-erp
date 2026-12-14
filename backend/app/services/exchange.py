@@ -37,7 +37,7 @@ from ..models import (
     Warehouse,
 )
 from ..scoping import own_scope
-from . import payables, receivables
+from . import field_guard, payables, receivables
 from .importer import (
     PRODUCT_TYPE_LABELS,
     build_error_report,
@@ -407,51 +407,85 @@ def _money(value: Optional[float]) -> float:
     return round(float(value or 0), 2)
 
 
-def build_export(db: Session, start: datetime, end_exclusive: datetime) -> str:
+def build_export(db: Session, start: datetime, end_exclusive: datetime, user: Optional[User] = None) -> str:
     """把主数据、库存与期间单据写成多 Sheet Excel 临时文件，返回文件路径。
 
     用 write_only 工作簿逐行写盘，配合 stream_export 流式下发，避免大单据导出时
     把整个工作簿对象塞进内存。
+
+    导出必须与页面看到的一致：传入 user 时按字段导出权限裁剪成本价、售价、
+    客户电话与信用额度，避免「页面看不到、导出却全量」的越权通道。
     """
     wb = Workbook(write_only=True)
     counts: Dict[str, int] = {}
+    if user is not None:
+        can_cost = field_guard.can_export_field(db, user, "product", "cost_price")
+        can_sale = field_guard.can_export_field(db, user, "product", "sale_price")
+        can_phone = field_guard.can_export_field(db, user, "customer", "phone")
+        can_credit = field_guard.can_export_field(db, user, "customer", "credit_limit")
+    else:
+        can_cost = can_sale = can_phone = can_credit = True
 
     products = db.scalars(select(Product).order_by(Product.sku)).all()
+    product_headers = ["SKU", "名称", "分类", "物料类型", "单位", "规格", "条码"]
+    product_widths = [16, 24, 14, 10, 8, 16, 16]
+    if can_cost:
+        product_headers.append("成本价")
+        product_widths.append(12)
+    if can_sale:
+        product_headers.append("售价")
+        product_widths.append(12)
+    product_headers += ["当前库存", "安全库存", "状态", "创建时间"]
+    product_widths += [12, 12, 8, 18]
+
+    def _product_row(p: Product) -> list:
+        row = [p.sku, p.name, p.category, PRODUCT_TYPE_LABELS.get(p.product_type, p.product_type),
+               p.unit, p.spec, p.barcode]
+        if can_cost:
+            row.append(_money(p.cost_price))
+        if can_sale:
+            row.append(_money(p.sale_price))
+        row += [int(p.stock_qty), int(p.safety_stock), "在售" if p.is_active else "下架", _dt(p.created_at)]
+        return row
+
     counts["商品"] = _write(
         wb,
         "商品主数据",
-        ["SKU", "名称", "分类", "物料类型", "单位", "规格", "条码", "成本价", "售价", "当前库存", "安全库存", "状态", "创建时间"],
-        [
-            [
-                p.sku,
-                p.name,
-                p.category,
-                PRODUCT_TYPE_LABELS.get(p.product_type, p.product_type),
-                p.unit,
-                p.spec,
-                p.barcode,
-                _money(p.cost_price),
-                _money(p.sale_price),
-                int(p.stock_qty),
-                int(p.safety_stock),
-                "在售" if p.is_active else "下架",
-                _dt(p.created_at),
-            ]
-            for p in products
-        ],
-        [16, 24, 14, 10, 8, 16, 16, 12, 12, 12, 12, 8, 18],
+        product_headers,
+        [_product_row(p) for p in products],
+        product_widths,
     )
 
     customers = db.scalars(select(Customer).order_by(Customer.name)).all()
+    customer_headers = ["客户名称", "联系人"]
+    customer_widths = [24, 12]
+    if can_phone:
+        customer_headers.append("电话")
+        customer_widths.append(16)
+    customer_headers += ["邮箱", "地址", "等级"]
+    customer_widths += [24, 30, 8]
+    if can_credit:
+        customer_headers.append("信用额度")
+        customer_widths.append(14)
+    customer_headers += ["负责人", "备注", "创建时间"]
+    customer_widths += [12, 24, 18]
+
+    def _customer_row(c: Customer) -> list:
+        row = [c.name, c.contact]
+        if can_phone:
+            row.append(c.phone)
+        row += [c.email, c.address, c.level]
+        if can_credit:
+            row.append(_money(c.credit_limit))
+        row += [c.owner, c.remark, _dt(c.created_at)]
+        return row
+
     counts["客户"] = _write(
         wb,
         "客户主数据",
-        ["客户名称", "联系人", "电话", "邮箱", "地址", "等级", "信用额度", "负责人", "备注", "创建时间"],
-        [
-            [c.name, c.contact, c.phone, c.email, c.address, c.level, _money(c.credit_limit), c.owner, c.remark, _dt(c.created_at)]
-            for c in customers
-        ],
-        [24, 12, 16, 24, 30, 8, 14, 12, 24, 18],
+        customer_headers,
+        [_customer_row(c) for c in customers],
+        customer_widths,
     )
 
     suppliers = db.scalars(select(Supplier).order_by(Supplier.name)).all()

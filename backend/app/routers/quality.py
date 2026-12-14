@@ -22,6 +22,7 @@ from ..models import (
     NcrDisposition,
     NonConformanceReport,
     QualityInspection,
+    QualityStandard,
     User,
 )
 from ..services import quality as quality_service
@@ -150,6 +151,97 @@ def overview(db: Session = Depends(get_db)):
             for kind in quality_service.KINDS
         },
     }
+
+
+@router.get("/standards", summary="检验标准库（按类型/物料过滤）", dependencies=[Depends(require_perm("quality:view"))])
+def list_standards(
+    kind: str = Query(""),
+    product_id: Optional[int] = Query(None),
+    status: str = Query(""),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    stmt = select(QualityStandard)
+    if kind:
+        stmt = stmt.where(QualityStandard.kind == kind)
+    if product_id is not None:
+        stmt = stmt.where(QualityStandard.product_id == product_id)
+    if status:
+        stmt = stmt.where(QualityStandard.status == status)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(QualityStandard.standard_no, QualityStandard.version.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return {
+        "total": total,
+        "items": [quality_service.serialize_standard(row) for row in rows],
+    }
+
+
+class StandardIn(BaseModel):
+    standard_no: str = Field(default="", max_length=40)
+    name: str = Field(default="", max_length=80)
+    kind: str = Field(default="iqc", max_length=10)
+    product_id: int = 0
+    category: str = Field(default="", max_length=50)
+    inspection_mode: str = Field(default="sample", max_length=10)
+    aql: float = 0
+    sample_level: str = Field(default="", max_length=20)
+    items: List[dict] = Field(default_factory=list)
+    remark: str = ""
+
+
+@router.post("/standards", summary="新建检验标准（自动升版，旧版归档）")
+def create_standard(
+    payload: StandardIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("quality:manage")),
+):
+    row = quality_service.create_standard(db, payload.model_dump(), user)
+    record_change(
+        username=user.username,
+        role=user.role,
+        module="quality",
+        action="新建检验标准",
+        action_type="create",
+        doc_type="quality_standard",
+        doc_id=row.id,
+        doc_no=f"{row.standard_no} v{row.version}",
+        reason=f"{row.kind} / 物料 {row.product_id}",
+        request=request,
+    )
+    return quality_service.serialize_standard(row)
+
+
+@router.post("/standards/{standard_id}/archive", summary="归档检验标准")
+def archive_standard(
+    standard_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("quality:manage")),
+):
+    row = quality_service.archive_standard(db, standard_id, user)
+    record_change(
+        username=user.username,
+        role=user.role,
+        module="quality",
+        action="归档检验标准",
+        action_type="update",
+        doc_type="quality_standard",
+        doc_id=row.id,
+        doc_no=f"{row.standard_no} v{row.version}",
+        reason="归档",
+        request=request,
+    )
+    return quality_service.serialize_standard(row)
+
+
+@router.get("/metrics", summary="质量指标（不良率/返工/报废/CAPA 及时率）", dependencies=[Depends(require_perm("quality:view"))])
+def quality_metrics(days: int = Query(90, ge=1, le=730), db: Session = Depends(get_db)):
+    return quality_service.metrics(db, days)
 
 
 @router.get("/inspections", summary="检验单列表", dependencies=[Depends(require_perm("quality:view"))])

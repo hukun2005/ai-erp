@@ -33,6 +33,7 @@ from .routers import (
     credit_admin,
     dashboard,
     data_exchange,
+    data_scope,
     decision,
     document_center,
     document_links,
@@ -140,6 +141,7 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(data_scope.router)
 app.include_router(products.router)
 app.include_router(units.router)
 app.include_router(vision.router)

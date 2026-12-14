@@ -16,9 +16,10 @@ from ..deps import require_perm
 from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
 from ..permissions import has_permission
 from ..schemas import SalesOrderCreate, SalesOrderUpdate, StatusUpdate
-from ..scoping import apply_owner_scope, ensure_owner, own_scope
+from ..scoping import ensure_owner, own_scope
 from ..services import alerts, approvals
 from ..services import approval_flow, credit_policy
+from ..services import data_scope as data_scope_service
 from ..services import outbound as outbound_service
 from ..services import reservation
 from ..services import sales_orders as sales_service
@@ -43,6 +44,10 @@ def _get_order(db: Session, order_id: int, user: User, action: str = "查看") -
     if not order:
         raise HTTPException(status_code=404, detail="订单不存在")
     ensure_owner(order.created_by, user, action)
+    data_scope_service.ensure(
+        db, user, "sales", action=action,
+        owner=order.created_by, customer_id=order.customer_id,
+    )
     return order
 
 
@@ -68,7 +73,10 @@ def list_orders(
     user: User = Depends(require_perm("sales:view")),
 ):
     stmt = select(SalesOrder).join(Customer)
-    stmt = apply_owner_scope(stmt, SalesOrder.created_by, user)
+    stmt = data_scope_service.apply(
+        db, user, "sales", stmt,
+        owner_col=SalesOrder.created_by, customer_col=SalesOrder.customer_id,
+    )
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(SalesOrder.order_no.like(like), Customer.name.like(like)))

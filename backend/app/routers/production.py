@@ -29,7 +29,9 @@ from ..schemas import (
     ProductionCreate,
     ProductionExpenseIn,
 )
+from ..services import document_link as link_service
 from ..services.product_type import ensure_product_type
+from ..services import quality as quality_service
 from ..services.stock import apply_stock_change, default_warehouse
 from ..utils import gen_order_no
 
@@ -292,6 +294,8 @@ def change_status(
             order.processes.append(ProductionProcess(seq=index, name=name, status="pending"))
         order.status = "released"
         order.released_at = datetime.now()
+        # 来源销售订单时建立「销售订单 → 生产工单」需求关联（同事务提交）
+        link_service.link_production_to_source(db, order, user.username)
         _refresh_cost(order)
 
     elif action == "complete":
@@ -323,6 +327,8 @@ def change_status(
         # 用实际生产成本回写商品单位成本，后续销售毛利按此计算
         if order.quantity > 0 and order.total_cost > 0:
             order.product.cost_price = round(order.total_cost / order.quantity, 2)
+        # 完工自动生成 FQC 成品检验任务（幂等）
+        quality_service.auto_fqc_for_production(db, order, user)
 
     elif action == "cancel":
         if order.status == "completed":
@@ -466,6 +472,8 @@ def scan_process(
     step.remark = payload.remark
     if order.status == "released":
         order.status = "in_progress"
+    # 报工自动触发 IPQC；首道工序同时生成首件检验（幂等，重复扫码不重复建单）
+    quality_service.auto_ipqc_for_process(db, order, step, user)
     db.commit()
     db.refresh(order)
     record(

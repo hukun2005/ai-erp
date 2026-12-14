@@ -402,11 +402,18 @@ def perform_approval(db: Session, doc_type: str, order, user, comment: str = "")
     if level_complete:
         order.approval_approved = level
 
+    completed = level_complete and level >= required
+    if completed:
+        # 审批全部完成：关闭本轮审批快照（旧版本保留，不覆盖历史）
+        from . import approval_snapshot
+
+        approval_snapshot.close(db, doc_type, order.id, "approved")
+
     return {
         "level": level,
         "required": required,
         "level_complete": level_complete,
-        "completed": level_complete and level >= required,
+        "completed": completed,
         "principal": principal,
     }
 

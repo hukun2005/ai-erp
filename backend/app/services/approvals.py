@@ -58,6 +58,18 @@ def log_action(
     )
     db.add(entry)
 
+    # 审批版本快照：提交时冻结流程与业务数据，审批/驳回时关闭对应版本
+    from . import approval_snapshot
+
+    doc_model = approval_snapshot.DOC_MODELS.get(order_type)
+    order = db.get(doc_model, order_id) if doc_model is not None else None
+    if action == "submit":
+        approval_snapshot.capture(db, order_type, order, user)
+    else:
+        approval_snapshot.snapshot_for_action(
+            db, order_type, order_id, action, getattr(order, "status", "") if order else ""
+        )
+
     # 提交审批：给持有该单据审批权限的人（含 admin）发一条站内消息，和飞书并存
     if action == "submit":
         from . import approval_flow, inbox

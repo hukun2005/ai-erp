@@ -761,6 +761,34 @@ class VerificationCode(Base):
 
 
 # ---------------- 订单审批 ----------------
+class ApprovalSnapshot(Base):
+    """审批版本快照：提交时冻结当时的流程配置与业务数据。
+
+    之后管理员修改审批规则、商品价格或单据字段，都不会影响已经发起的审批：
+    审批人看到的仍是提交那一刻的流程与金额，历史决策可以完整复现。
+    """
+
+    __tablename__ = "approval_snapshots"
+    __table_args__ = (
+        UniqueConstraint("order_type", "order_id", "version", name="uq_approval_snapshot"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_type: Mapped[str] = mapped_column(String(20), index=True)
+    order_id: Mapped[int] = mapped_column(Integer, index=True)
+    order_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # in_flight / approved / rejected / superseded / voided
+    status: Mapped[str] = mapped_column(String(20), default="in_flight", index=True)
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    flow: Mapped[str] = mapped_column(Text, default="")  # JSON：各级规则、审批人、会签/或签
+    business: Mapped[str] = mapped_column(Text, default="")  # JSON：单据业务数据快照
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
 class ApprovalLog(Base):
     """订单审批留痕：提交、通过、驳回逐条追加，不覆盖历史。
 
@@ -3791,6 +3819,52 @@ class BusinessFieldPermission(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
+class DataScopeRule(Base):
+    """数据范围规则：按「角色或用户 × 资源」配置可见数据边界。
+
+    scope_type 支持 all（全企业）/own（本人负责）/department（本部门）/
+    warehouse（指定仓库）/customer（指定客户）/supplier（指定供应商）。
+    用户级配置覆盖角色级配置；所有过滤都在后端 SQL 层执行，前端隐藏不构成安全边界。
+    """
+
+    __tablename__ = "data_scope_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "subject_type", "subject", "resource",
+            name="uq_data_scope_rule",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    subject_type: Mapped[str] = mapped_column(String(10), default="role", index=True)  # role / user
+    subject: Mapped[str] = mapped_column(String(50), default="", index=True)
+    resource: Mapped[str] = mapped_column(String(20), default="", index=True)
+    scope_type: Mapped[str] = mapped_column(String(20), default="all", index=True)
+    warehouse_ids: Mapped[str] = mapped_column(String(300), default="")
+    customer_ids: Mapped[str] = mapped_column(String(300), default="")
+    supplier_ids: Mapped[str] = mapped_column(String(300), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class DataScopeChangeLog(Base):
+    """数据范围变更历史：记录操作人、时间、原因与变更前后内容。"""
+
+    __tablename__ = "data_scope_change_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    subject_type: Mapped[str] = mapped_column(String(10), default="")
+    subject: Mapped[str] = mapped_column(String(50), default="", index=True)
+    resource: Mapped[str] = mapped_column(String(20), default="", index=True)
+    before: Mapped[str] = mapped_column(Text, default="")
+    after: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
 class BusinessFieldRegistryVersion(Base):
     """字段注册表版本：同步、启停、权限变更都留痕，便于回溯。"""
 
@@ -4131,6 +4205,36 @@ class ConsistencyIssue(Base):
     last_check_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
 
 # ---------------- 阶段三：企业质量管理 QMS ----------------
+class QualityStandard(Base):
+    """检验标准库：按检验类型 + 物料（0 表示通用）维护，版本只追加不覆盖。
+
+    历史检验单保存 standard_id / standard_version 与检验项目快照，标准升版后
+    仍能还原当时依据的判定准则。
+    """
+
+    __tablename__ = "quality_standards"
+    __table_args__ = (
+        UniqueConstraint("standard_no", "version", name="uq_quality_standard_version"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    standard_no: Mapped[str] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    kind: Mapped[str] = mapped_column(String(10), default="iqc", index=True)  # iqc/ipqc/fqc/oqc
+    product_id: Mapped[int] = mapped_column(Integer, default=0, index=True)  # 0=通用标准
+    category: Mapped[str] = mapped_column(String(50), default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/archived
+    inspection_mode: Mapped[str] = mapped_column(String(10), default="sample")
+    aql: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_level: Mapped[str] = mapped_column(String(20), default="")
+    items: Mapped[str] = mapped_column(Text, default="")  # JSON：[{item_name, standard, method, defect_type}]
+    remark: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
 class QualityInspection(Base):
     """质量检验单：IQC 来料 / IPQC 过程 / FQC 成品 / OQC 出货统一建模。
 
@@ -4160,6 +4264,11 @@ class QualityInspection(Base):
     qualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
     unqualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
     standard: Mapped[str] = mapped_column(String(200), default="")
+    # 检验标准快照：记录当时采用的检验标准与版本，标准改版不回溯历史检验记录
+    standard_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    standard_version: Mapped[int] = mapped_column(Integer, default=0)
+    aql: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_level: Mapped[str] = mapped_column(String(20), default="")
     # pending/pass/fail/partial；release_status 控制这批货能不能用
     result: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     release_status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/released/held/rejected/waived
