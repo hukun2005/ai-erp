@@ -345,6 +345,26 @@ def _ensure_unit_columns(conn, tables: Set[str]) -> None:
                 conn.execute(text(f"ALTER TABLE inbound_items ADD COLUMN {name} {ddl}"))
 
 
+def _ensure_consistency_columns(conn, tables: Set[str]) -> None:
+    """一致性异步任务进度列：老库升级只补列，历史检测记录进度按 100 处理。"""
+    columns = _columns(conn, tables, "consistency_checks")
+    if not columns:
+        return
+    for name, ddl in (
+        ("progress", "INTEGER DEFAULT 0"),
+        ("retry_count", "INTEGER DEFAULT 0"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE consistency_checks ADD COLUMN {name} {ddl}"))
+    if "progress" not in columns:
+        conn.execute(
+            text(
+                "UPDATE consistency_checks SET progress = 100 "
+                "WHERE status IN ('completed','failed')"
+            )
+        )
+
+
 def _ensure_quality_columns(conn, tables: Set[str]) -> None:
     """质量检验标准快照列：老库升级只补列，历史检验单保持原值（版本 0）。"""
     columns = _columns(conn, tables, "quality_inspections")
@@ -470,6 +490,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_audit_columns(conn, tables)
         _ensure_audit_triggers(conn, tables, target.dialect.name)
         _ensure_unit_columns(conn, tables)
+        _ensure_consistency_columns(conn, tables)
         _ensure_quality_columns(conn, tables)
         if "users" not in tables:
             return

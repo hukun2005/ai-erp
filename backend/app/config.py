@@ -126,6 +126,8 @@ class Settings:
     AUTOMATION_INTERVAL_MINUTES: int = int(os.getenv("AUTOMATION_INTERVAL_MINUTES", "10"))
     # 审批超时巡检周期（分钟）：扫描待审批单据，按超时规则提醒或升级
     APPROVAL_SLA_SCAN_MINUTES: int = int(os.getenv("APPROVAL_SLA_SCAN_MINUTES", "15"))
+    # 数据一致性定时全量检测：0 表示关闭（默认关闭，避免小库无谓开销；生产可按需开启）
+    CONSISTENCY_SCAN_MINUTES: int = int(os.getenv("CONSISTENCY_SCAN_MINUTES", "0"))
 
     # ---- AI 自动工作中心：持久化任务引擎 ----
     AUTONOMOUS_ENABLED: bool = os.getenv("AUTONOMOUS_ENABLED", "1") not in ("0", "false", "False", "")

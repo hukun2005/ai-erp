@@ -176,6 +176,18 @@ def _autonomous_tick(db) -> None:
         )
 
 
+def _consistency_scan(db) -> None:
+    """定时全量一致性检测：复用异步任务，重复触发由 active_check 去重。"""
+    from .services import consistency
+
+    result = consistency.start_async_check(db, "all", "", username="scheduler")
+    logger.info(
+        "一致性定时检测：任务 %s（复用=%s）",
+        result["check"]["id"],
+        result["reused"],
+    )
+
+
 def build_scheduler() -> Scheduler:
     """装配默认任务；周期都来自配置，部署时可改 .env 调整。"""
     scheduler = Scheduler()
@@ -192,6 +204,8 @@ def build_scheduler() -> Scheduler:
         scheduler.every(
             "数据自动备份", max(settings.BACKUP_AUTO_INTERVAL_HOURS, 1) * 60, _auto_backup
         )
+    if settings.CONSISTENCY_SCAN_MINUTES > 0:
+        scheduler.every("一致性定时检测", settings.CONSISTENCY_SCAN_MINUTES, _consistency_scan)
     return scheduler
 
 
