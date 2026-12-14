@@ -12,6 +12,7 @@ from ..deps import require_perm
 from ..models import Customer, Product, Quotation, QuotationItem, SalesOrder, SalesOrderItem, User
 from ..schemas import QuotationCreate, QuotationStatus, QuotationUpdate
 from ..scoping import apply_owner_scope
+from ..services import document_link as link_service
 from ..utils import gen_order_no
 
 router = APIRouter(prefix="/api/quotations", tags=["销售报价"])
@@ -251,6 +252,7 @@ def convert_to_order(
     db.flush()
     quote.status = "converted"
     quote.converted_order_id = order.id
+    link_service.link_quotation_to_order(db, quote, order, user.username)
     db.commit()
     db.refresh(quote)
     record(

@@ -13,6 +13,7 @@ from ..models import Product, PurchaseOrder, PurchaseOrderItem, PurchaseRequisit
 from ..permissions import has_permission
 from ..schemas import RequisitionAction, RequisitionConvert, RequisitionCreate, RequisitionUpdate
 from ..services import approval_flow, approvals
+from ..services import document_link as link_service
 from ..utils import gen_order_no
 
 router = APIRouter(prefix="/api/purchase-requisitions", tags=["采购申请"])
@@ -287,6 +288,7 @@ def convert_to_order(
     db.flush()
     req.status = "converted"
     req.converted_order_id = order.id
+    link_service.link_requisition_to_order(db, req, order, user.username)
     db.commit()
     db.refresh(req)
     record(

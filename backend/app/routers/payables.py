@@ -15,9 +15,10 @@ from sqlalchemy.orm import Session
 from ..audit import record
 from ..database import get_db
 from ..deps import require_perm
-from ..models import Supplier, SupplierPayment, SupplierStatement, User
+from ..models import PurchaseOrder, Supplier, SupplierPayment, SupplierStatement, User
 from ..schemas import SupplierPaymentCreate, SupplierPaymentMatchRequest, SupplierStatementCreate
 from ..services import approval_flow, approvals, payables, reconciliation
+from ..services import document_link as link_service
 from ..services.importer import XLSX_MEDIA_TYPE
 
 router = APIRouter(prefix="/api", tags=["应付与对账"])
@@ -175,6 +176,13 @@ def create_payment(
 
     db.add(payment)
     db.flush()
+    # 核销即建立「采购订单 → 付款单」结算关联，多笔付款按核销金额累计
+    for allocation in payment.allocations:
+        order = db.get(PurchaseOrder, allocation.order_id)
+        if order is not None:
+            link_service.link_payment_allocation(
+                db, payment, order, allocation.amount, user.username
+            )
     if pending:
         payment.approval_required = approval_flow.required_levels(
             db, "supplier_payment", payment.amount,
@@ -217,6 +225,10 @@ def void_payment(
         raise HTTPException(status_code=400, detail="该付款单已作废")
     payment.status = "voided"
     payment.void_reason = reason or "未填写原因"
+    link_service.reverse_links_for(
+        db, doc_type="supplier_payment", doc_id=payment.id, side="target",
+        reason=payment.void_reason, username=user.username,
+    )
     db.commit()
     record(
         username=user.username,

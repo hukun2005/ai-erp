@@ -22,6 +22,7 @@ from ..models import Invoice, User
 from ..schemas import InvoiceAction, InvoiceCreate, InvoiceOut, InvoiceUpdate
 from ..services import importer
 from ..services import invoice_matching
+from ..services import document_link as link_service
 from ..services.docx_render import doc_to_bytes, docx_response, money
 
 router = APIRouter(prefix="/api/invoices", tags=["发票管理"])
@@ -110,13 +111,21 @@ def create_invoice(
     data["issue_date"] = payload.issue_date or datetime.now()
     inv = Invoice(**data, created_by=user.username)
     db.add(inv)
+    db.flush()
+    # 开票即按「关联单据号」挂到销售/采购订单，后续可正反向追溯
+    link_service.link_invoice_to_order(db, inv, user.username)
     db.commit()
     db.refresh(inv)
     return _payload(inv)
 
 
 @router.put("/{invoice_id}", dependencies=[Depends(require_perm("invoice:manage"))])
-def update_invoice(invoice_id: int, payload: InvoiceUpdate, db: Session = Depends(get_db)):
+def update_invoice(
+    invoice_id: int,
+    payload: InvoiceUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     inv = db.get(Invoice, invoice_id)
     if not inv:
         raise HTTPException(status_code=404, detail="发票不存在")
@@ -131,13 +140,20 @@ def update_invoice(invoice_id: int, payload: InvoiceUpdate, db: Session = Depend
             raise HTTPException(status_code=400, detail="发票号码已存在")
     for key, value in data.items():
         setattr(inv, key, value)
+    # 关联单据号/金额变化后同步开票关联（同一发票只保留一条有效关联）
+    link_service.link_invoice_to_order(db, inv, user.username)
     db.commit()
     db.refresh(inv)
     return _payload(inv)
 
 
 @router.post("/{invoice_id}/status", dependencies=[Depends(require_perm("invoice:manage"))])
-def change_status(invoice_id: int, payload: InvoiceAction, db: Session = Depends(get_db)):
+def change_status(
+    invoice_id: int,
+    payload: InvoiceAction,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     inv = db.get(Invoice, invoice_id)
     if not inv:
         raise HTTPException(status_code=404, detail="发票不存在")
@@ -145,6 +161,11 @@ def change_status(invoice_id: int, payload: InvoiceAction, db: Session = Depends
         inv.status = "issued"
     elif payload.action == "void":
         inv.status = "voided"
+        # 作废发票：撤销开票关联但保留记录，业务链仍可看到「曾关联、已撤销」
+        link_service.reverse_links_for(
+            db, doc_type="invoice", doc_id=inv.id, side="target",
+            reason="发票作废", username=user.username,
+        )
     elif payload.action == "certify":
         inv.certified = True
         inv.certified_at = datetime.now()
@@ -154,10 +175,18 @@ def change_status(invoice_id: int, payload: InvoiceAction, db: Session = Depends
 
 
 @router.delete("/{invoice_id}", dependencies=[Depends(require_perm("invoice:manage"))])
-def delete_invoice(invoice_id: int, db: Session = Depends(get_db)):
+def delete_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     inv = db.get(Invoice, invoice_id)
     if not inv:
         raise HTTPException(status_code=404, detail="发票不存在")
+    link_service.reverse_links_for(
+        db, doc_type="invoice", doc_id=inv.id, side="target",
+        reason="发票删除", username=user.username,
+    )
     db.delete(inv)
     db.commit()
     return {"ok": True}
