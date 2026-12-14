@@ -1,14 +1,18 @@
 """待审批单据列表与审批轨迹查询（支持任意单据类型）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..audit import record
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import get_current_user, require_perm
 from ..models import User
 from ..permissions import has_permission
-from ..services import approval_flow, approval_sla, approvals
+from ..services import approval_flow, approval_sla, approval_snapshot, approvals
 
 router = APIRouter(prefix="/api/approvals", tags=["订单审批"])
 
@@ -56,6 +60,113 @@ def list_pending(
         "stats": stats,
         "items": items[start : start + page_size],
     }
+
+
+@router.get("/{order_type}/{order_id}/snapshots", summary="审批版本快照历史")
+def list_snapshots(
+    order_type: str,
+    order_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if order_type not in approval_snapshot.DOC_MODELS:
+        raise HTTPException(status_code=400, detail="单据类型不支持")
+    if not _can_approve(user, order_type) and not approval_flow.is_delegatee(
+        db, order_type, user.username
+    ):
+        raise HTTPException(status_code=403, detail="当前角色无此单据的审批权限")
+    rows = approval_snapshot.history(db, order_type, order_id)
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                "id": row.id,
+                "version": row.version,
+                "status": row.status,
+                "amount": row.amount,
+                "reason": row.reason,
+                "flow": json.loads(row.flow or "{}"),
+                "business": json.loads(row.business or "{}"),
+                "created_by": row.created_by,
+                "created_at": row.created_at,
+                "closed_at": row.closed_at,
+            }
+            for row in rows
+        ],
+    }
+
+
+class ChangeImpactRequest(BaseModel):
+    changes: dict = Field(default_factory=dict, description="拟修改字段：{字段: 新值}")
+
+
+@router.post("/{order_type}/{order_id}/change-impact", summary="关键变更是否触发重新审批")
+def change_impact(
+    order_type: str,
+    order_id: int,
+    payload: ChangeImpactRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("approval:manage")),
+):
+    if order_type not in approval_snapshot.DOC_MODELS:
+        raise HTTPException(status_code=400, detail="单据类型不支持")
+    snapshot = approval_snapshot.latest(db, order_type, order_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="该单据没有审批快照，无需重新审批判定")
+    reasons = approval_snapshot.critical_changes(order_type, snapshot, payload.changes)
+    return {
+        "required": bool(reasons),
+        "reasons": reasons,
+        "snapshot_version": snapshot.version,
+        "critical_fields": list(approval_snapshot.CRITICAL_FIELDS.get(order_type, ())),
+    }
+
+
+class ReopenRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/{order_type}/{order_id}/reopen", summary="关键变更后重新进入审批")
+def reopen_for_approval(
+    order_type: str,
+    order_id: int,
+    payload: ReopenRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("approval:manage")),
+):
+    """把已审批通过的单据重新挂起审批：旧快照置 superseded，新版本重新冻结流程。"""
+    if order_type not in approval_snapshot.DOC_MODELS:
+        raise HTTPException(status_code=400, detail="单据类型不支持")
+    model = approval_snapshot.DOC_MODELS[order_type]
+    order = db.get(model, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="单据不存在")
+    if getattr(order, "status", "") not in approval_snapshot.FINAL_STATUSES:
+        raise HTTPException(status_code=400, detail="只有已审批通过的单据才需要重新审批")
+
+    approval_snapshot.close(db, order_type, order_id, "superseded")
+    order.status = "pending"
+    order.approval_approved = 0
+    amount = approval_snapshot._amount(order)
+    order.approval_required = approval_flow.required_levels(
+        db, order_type, amount, approval_flow.context_for(db, order_type, order)
+    )
+    approvals.log_action(db, order_type, order_id, "submit", user, payload.reason)
+    # log_action 已写入新版本快照，这里补记重审原因（同一行，不重复建版本）
+    snapshot = approval_snapshot.latest(db, order_type, order_id)
+    if snapshot is not None:
+        snapshot.reason = f"reapproval:{payload.reason}"
+    db.commit()
+    record(
+        username=user.username,
+        role=user.role,
+        action="重新发起审批",
+        resource=f"{approval_flow.DOC_LABELS.get(order_type, order_type)} {order_id}",
+        detail=payload.reason,
+        request=request,
+    )
+    return {"ok": True, "status": order.status, "required_levels": order.approval_required}
 
 
 @router.get("/{order_type}/{order_id}/logs", summary="单据审批轨迹")
