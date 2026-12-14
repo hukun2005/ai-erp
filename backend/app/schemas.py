@@ -288,6 +288,8 @@ class ProductOut(ORMBase):
 
 class SystemSettingIn(BaseModel):
     cost_method: Literal["moving_average", "fifo"] = "moving_average"
+    # 不传则保持现有出库策略，避免旧客户端保存成本方式时把 OQC 策略重置
+    oqc_enforce_mode: Optional[Literal["off", "inspected", "passed"]] = None
 
 
 class SystemSettingOut(BaseModel):

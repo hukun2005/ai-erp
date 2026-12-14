@@ -360,6 +360,52 @@ def submit_inspection(
     return result
 
 
+class WaiveIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=200, description="质量放行原因，必填并写入审计")
+
+
+@router.post("/inspections/{inspection_id}/waive", summary="质量授权放行（OQC 例外放行）")
+def waive_inspection(
+    inspection_id: int,
+    payload: WaiveIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("quality:approve")),
+):
+    """OQC 不合格或特殊情况下的授权放行：必须由具备 quality:approve 的角色操作并填写原因。
+
+    放行只改变检验单 release_status，不动库存；出库仍走正常发货流程，
+    服务端 OQC 策略会把 waived 视为可放行，并留下审计记录。
+    """
+    row = db.get(QualityInspection, inspection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="检验单不存在")
+    if row.kind != "oqc":
+        raise HTTPException(status_code=400, detail="只有 OQC 出货检验可以执行质量放行")
+    if row.release_status == "waived":
+        raise HTTPException(status_code=400, detail="该检验单已放行，无需重复操作")
+    before = {"release_status": row.release_status, "result": row.result}
+    row.release_status = "waived"
+    row.exempt_reason = payload.reason.strip()
+    db.commit()
+    db.refresh(row)
+    record_change(
+        username=user.username,
+        role=user.role,
+        module="quality",
+        action="质量授权放行",
+        action_type="approve",
+        doc_type="quality_inspection",
+        doc_id=row.id,
+        doc_no=row.inspection_no,
+        before=before,
+        after={"release_status": row.release_status, "result": row.result},
+        reason=payload.reason.strip(),
+        request=request,
+    )
+    return quality_service.serialize_inspection(row)
+
+
 @router.get("/ncrs", summary="不合格品列表", dependencies=[Depends(require_perm("quality:view"))])
 def list_ncrs(
     status: str = Query(""),

@@ -116,6 +116,8 @@ class SystemSetting(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     cost_method: Mapped[str] = mapped_column(String(20), default="moving_average")  # moving_average / fifo
+    # OQC 出库质量控制策略：off（默认兼容旧行为）/ inspected（须已检验且非不合格）/ passed（须合格或授权放行）
+    oqc_enforce_mode: Mapped[str] = mapped_column(String(20), default="off")
     updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 

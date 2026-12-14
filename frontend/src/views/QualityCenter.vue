@@ -477,6 +477,32 @@ async function queryBatchTrace() {
   }
 }
 
+// ── OQC 质量放行 ─────────────────────────────────────────
+const waiveVisible = ref(false)
+const waiving = ref(false)
+const waiveForm = reactive({ id: null, inspection_no: '', reason: '' })
+
+function openWaive(row) {
+  Object.assign(waiveForm, { id: row.id, inspection_no: row.inspection_no, reason: '' })
+  waiveVisible.value = true
+}
+
+async function submitWaive() {
+  if (!waiveForm.reason.trim()) {
+    ElMessage.warning('质量放行必须填写原因，并会写入审计日志')
+    return
+  }
+  waiving.value = true
+  try {
+    await qualityApi.waiveInspection(waiveForm.id, waiveForm.reason.trim())
+    ElMessage.success('已授权质量放行')
+    waiveVisible.value = false
+    await loadInspections()
+  } finally {
+    waiving.value = false
+  }
+}
+
 onMounted(() => {
   loadOverview()
   loadInspections()
@@ -599,7 +625,7 @@ onMounted(() => {
             <el-table-column label="检验时间" width="160">
               <template #default="{ row }">{{ fmtTime(row.inspected_at) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="100" fixed="right">
+            <el-table-column label="操作" width="150" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="row.result === 'pending'"
@@ -610,7 +636,17 @@ onMounted(() => {
                 >
                   登记结果
                 </el-button>
-                <span v-else class="muted">已登记</span>
+                <el-button
+                  v-if="row.kind === 'oqc' && row.release_status !== 'waived'"
+                  v-perm="'quality:approve'"
+                  link
+                  type="warning"
+                  @click="openWaive(row)"
+                >
+                  质量放行
+                </el-button>
+                <span v-if="row.result !== 'pending' && row.release_status === 'waived'" class="muted">已放行</span>
+                <span v-else-if="row.result !== 'pending' && row.kind !== 'oqc'" class="muted">已登记</span>
               </template>
             </el-table-column>
           </el-table>
@@ -943,6 +979,32 @@ onMounted(() => {
       </el-tabs>
     </div>
 
+    <!-- 质量授权放行 -->
+    <el-dialog v-model="waiveVisible" title="质量授权放行" width="520px">
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        title="放行仅适用于特殊情况；必须填写原因，操作人与时间写入审计日志"
+        class="waive-tip"
+      />
+      <el-form label-width="100px">
+        <el-form-item label="检验单号">{{ waiveForm.inspection_no }}</el-form-item>
+        <el-form-item label="放行原因" required>
+          <el-input
+            v-model="waiveForm.reason"
+            type="textarea"
+            :rows="3"
+            placeholder="说明为何允许例外放行、风险控制措施与责任人"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="waiveVisible = false">取消</el-button>
+        <el-button type="warning" :loading="waiving" @click="submitWaive">确认放行</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 检验结果登记 -->
     <el-dialog v-model="submitVisible" title="登记检验结果" width="560px">
       <el-form label-width="100px">
@@ -1209,6 +1271,10 @@ onMounted(() => {
 .muted {
   color: var(--text-muted);
   font-size: 12.5px;
+}
+
+.waive-tip {
+  margin-bottom: 14px;
 }
 
 @media (max-width: 1100px) {

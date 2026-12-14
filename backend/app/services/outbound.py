@@ -15,8 +15,16 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Customer, OutboundItem, OutboundOrder, Product, SalesOrder, SalesOrderItem
-from . import document_link, reservation
+from ..models import (
+    Customer,
+    OutboundItem,
+    OutboundOrder,
+    Product,
+    QualityInspection,
+    SalesOrder,
+    SalesOrderItem,
+)
+from . import document_link, reservation, settings_service
 from .stock import apply_stock_change, compute_cogs, deduct_stock, resolve_target
 
 STATUS_TEXT = {
@@ -211,6 +219,60 @@ def _gen_outbound_no(db: Session) -> str:
     return f"{head}{max_seq + 1:04d}"
 
 
+def _oqc_block_reason(db: Session, outbound: OutboundOrder, mode: str) -> Optional[str]:
+    """按 OQC 出库策略判断是否拦截发货；返回 None 表示放行。
+
+    - inspected：必须有 OQC 检验结果（非待检），且不得为不合格/冻结，除非已授权放行；
+    - passed：必须 OQC 合格或授权放行。
+    普通员工即使在前端禁用按钮也无法绕过，拦截发生在服务端确认发货时。
+    """
+    if mode == "off":
+        return None
+    rows = db.scalars(
+        select(QualityInspection)
+        .where(QualityInspection.kind == "oqc")
+        .where(QualityInspection.source_type == "outbound")
+        .where(QualityInspection.source_id == outbound.id)
+    ).all()
+    by_product: Dict[int, List[QualityInspection]] = {}
+    for row in rows:
+        by_product.setdefault(int(row.product_id), []).append(row)
+
+    problems: List[str] = []
+    for item in outbound.items:
+        inspections = by_product.get(int(item.product_id), [])
+        if not inspections:
+            problems.append(f"商品 {item.product_id} 尚无 OQC 检验")
+            continue
+        released = any(
+            (row.result == "pass" and row.release_status not in ("held", "rejected"))
+            or row.release_status == "waived"
+            for row in inspections
+        )
+        if mode == "passed":
+            if not released:
+                problems.append(f"商品 {item.product_id} OQC 未合格或未授权放行")
+            continue
+        if released:
+            # 已合格或已授权放行，不再要求其他未完成检验
+            continue
+        inspected = any(row.result != "pending" for row in inspections)
+        blocked = any(
+            row.result == "fail" or row.release_status in ("held", "rejected")
+            for row in inspections
+        )
+        if not inspected:
+            problems.append(f"商品 {item.product_id} OQC 尚未完成检验")
+        elif blocked:
+            problems.append(f"商品 {item.product_id} OQC 不合格且未授权放行")
+    if problems:
+        return (
+            "OQC 出库质量控制拦截：" + "；".join(problems)
+            + "。请完成 OQC 检验或由质量负责人授权放行后重试。"
+        )
+    return None
+
+
 def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     """确认发货：逐行扣库存并写流水。库存不足时整单失败，不会出现半单。"""
     if outbound.status != "draft":
@@ -230,7 +292,17 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     # 出库前自动生成 OQC 出货检验任务（幂等；检验结论不阻断发货，异常由 NCR 闭环）
     from . import quality as quality_service
 
-    quality_service.auto_oqc_for_outbound(db, outbound, user)
+    created = quality_service.auto_oqc_for_outbound(db, outbound, user)
+
+    # 企业可开启 OQC 强制出库控制：未检验/不合格禁止出库；默认 off 保持旧行为
+    mode = settings_service.effective_oqc_mode(db)
+    if mode != "off":
+        if created:
+            # 先把刚创建的检验任务落库，质检完成后再重试发货，避免任务随拦截回滚丢失
+            db.commit()
+        block_reason = _oqc_block_reason(db, outbound, mode)
+        if block_reason:
+            raise HTTPException(status_code=409, detail=block_reason)
 
     for item in outbound.items:
         product = products[item.product_id]
