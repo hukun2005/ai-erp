@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
@@ -27,6 +28,7 @@ from ..models import (
     PurchaseReturnItem,
     QualityInspection,
     QualityInspectionItem,
+    QualityStandard,
     StockBalance,
     StockLog,
     Supplier,
@@ -152,6 +154,19 @@ def create_inspection(db: Session, data: dict, user, commit: bool = True) -> Qua
         if not has_permission(user.role, "quality:approve"):
             raise HTTPException(status_code=403, detail="免检需要质量审批权限")
 
+    # 检验标准库：未显式指定标准/检验项时，套用该类型 + 物料的最新启用版本
+    standard_row = latest_standard(db, kind, product.id)
+    standard_text = (data.get("standard") or "").strip()[:200]
+    items_payload = list(data.get("items") or [])
+    if standard_row is not None:
+        if not standard_text:
+            standard_text = f"{standard_row.name or standard_row.standard_no} v{standard_row.version}"
+        if not items_payload:
+            try:
+                items_payload = json.loads(standard_row.items or "[]")
+            except ValueError:
+                items_payload = []
+
     inspection = QualityInspection(
         inspection_no=_inspection_no(db),
         kind=kind,
@@ -171,7 +186,13 @@ def create_inspection(db: Session, data: dict, user, commit: bool = True) -> Qua
         sample_qty=float(data.get("sample_qty") or 0),
         qualified_qty=float(data.get("qualified_qty") or 0),
         unqualified_qty=float(data.get("unqualified_qty") or 0),
-        standard=(data.get("standard") or "").strip()[:200],
+        standard=standard_text,
+        standard_id=standard_row.id if standard_row is not None else None,
+        standard_version=standard_row.version if standard_row is not None else 0,
+        aql=float(standard_row.aql or 0) if standard_row is not None else float(data.get("aql") or 0),
+        sample_level=(
+            standard_row.sample_level if standard_row is not None else (data.get("sample_level") or "")
+        )[:20],
         result="pending",
         release_status="pending",
         inspector=(data.get("inspector") or "").strip()[:50],
@@ -187,7 +208,7 @@ def create_inspection(db: Session, data: dict, user, commit: bool = True) -> Qua
     db.add(inspection)
     db.flush()
 
-    for seq, item in enumerate(data.get("items") or [], start=1):
+    for seq, item in enumerate(items_payload, start=1):
         qualified = float(item.get("qualified_qty") or 0)
         unqualified = float(item.get("unqualified_qty") or 0)
         db.add(
@@ -739,6 +760,307 @@ def auto_iqc_for_inbound(db: Session, inbound, user) -> List[QualityInspection]:
     return created
 
 
+# ---------------- 检验标准库（版本化） ----------------
+def latest_standard(db: Session, kind: str, product_id: int) -> Optional[QualityStandard]:
+    """取该检验类型下物料专属标准；没有专属时退回通用标准（product_id=0）。"""
+    return db.scalar(
+        select(QualityStandard)
+        .where(QualityStandard.kind == kind)
+        .where(QualityStandard.status == "active")
+        .where(QualityStandard.product_id.in_([int(product_id or 0), 0]))
+        .order_by(QualityStandard.product_id.desc(), QualityStandard.version.desc())
+        .limit(1)
+    )
+
+
+def create_standard(db: Session, data: dict, user) -> QualityStandard:
+    kind = (data.get("kind") or "iqc").strip().lower()
+    if kind not in KINDS:
+        raise HTTPException(status_code=400, detail=f"检验类型只能是 {', '.join(KINDS)}")
+    mode = (data.get("inspection_mode") or "sample").strip().lower()
+    if mode not in MODES:
+        raise HTTPException(status_code=400, detail=f"检验方式只能是 {', '.join(MODES)}")
+    product_id = int(data.get("product_id") or 0)
+    standard_no = (data.get("standard_no") or "").strip()[:40] or f"QS-{kind.upper()}-{product_id or 'G'}"
+    previous = db.scalar(
+        select(func.max(QualityStandard.version))
+        .where(QualityStandard.standard_no == standard_no)
+    )
+    version = int(previous or 0) + 1
+    # 旧版本归档但不删除，历史检验记录仍能指回当时的版本
+    for row in db.scalars(
+        select(QualityStandard)
+        .where(QualityStandard.standard_no == standard_no)
+        .where(QualityStandard.status == "active")
+    ).all():
+        row.status = "archived"
+        row.archived_at = _now()
+    items = data.get("items") or []
+    standard = QualityStandard(
+        standard_no=standard_no,
+        name=(data.get("name") or "").strip()[:80],
+        kind=kind,
+        product_id=product_id,
+        category=(data.get("category") or "").strip()[:50],
+        version=version,
+        status="active",
+        inspection_mode=mode,
+        aql=float(data.get("aql") or 0),
+        sample_level=(data.get("sample_level") or "")[:20],
+        items=json.dumps(items, ensure_ascii=False),
+        remark=(data.get("remark") or "").strip(),
+        created_by=user.username,
+    )
+    db.add(standard)
+    db.commit()
+    db.refresh(standard)
+    return standard
+
+
+def archive_standard(db: Session, standard_id: int, user) -> QualityStandard:
+    row = db.get(QualityStandard, standard_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="检验标准不存在")
+    if row.status == "archived":
+        return row
+    row.status = "archived"
+    row.archived_at = _now()
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def serialize_standard(row: QualityStandard) -> dict:
+    try:
+        items = json.loads(row.items or "[]")
+    except ValueError:
+        items = []
+    return {
+        "id": row.id,
+        "standard_no": row.standard_no,
+        "name": row.name,
+        "kind": row.kind,
+        "product_id": row.product_id,
+        "category": row.category,
+        "version": row.version,
+        "status": row.status,
+        "inspection_mode": row.inspection_mode,
+        "aql": row.aql,
+        "sample_level": row.sample_level,
+        "items": items,
+        "remark": row.remark,
+        "created_by": row.created_by,
+        "created_at": row.created_at,
+        "archived_at": row.archived_at,
+    }
+
+
+# ---------------- 业务事件自动触发检验（幂等） ----------------
+def _auto_inspection(
+    db: Session,
+    user,
+    *,
+    kind: str,
+    source_type: str,
+    source_id: int,
+    source_no: str,
+    product_id: int,
+    received_qty: float,
+    batch_no: str = "",
+    process_name: str = "",
+    **extra,
+) -> Optional[QualityInspection]:
+    """同一业务事件重复触发不会重复建检验单（来源 + 物料 + 批次 + 工序唯一）。"""
+    if received_qty <= 0:
+        return None
+    stmt = (
+        select(QualityInspection.id)
+        .where(QualityInspection.kind == kind)
+        .where(QualityInspection.source_type == source_type)
+        .where(QualityInspection.source_id == int(source_id))
+        .where(QualityInspection.product_id == int(product_id))
+        .where(QualityInspection.batch_no == (batch_no or ""))
+    )
+    if process_name:
+        stmt = stmt.where(QualityInspection.process_name == process_name)
+    if db.scalar(stmt):
+        return None
+    return create_inspection(
+        db,
+        {
+            "kind": kind,
+            "source_type": source_type,
+            "source_id": source_id,
+            "source_no": source_no,
+            "product_id": product_id,
+            "batch_no": batch_no or "",
+            "process_name": process_name,
+            "received_qty": received_qty,
+            "sample_qty": received_qty,
+            "inspector": getattr(user, "username", ""),
+            **extra,
+        },
+        user,
+        commit=False,
+    )
+
+
+def auto_ipqc_for_process(db: Session, order, process, user) -> List[QualityInspection]:
+    """工序报工触发 IPQC；首道工序同时生成首件检验任务。"""
+    created: List[QualityInspection] = []
+    row = _auto_inspection(
+        db, user,
+        kind="ipqc", source_type="production_order", source_id=order.id,
+        source_no=getattr(order, "order_no", ""),
+        product_id=order.product_id,
+        received_qty=float(getattr(order, "quantity", 0) or 0),
+        batch_no=getattr(order, "batch_no", "") or "",
+        process_name=getattr(process, "name", "") or "",
+        warehouse_id=getattr(order, "warehouse_id", None),
+    )
+    if row is not None:
+        created.append(row)
+    if int(getattr(process, "seq", 0) or 0) == 1:
+        first = _auto_inspection(
+            db, user,
+            kind="ipqc", source_type="production_order", source_id=order.id,
+            source_no=getattr(order, "order_no", ""),
+            product_id=order.product_id,
+            received_qty=float(getattr(order, "quantity", 0) or 0),
+            batch_no=getattr(order, "batch_no", "") or "",
+            process_name="首件检验",
+            warehouse_id=getattr(order, "warehouse_id", None),
+        )
+        if first is not None:
+            created.append(first)
+    return created
+
+
+def auto_fqc_for_production(db: Session, order, user) -> Optional[QualityInspection]:
+    """生产工单完工触发 FQC 成品检验。"""
+    return _auto_inspection(
+        db, user,
+        kind="fqc", source_type="production_order", source_id=order.id,
+        source_no=getattr(order, "order_no", ""),
+        product_id=order.product_id,
+        received_qty=float(getattr(order, "quantity", 0) or 0),
+        batch_no=getattr(order, "batch_no", "") or "",
+        process_name="完工检验",
+        warehouse_id=getattr(order, "warehouse_id", None),
+    )
+
+
+def auto_oqc_for_outbound(db: Session, outbound, user) -> List[QualityInspection]:
+    """销售出库确认前触发 OQC 出货检验（按明细行 + 批次幂等）。"""
+    created: List[QualityInspection] = []
+    for item in getattr(outbound, "items", None) or []:
+        row = _auto_inspection(
+            db, user,
+            kind="oqc", source_type="outbound", source_id=outbound.id,
+            source_no=getattr(outbound, "outbound_no", ""),
+            product_id=item.product_id,
+            received_qty=float(item.quantity or 0),
+            batch_no=getattr(item, "batch_no", "") or "",
+            warehouse_id=getattr(outbound, "warehouse_id", None),
+            customer_id=getattr(outbound, "customer_id", None),
+        )
+        if row is not None:
+            created.append(row)
+    return created
+
+
+# ---------------- 质量指标（全部来自真实检验/NCR/CAPA 记录） ----------------
+def metrics(db: Session, days: int = 90) -> dict:
+    start = _now() - timedelta(days=max(int(days or 90), 1))
+    kind_rows = db.execute(
+        select(
+            QualityInspection.kind,
+            func.count(QualityInspection.id),
+            func.coalesce(func.sum(QualityInspection.received_qty), 0),
+            func.coalesce(func.sum(QualityInspection.unqualified_qty), 0),
+        )
+        .where(QualityInspection.created_at >= start)
+        .group_by(QualityInspection.kind)
+    ).all()
+    by_kind = []
+    total_received = 0.0
+    total_unqualified = 0.0
+    for kind, count, received, unqualified in kind_rows:
+        received = float(received or 0)
+        unqualified = float(unqualified or 0)
+        total_received += received
+        total_unqualified += unqualified
+        by_kind.append({
+            "kind": kind,
+            "inspections": int(count or 0),
+            "received_qty": round(received, 2),
+            "unqualified_qty": round(unqualified, 2),
+            "defect_rate": round(unqualified / received * 100, 2) if received else 0.0,
+        })
+
+    ncr_rows = db.execute(
+        select(NonConformanceReport.status, func.count(NonConformanceReport.id))
+        .where(NonConformanceReport.created_at >= start)
+        .group_by(NonConformanceReport.status)
+    ).all()
+    ncr = {status: int(count or 0) for status, count in ncr_rows}
+
+    disposition_rows = db.execute(
+        select(NcrDisposition.method, func.coalesce(func.sum(NcrDisposition.qty), 0))
+        .where(NcrDisposition.created_at >= start)
+        .group_by(NcrDisposition.method)
+    ).all()
+    dispositions = {method: round(float(qty or 0), 2) for method, qty in disposition_rows}
+
+    capa_total = db.scalar(
+        select(func.count(CapaRecord.id)).where(CapaRecord.created_at >= start)
+    ) or 0
+    capa_closed = db.scalar(
+        select(func.count(CapaRecord.id))
+        .where(CapaRecord.created_at >= start)
+        .where(CapaRecord.status == "closed")
+    ) or 0
+    capa_on_time = db.scalar(
+        select(func.count(CapaRecord.id))
+        .where(CapaRecord.created_at >= start)
+        .where(CapaRecord.status == "closed")
+        .where(CapaRecord.due_date.isnot(None))
+        .where(CapaRecord.closed_at <= CapaRecord.due_date)
+    ) or 0
+    capa_overdue = db.scalar(
+        select(func.count(CapaRecord.id))
+        .where(CapaRecord.created_at >= start)
+        .where(CapaRecord.status != "closed")
+        .where(CapaRecord.due_date.isnot(None))
+        .where(CapaRecord.due_date < _now())
+    ) or 0
+
+    return {
+        "days": int(days or 90),
+        "inspection_total": sum(item["inspections"] for item in by_kind),
+        "received_qty": round(total_received, 2),
+        "unqualified_qty": round(total_unqualified, 2),
+        "defect_rate": round(total_unqualified / total_received * 100, 2) if total_received else 0.0,
+        "by_kind": by_kind,
+        "ncr": {
+            "total": sum(ncr.values()),
+            "open": ncr.get("open", 0) + ncr.get("processing", 0),
+            "closed": ncr.get("closed", 0),
+            "void": ncr.get("void", 0),
+        },
+        "dispositions": dispositions,
+        "rework_qty": dispositions.get("rework", 0.0) + dispositions.get("repair", 0.0),
+        "scrap_qty": dispositions.get("scrap", 0.0),
+        "capa": {
+            "total": int(capa_total),
+            "closed": int(capa_closed),
+            "on_time": int(capa_on_time),
+            "overdue": int(capa_overdue),
+            "on_time_rate": round(capa_on_time / capa_closed * 100, 2) if capa_closed else 0.0,
+        },
+    }
+
+
 def serialize_inspection(row: QualityInspection) -> dict:
     return {
         "id": row.id,
@@ -760,6 +1082,10 @@ def serialize_inspection(row: QualityInspection) -> dict:
         "qualified_qty": float(row.qualified_qty or 0),
         "unqualified_qty": float(row.unqualified_qty or 0),
         "standard": row.standard,
+        "standard_id": row.standard_id,
+        "standard_version": row.standard_version,
+        "aql": row.aql,
+        "sample_level": row.sample_level,
         "result": row.result,
         "release_status": row.release_status,
         "inspector": row.inspector,

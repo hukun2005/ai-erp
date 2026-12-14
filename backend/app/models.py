@@ -4128,6 +4128,36 @@ class ConsistencyIssue(Base):
     last_check_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
 
 # ---------------- 阶段三：企业质量管理 QMS ----------------
+class QualityStandard(Base):
+    """检验标准库：按检验类型 + 物料（0 表示通用）维护，版本只追加不覆盖。
+
+    历史检验单保存 standard_id / standard_version 与检验项目快照，标准升版后
+    仍能还原当时依据的判定准则。
+    """
+
+    __tablename__ = "quality_standards"
+    __table_args__ = (
+        UniqueConstraint("standard_no", "version", name="uq_quality_standard_version"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    standard_no: Mapped[str] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    kind: Mapped[str] = mapped_column(String(10), default="iqc", index=True)  # iqc/ipqc/fqc/oqc
+    product_id: Mapped[int] = mapped_column(Integer, default=0, index=True)  # 0=通用标准
+    category: Mapped[str] = mapped_column(String(50), default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/archived
+    inspection_mode: Mapped[str] = mapped_column(String(10), default="sample")
+    aql: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_level: Mapped[str] = mapped_column(String(20), default="")
+    items: Mapped[str] = mapped_column(Text, default="")  # JSON：[{item_name, standard, method, defect_type}]
+    remark: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
 class QualityInspection(Base):
     """质量检验单：IQC 来料 / IPQC 过程 / FQC 成品 / OQC 出货统一建模。
 
@@ -4157,6 +4187,11 @@ class QualityInspection(Base):
     qualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
     unqualified_qty: Mapped[float] = mapped_column(Float, default=0.0)
     standard: Mapped[str] = mapped_column(String(200), default="")
+    # 检验标准快照：记录当时采用的检验标准与版本，标准改版不回溯历史检验记录
+    standard_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    standard_version: Mapped[int] = mapped_column(Integer, default=0)
+    aql: Mapped[float] = mapped_column(Float, default=0.0)
+    sample_level: Mapped[str] = mapped_column(String(20), default="")
     # pending/pass/fail/partial；release_status 控制这批货能不能用
     result: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     release_status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/released/held/rejected/waived
