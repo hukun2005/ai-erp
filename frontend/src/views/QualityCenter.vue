@@ -283,6 +283,8 @@ function onTabChange(name) {
   else if (name === 'ncrs') loadNcrs()
   else if (name === 'capas') loadCapas()
   else if (name === 'suppliers') loadSuppliers()
+  else if (name === 'standards') loadStandards()
+  else if (name === 'metrics') loadMetrics()
 }
 
 function openSubmit(row) {
@@ -476,6 +478,142 @@ async function queryBatchTrace() {
     batchLoading.value = false
   }
 }
+
+// ── 检验标准库 ───────────────────────────────────────────
+const standards = ref([])
+const stdTotal = ref(0)
+const stdPage = ref(1)
+const stdPageSize = ref(20)
+const stdLoading = ref(false)
+const stdQuery = reactive({ kind: '', status: '' })
+
+const stdVisible = ref(false)
+const stdSaving = ref(false)
+const stdForm = reactive({
+  standard_no: '',
+  name: '',
+  kind: 'iqc',
+  product_id: null,
+  category: '',
+  inspection_mode: 'sample',
+  aql: 0,
+  sample_level: '',
+  remark: '',
+  items: [],
+})
+
+function emptyStdItem() {
+  return { item_name: '', method: '', standard: '' }
+}
+
+async function loadStandards() {
+  stdLoading.value = true
+  try {
+    const data = await qualityApi.standards({
+      ...stdQuery,
+      page: stdPage.value,
+      page_size: stdPageSize.value,
+    })
+    standards.value = data.items || []
+    stdTotal.value = data.total || 0
+  } finally {
+    stdLoading.value = false
+  }
+}
+
+function searchStandards() {
+  stdPage.value = 1
+  loadStandards()
+}
+
+function openCreateStandard() {
+  Object.assign(stdForm, {
+    standard_no: '',
+    name: '',
+    kind: 'iqc',
+    product_id: null,
+    category: '',
+    inspection_mode: 'sample',
+    aql: 0,
+    sample_level: '',
+    remark: '',
+    items: [emptyStdItem()],
+  })
+  stdVisible.value = true
+}
+
+function addStdItem() {
+  stdForm.items.push(emptyStdItem())
+}
+
+function removeStdItem(index) {
+  stdForm.items.splice(index, 1)
+}
+
+async function submitStandard() {
+  if (!stdForm.name.trim()) {
+    ElMessage.warning('请填写标准名称')
+    return
+  }
+  stdSaving.value = true
+  try {
+    await qualityApi.createStandard({
+      standard_no: stdForm.standard_no.trim(),
+      name: stdForm.name.trim(),
+      kind: stdForm.kind,
+      product_id: stdForm.product_id || 0,
+      category: stdForm.category.trim(),
+      inspection_mode: stdForm.inspection_mode,
+      aql: Number(stdForm.aql) || 0,
+      sample_level: stdForm.sample_level.trim(),
+      remark: stdForm.remark.trim(),
+      items: stdForm.items
+        .filter((item) => item.item_name.trim() || item.standard.trim())
+        .map((item) => ({ item_name: item.item_name.trim(), method: item.method.trim(), standard: item.standard.trim() })),
+    })
+    ElMessage.success('检验标准已保存（同编号自动升版，旧版归档）')
+    stdVisible.value = false
+    await loadStandards()
+  } finally {
+    stdSaving.value = false
+  }
+}
+
+async function archiveStandard(row) {
+  await qualityApi.archiveStandard(row.id)
+  ElMessage.success('标准已归档')
+  loadStandards()
+}
+
+// ── 质量指标 ─────────────────────────────────────────────
+const metrics = ref(null)
+const metricsDays = ref(90)
+const metricsLoading = ref(false)
+
+async function loadMetrics() {
+  metricsLoading.value = true
+  try {
+    metrics.value = await qualityApi.metrics(metricsDays.value)
+  } finally {
+    metricsLoading.value = false
+  }
+}
+
+// 点击指标查看明细：跳转到检验单并按类型 + 不合格筛选，数字口径与指标一致
+function drillInspection(kind) {
+  inspQuery.kind = kind || ''
+  inspQuery.result = 'fail'
+  inspPage.value = 1
+  activeTab.value = 'inspections'
+  loadInspections()
+}
+
+function goSupplierQuality() {
+  activeTab.value = 'suppliers'
+  loadSuppliers()
+}
+
+const kindDefectRows = computed(() => metrics.value?.by_kind || [])
 
 onMounted(() => {
   loadOverview()
@@ -940,12 +1078,220 @@ onMounted(() => {
           </template>
           <div v-else class="empty-text">输入批次号后点击追溯，查看该批次的流水、检验、不合格与入库来源。</div>
         </el-tab-pane>
+
+        <!-- 检验标准库 -->
+        <el-tab-pane label="检验标准库" name="standards">
+          <div class="filter-bar">
+            <el-select v-model="stdQuery.kind" placeholder="全部类型" clearable style="width: 150px" @change="searchStandards">
+              <el-option v-for="item in KIND_OPTIONS" :key="item.key" :label="item.label" :value="item.key" />
+            </el-select>
+            <el-select v-model="stdQuery.status" placeholder="全部状态" clearable style="width: 130px" @change="searchStandards">
+              <el-option label="生效中" value="active" />
+              <el-option label="已归档" value="archived" />
+            </el-select>
+            <el-button @click="searchStandards">查询</el-button>
+            <el-button v-perm="'quality:manage'" type="primary" @click="openCreateStandard">
+              <el-icon><Plus /></el-icon>&nbsp;新建标准
+            </el-button>
+          </div>
+          <el-table :data="standards" v-loading="stdLoading" size="small" empty-text="暂无检验标准">
+            <el-table-column prop="standard_no" label="标准编号" width="140" />
+            <el-table-column prop="name" label="标准名称" min-width="160" show-overflow-tooltip />
+            <el-table-column label="检验类型" width="110">
+              <template #default="{ row }">
+                <el-tag size="small" :type="tagOf(KIND_MAP, row.kind).type" effect="light">
+                  {{ tagOf(KIND_MAP, row.kind).text }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="适用物料" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.product_id ? productText(row.product_id) : (row.category || '通用') }}</template>
+            </el-table-column>
+            <el-table-column prop="inspection_mode" label="检验方式" width="100">
+              <template #default="{ row }">{{ row.inspection_mode === 'full' ? '全检' : '抽样' }}</template>
+            </el-table-column>
+            <el-table-column label="AQL" width="80" align="right">
+              <template #default="{ row }">{{ row.aql ?? 0 }}</template>
+            </el-table-column>
+            <el-table-column prop="sample_level" label="抽样水平" width="100" />
+            <el-table-column label="检验项目" width="90" align="center">
+              <template #default="{ row }">{{ (row.items || []).length }} 项</template>
+            </el-table-column>
+            <el-table-column label="版本" width="70" align="center">
+              <template #default="{ row }">v{{ row.version }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'active' ? 'success' : 'info'" effect="plain">
+                  {{ row.status === 'active' ? '生效中' : '已归档' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_by" label="创建人" width="110" />
+            <el-table-column label="更新时间" width="160">
+              <template #default="{ row }">{{ fmtTime(row.archived_at || row.created_at) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.status === 'active'"
+                  v-perm="'quality:manage'"
+                  link
+                  type="warning"
+                  @click="archiveStandard(row)"
+                >
+                  停用
+                </el-button>
+                <span v-else class="empty-text">—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-pagination
+            v-model:current-page="stdPage"
+            :page-size="stdPageSize"
+            :total="stdTotal"
+            layout="total, prev, pager, next"
+            class="pager"
+            @current-change="loadStandards"
+          />
+        </el-tab-pane>
+
+        <!-- 质量指标 -->
+        <el-tab-pane label="质量指标" name="metrics">
+          <div class="filter-bar">
+            <el-select v-model="metricsDays" style="width: 130px" @change="loadMetrics">
+              <el-option label="近 30 天" :value="30" />
+              <el-option label="近 90 天" :value="90" />
+              <el-option label="近 180 天" :value="180" />
+              <el-option label="近 365 天" :value="365" />
+            </el-select>
+            <el-button :loading="metricsLoading" @click="loadMetrics">刷新</el-button>
+            <span class="hint">数字全部来自 /quality/metrics 真实检验与不合格记录</span>
+          </div>
+          <div v-loading="metricsLoading">
+            <div class="metric-grid">
+              <div class="metric-card">
+                <span>检验单数</span>
+                <strong>{{ metrics?.inspection_total ?? 0 }}</strong>
+                <p>近 {{ metrics?.days ?? metricsDays }} 天</p>
+              </div>
+              <div class="metric-card warning">
+                <span>综合不良率</span>
+                <strong>{{ metrics?.defect_rate ?? 0 }}%</strong>
+                <p>不合格 {{ fmtQty(metrics?.unqualified_qty) }} / 收货 {{ fmtQty(metrics?.received_qty) }}</p>
+              </div>
+              <div class="metric-card danger">
+                <span>未关闭 NCR</span>
+                <strong>{{ metrics?.ncr?.open ?? 0 }}</strong>
+                <p>累计 {{ metrics?.ncr?.total ?? 0 }}，已关闭 {{ metrics?.ncr?.closed ?? 0 }}</p>
+              </div>
+              <div class="metric-card success">
+                <span>CAPA 及时率</span>
+                <strong>{{ metrics?.capa?.on_time_rate ?? 0 }}%</strong>
+                <p>超期 {{ metrics?.capa?.overdue ?? 0 }}，已关闭 {{ metrics?.capa?.closed ?? 0 }}</p>
+              </div>
+            </div>
+
+            <h4 class="block-title">分类不良率（点击查看不合格明细）</h4>
+            <el-table :data="kindDefectRows" size="small" empty-text="所选区间没有检验数据">
+              <el-table-column label="检验类型" width="130">
+                <template #default="{ row }">{{ tagOf(KIND_MAP, row.kind).text }}</template>
+              </el-table-column>
+              <el-table-column prop="inspections" label="检验单数" width="110" align="right" />
+              <el-table-column label="收货数量" width="120" align="right">
+                <template #default="{ row }">{{ fmtQty(row.received_qty) }}</template>
+              </el-table-column>
+              <el-table-column label="不合格数量" width="120" align="right">
+                <template #default="{ row }">{{ fmtQty(row.unqualified_qty) }}</template>
+              </el-table-column>
+              <el-table-column label="不良率" width="120" align="right">
+                <template #default="{ row }">{{ row.defect_rate }}%</template>
+              </el-table-column>
+              <el-table-column label="操作" width="120">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="drillInspection(row.kind)">查看明细</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <h4 class="block-title">处理与成本相关数量</h4>
+            <el-descriptions :column="4" border size="small">
+              <el-descriptions-item label="返工/返修">{{ fmtQty(metrics?.rework_qty) }}</el-descriptions-item>
+              <el-descriptions-item label="报废数量">{{ fmtQty(metrics?.scrap_qty) }}</el-descriptions-item>
+              <el-descriptions-item label="让步接收">{{ fmtQty(metrics?.dispositions?.concession) }}</el-descriptions-item>
+              <el-descriptions-item label="退供应商">{{ fmtQty(metrics?.dispositions?.return_supplier) }}</el-descriptions-item>
+            </el-descriptions>
+            <div class="block-actions">
+              <el-button size="small" @click="goSupplierQuality">查看供应商不良率</el-button>
+              <el-button size="small" @click="drillInspection('')">查看全部不合格明细</el-button>
+            </div>
+            <p class="hint">
+              说明：物料级不良率需按物料维度统计，当前指标接口未提供，避免用前端拼凑数字；可先用「检验单 + 物料」筛选核对。
+            </p>
+          </div>
+        </el-tab-pane>
       </el-tabs>
     </div>
 
-    <!-- 检验结果登记 -->
-    <el-dialog v-model="submitVisible" title="登记检验结果" width="560px">
+    <!-- 新建检验标准 -->
+    <el-dialog v-model="stdVisible" title="新建检验标准" width="720px">
       <el-form label-width="100px">
+        <div class="form-grid">
+          <el-form-item label="标准编号">
+            <el-input v-model="stdForm.standard_no" placeholder="留空自动生成；同编号保存自动升版" />
+          </el-form-item>
+          <el-form-item label="标准名称" required>
+            <el-input v-model="stdForm.name" placeholder="如：不锈钢板材来料检验" />
+          </el-form-item>
+          <el-form-item label="检验类型">
+            <el-select v-model="stdForm.kind" style="width: 100%">
+              <el-option v-for="item in KIND_OPTIONS" :key="item.key" :label="item.label" :value="item.key" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="适用物料">
+            <el-select v-model="stdForm.product_id" filterable clearable placeholder="通用标准可留空" style="width: 100%">
+              <el-option v-for="p in products" :key="p.id" :label="`${p.sku} ${p.name}`" :value="p.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="检验方式">
+            <el-select v-model="stdForm.inspection_mode" style="width: 100%">
+              <el-option label="抽样检验" value="sample" />
+              <el-option label="全检" value="full" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="AQL">
+            <el-input v-model="stdForm.aql" type="number" placeholder="如 1.0" />
+          </el-form-item>
+          <el-form-item label="抽样水平">
+            <el-input v-model="stdForm.sample_level" placeholder="如 II" />
+          </el-form-item>
+          <el-form-item label="备用分类">
+            <el-input v-model="stdForm.category" placeholder="通用标准可按分类" />
+          </el-form-item>
+        </div>
+        <el-form-item label="检验项目">
+          <div class="std-items">
+            <div v-for="(item, index) in stdForm.items" :key="index" class="std-item-row">
+              <el-input v-model="item.item_name" placeholder="项目名称" style="width: 180px" />
+              <el-input v-model="item.method" placeholder="检验方法" style="width: 160px" />
+              <el-input v-model="item.standard" placeholder="合格标准" style="flex: 1" />
+              <el-button link type="danger" @click="removeStdItem(index)">删除</el-button>
+            </div>
+            <el-button size="small" @click="addStdItem"><el-icon><Plus /></el-icon>&nbsp;添加检验项目</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="stdForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="stdVisible = false">取消</el-button>
+        <el-button type="primary" :loading="stdSaving" @click="submitStandard">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 检验结果登记 -->
+    <el-dialog v-model="submitVisible" title="登记检验结果" width="560px">      <el-form label-width="100px">
         <el-form-item label="检验单号">{{ submitForm.inspection_no }}</el-form-item>
         <el-form-item label="到货数量">{{ fmtQty(submitForm.received_qty) }}</el-form-item>
         <el-form-item label="抽检数量">
@@ -1211,9 +1557,47 @@ onMounted(() => {
   font-size: 12.5px;
 }
 
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+
+.std-items {
+  width: 100%;
+}
+
+.std-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.block-title {
+  margin: 18px 0 8px;
+  font-size: 14px;
+}
+
+.block-actions {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0 8px;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
 @media (max-width: 1100px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

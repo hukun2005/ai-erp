@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { consistencyApi } from '../api'
 
@@ -25,18 +25,26 @@ const ISSUE_STATUSES = {
 }
 
 const CHECK_STATUSES = {
+  queued: { text: '排队中', type: 'info' },
+  running: { text: '执行中', type: 'warning' },
   completed: { text: '已完成', type: 'success' },
   failed: { text: '失败', type: 'danger' },
-  running: { text: '执行中', type: 'warning' },
+  cancelled: { text: '已取消', type: 'info' },
 }
+
+// 异步任务轮询参数：真实进度来自后端，前端不做假进度动画
+const POLL_INTERVAL_MS = 2000
+const ACTIVE_RUN_STATUSES = ['queued', 'running']
 
 const summary = ref(null)
 const summaryDays = ref(7)
 const loadingSummary = ref(false)
 
 const runForm = reactive({ scope_type: 'all', scope_key: '' })
-const running = ref(false)
-const lastResult = ref(null)
+const starting = ref(false)
+const activeRun = ref(null)
+const polling = ref(false)
+let pollTimer = null
 
 const issues = ref([])
 const issueTotal = ref(0)
@@ -136,10 +144,63 @@ function changeDays() {
 
 function onScopeChange() {
   runForm.scope_key = ''
-  lastResult.value = null
 }
 
-async function runCheck() {
+function isActiveRun(run) {
+  return !!run && ACTIVE_RUN_STATUSES.includes(run.status)
+}
+
+function currentModuleText(run) {
+  if (!run) return '—'
+  if (run.status === 'completed') return '全部完成'
+  if (run.status === 'queued') return '等待调度'
+  const module = run.summary?.current_module
+  if (!module) return '准备中'
+  const done = run.summary?.modules_done || 0
+  const total = run.summary?.modules?.length || 0
+  return total ? `${moduleName(module)}（${done}/${total}）` : moduleName(module)
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+  polling.value = false
+}
+
+async function pollRun(id) {
+  if (pollTimer) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+  polling.value = true
+  try {
+    const run = await consistencyApi.getRun(id)
+    // 页面已切换任务时丢弃旧轮询结果，避免覆盖当前任务
+    if (activeRun.value && activeRun.value.id !== id) return
+    activeRun.value = run
+    if (!isActiveRun(run)) {
+      stopPolling()
+      if (run.status === 'completed') {
+        ElMessage.success(
+          `检测完成：检查 ${run.checked_count || 0} 项，发现 ${run.issue_count || 0} 个异常（高风险 ${run.high_count || 0}）`,
+        )
+      }
+      await Promise.all([loadSummary(), loadChecks(), loadIssues()])
+      return
+    }
+  } catch {
+    // 单次轮询失败不终止任务，下一轮继续尝试
+  }
+  if (isActiveRun(activeRun.value)) {
+    pollTimer = setTimeout(() => pollRun(id), POLL_INTERVAL_MS)
+  } else {
+    stopPolling()
+  }
+}
+
+async function createTask() {
   if (runForm.scope_type === 'module' && !runForm.scope_key) {
     ElMessage.warning('请选择要检测的模块')
     return
@@ -148,19 +209,63 @@ async function runCheck() {
     ElMessage.warning('单据范围格式应为 类型:ID，如 purchase_order:12')
     return
   }
-  running.value = true
+  // 已有排队/执行中的任务时不再重复创建，避免拖垮数据库
+  if (isActiveRun(activeRun.value)) {
+    ElMessage.warning('已有检测任务正在执行，请等待其完成或查看进度')
+    return
+  }
+  starting.value = true
   try {
-    const result = await consistencyApi.runCheck({
+    const result = await consistencyApi.startRun({
       scope_type: runForm.scope_type,
       scope_key: runForm.scope_type === 'all' ? '' : runForm.scope_key.trim(),
     })
-    lastResult.value = result
-    ElMessage.success(
-      `检测完成：检查 ${result.checked_count} 项，发现 ${result.issue_count} 个异常（高风险 ${result.high_count}）`,
-    )
-    await Promise.all([loadSummary(), loadChecks(), loadIssues()])
+    activeRun.value = result.check
+    if (result.reused) {
+      ElMessage.info('该范围已有进行中的检测任务，已接入查看进度')
+    } else {
+      ElMessage.success('检测任务已创建，正在后台执行')
+    }
+    await loadChecks()
+    pollRun(result.check.id)
   } finally {
-    running.value = false
+    starting.value = false
+  }
+}
+
+async function retryActiveRun() {
+  if (!activeRun.value) return
+  starting.value = true
+  try {
+    const result = await consistencyApi.retryRun(activeRun.value.id)
+    activeRun.value = result.check
+    ElMessage.success('已重新提交检测任务')
+    await loadChecks()
+    pollRun(result.check.id)
+  } finally {
+    starting.value = false
+  }
+}
+
+function focusRun(row) {
+  activeRun.value = row
+  if (isActiveRun(row)) {
+    pollRun(row.id)
+  } else {
+    stopPolling()
+  }
+}
+
+async function retryRunRow(row) {
+  starting.value = true
+  try {
+    const result = await consistencyApi.retryRun(row.id)
+    activeRun.value = result.check
+    ElMessage.success(`已重试任务 #${row.id}，新任务 #${result.check.id}`)
+    await loadChecks()
+    pollRun(result.check.id)
+  } finally {
+    starting.value = false
   }
 }
 
@@ -216,11 +321,19 @@ async function submitHandle() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   loadSummary()
   loadIssues()
-  loadChecks()
+  // 加载历史时若发现仍在执行的任务，自动接入轮询，便于刷新后继续看进度
+  await loadChecks()
+  const active = checks.value.find((row) => ACTIVE_RUN_STATUSES.includes(row.status))
+  if (active) {
+    activeRun.value = active
+    pollRun(active.id)
+  }
 })
+
+onBeforeUnmount(stopPolling)
 </script>
 
 <template>
@@ -300,8 +413,8 @@ onMounted(() => {
 
     <div class="card">
       <div class="section-head">
-        <h3>手动检测</h3>
-        <span class="hint">检测只登记异常，不会修改库存、财务或历史单据</span>
+        <h3>发起检测（异步任务）</h3>
+        <span class="hint">任务在后台排队执行，进度来自后端真实返回值；检测只登记异常，不会修改库存、财务或历史单据</span>
       </div>
       <div class="toolbar">
         <el-select v-model="runForm.scope_type" style="width: 150px" @change="onScopeChange">
@@ -314,7 +427,6 @@ onMounted(() => {
           v-model="runForm.scope_key"
           placeholder="选择模块"
           style="width: 160px"
-          @change="lastResult = null"
         >
           <el-option v-for="item in MODULES" :key="item.key" :label="item.label" :value="item.key" />
         </el-select>
@@ -324,21 +436,72 @@ onMounted(() => {
           placeholder="类型:ID，如 purchase_order:12"
           style="width: 260px"
           clearable
-          @input="lastResult = null"
         />
-        <el-button v-perm="'consistency:manage'" type="primary" :loading="running" @click="runCheck">
-          <el-icon><CaretRight /></el-icon>&nbsp;执行检测
+        <el-button
+          v-perm="'consistency:manage'"
+          type="primary"
+          :loading="starting"
+          :disabled="isActiveRun(activeRun)"
+          @click="createTask"
+        >
+          <el-icon><CaretRight /></el-icon>&nbsp;创建检测任务
         </el-button>
         <span v-if="summary?.last_check" class="toolbar-count">
           上次检测：{{ fmtTime(summary.last_check.finished_at || summary.last_check.started_at) }} ·
           {{ summary.last_check.issue_count }} 个异常
         </span>
       </div>
-      <div v-if="lastResult" class="run-result">
-        <el-tag effect="plain">检查项 {{ lastResult.checked_count }}</el-tag>
-        <el-tag type="warning" effect="plain">异常 {{ lastResult.issue_count }}</el-tag>
-        <el-tag type="danger" effect="plain">高风险 {{ lastResult.high_count }}</el-tag>
-        <el-tag type="info" effect="plain">耗时 {{ lastResult.duration_ms }} ms</el-tag>
+
+      <div v-if="activeRun" class="run-panel">
+        <div class="run-panel-head">
+          <span class="run-title">任务 #{{ activeRun.id }}</span>
+          <el-tag size="small" :type="CHECK_STATUSES[activeRun.status]?.type || 'info'" effect="light">
+            {{ CHECK_STATUSES[activeRun.status]?.text || activeRun.status }}
+          </el-tag>
+          <span class="hint">范围：{{ scopeText(activeRun) }}</span>
+          <span v-if="activeRun.retry_count" class="hint">重试 {{ activeRun.retry_count }} 次</span>
+          <el-button
+            v-if="activeRun.status === 'failed' || activeRun.status === 'cancelled'"
+            v-perm="'consistency:manage'"
+            size="small"
+            type="primary"
+            plain
+            :loading="starting"
+            @click="retryActiveRun"
+          >
+            重新执行
+          </el-button>
+        </div>
+        <el-progress
+          :percentage="activeRun.progress || 0"
+          :status="activeRun.status === 'failed' ? 'exception' : activeRun.status === 'completed' ? 'success' : undefined"
+          :stroke-width="12"
+        />
+        <div class="run-meta">
+          <span>当前处理：{{ currentModuleText(activeRun) }}</span>
+          <span>已检查 {{ activeRun.checked_count || 0 }} 项</span>
+          <span>已发现异常 {{ activeRun.issue_count || 0 }} 个</span>
+          <span>高风险 {{ activeRun.high_count || 0 }}</span>
+          <span v-if="polling" class="polling-hint">
+            <el-icon class="is-loading"><Loading /></el-icon>&nbsp;实时刷新中
+          </span>
+        </div>
+        <el-alert
+          v-if="activeRun.status === 'failed' && activeRun.error_message"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`任务失败：${activeRun.error_message}`"
+          class="run-error"
+        />
+        <el-alert
+          v-if="activeRun.status === 'cancelled'"
+          type="info"
+          :closable="false"
+          show-icon
+          title="任务已取消"
+          class="run-error"
+        />
       </div>
     </div>
 
@@ -448,6 +611,23 @@ onMounted(() => {
               <template #default="{ row }">{{ row.duration_ms }} ms</template>
             </el-table-column>
             <el-table-column prop="triggered_by" label="触发人" width="110" />
+            <el-table-column label="失败原因" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.error_message || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="110" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="focusRun(row)">查看进度</el-button>
+                <el-button
+                  v-if="row.status === 'failed' || row.status === 'cancelled'"
+                  v-perm="'consistency:manage'"
+                  link
+                  type="warning"
+                  @click="retryRunRow(row)"
+                >
+                  重试
+                </el-button>
+              </template>
+            </el-table-column>
           </el-table>
           <el-pagination
             v-model:current-page="checkPage"
@@ -671,6 +851,46 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.run-panel {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fafbfc;
+}
+
+.run-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.run-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.polling-hint {
+  display: inline-flex;
+  align-items: center;
+  color: var(--brand);
+}
+
+.run-error {
+  margin-top: 10px;
 }
 
 .collapse-title {
