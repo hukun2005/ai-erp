@@ -4076,7 +4076,10 @@ class ConsistencyCheck(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     scope_type: Mapped[str] = mapped_column(String(20), default="all", index=True)  # all/module/document
     scope_key: Mapped[str] = mapped_column(String(60), default="", index=True)
-    status: Mapped[str] = mapped_column(String(20), default="running", index=True)  # running/completed/failed
+    status: Mapped[str] = mapped_column(String(20), default="running", index=True)  # queued/running/completed/failed/cancelled
+    # 异步任务进度：progress 为 0-100，modules_done 记录已完成模块数
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
     checked_count: Mapped[int] = mapped_column(Integer, default=0)
     issue_count: Mapped[int] = mapped_column(Integer, default=0)
     high_count: Mapped[int] = mapped_column(Integer, default=0)

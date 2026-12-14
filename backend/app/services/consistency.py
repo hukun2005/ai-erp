@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -623,6 +624,7 @@ def run_check(
             ]
         created, updated = _persist(db, check, raw)
         check.status = "completed"
+        check.progress = 100
         check.checked_count = scanned
         check.issue_count = len(raw)
         check.high_count = sum(1 for item in raw if item["severity"] == "high")
@@ -660,12 +662,183 @@ def run_check(
     return serialize_check(check)
 
 
+ACTIVE_STATUSES = ("queued", "running")
+DEFAULT_TIMEOUT_SECONDS = 600
+
+
+def _validate_scope(scope_type: str, scope_key: str) -> List[str]:
+    scope_type = (scope_type or "all").strip()
+    scope_key = (scope_key or "").strip()
+    if scope_type not in ("all", "module", "document"):
+        raise HTTPException(status_code=400, detail="检测范围只能是 all / module / document")
+    if scope_type == "module" and scope_key not in CHECKERS:
+        raise HTTPException(
+            status_code=400, detail=f"未知检测模块：{scope_key}，可选 {', '.join(CHECKERS)}"
+        )
+    if scope_type == "document" and not scope_key:
+        raise HTTPException(status_code=400, detail="单据级检测必须提供 scope_key=类型:ID")
+    return list(CHECKERS) if scope_type != "module" else [scope_key]
+
+
+def active_check(db: Session, scope_type: str, scope_key: str) -> Optional[ConsistencyCheck]:
+    """同一范围已有排队/执行中的任务时直接复用，避免重复扫描拖垮数据库。"""
+    return db.scalar(
+        select(ConsistencyCheck)
+        .where(ConsistencyCheck.scope_type == (scope_type or "all"))
+        .where(ConsistencyCheck.scope_key == (scope_key or ""))
+        .where(ConsistencyCheck.status.in_(ACTIVE_STATUSES))
+        .order_by(ConsistencyCheck.id.desc())
+        .limit(1)
+    )
+
+
+def _run_worker(
+    check_id: int,
+    modules: List[str],
+    scope_type: str,
+    scope_key: str,
+    timeout_seconds: int,
+) -> None:
+    """后台线程执行检测：逐模块推进并实时写进度，超时或异常落 failed 便于重试。"""
+    # 延迟导入 session 工厂：测试可替换 SessionLocal，避免写到开发库
+    from ..database import SessionLocal
+
+    db: Session = SessionLocal()
+    started = time.monotonic()
+    try:
+        check = db.get(ConsistencyCheck, check_id)
+        if check is None:
+            return
+        check.status = "running"
+        check.started_at = datetime.now()
+        db.commit()
+
+        raw: List[dict] = []
+        scanned = 0
+        for index, module in enumerate(modules, start=1):
+            if time.monotonic() - started > timeout_seconds:
+                raise TimeoutError(
+                    f"检测超时（>{timeout_seconds}s），已完成 {index - 1}/{len(modules)} 个模块"
+                )
+            result = CHECKERS[module](db)
+            raw.extend(result["issues"])
+            scanned += int(result.get("scanned", 0))
+            check = db.get(ConsistencyCheck, check_id)
+            check.progress = int(index / max(len(modules), 1) * 90)
+            check.checked_count = scanned
+            check.issue_count = len(raw)
+            check.summary = {
+                **(check.summary or {}),
+                "modules": modules,
+                "modules_done": index,
+                "current_module": module,
+            }
+            db.commit()
+
+        if scope_type == "document":
+            parts = scope_key.split(":", 1)
+            if len(parts) != 2 or not parts[1].isdigit():
+                raise ValueError("scope_key 格式应为 类型:ID")
+            want_type, want_id = parts[0], int(parts[1])
+            raw = [
+                item for item in raw
+                if item["doc_type"] == want_type and int(item["doc_id"]) == want_id
+            ]
+
+        check = db.get(ConsistencyCheck, check_id)
+        created, updated = _persist(db, check, raw)
+        check.status = "completed"
+        check.progress = 100
+        check.checked_count = scanned
+        check.issue_count = len(raw)
+        check.high_count = sum(1 for item in raw if item["severity"] == "high")
+        check.medium_count = sum(1 for item in raw if item["severity"] == "medium")
+        check.low_count = sum(1 for item in raw if item["severity"] == "low")
+        check.duration_ms = int((time.monotonic() - started) * 1000)
+        check.finished_at = datetime.now()
+        check.summary = {
+            **(check.summary or {}),
+            "modules": modules,
+            "created": created,
+            "updated": updated,
+            "by_module": {
+                module: sum(1 for item in raw if item["module"] == module) for module in modules
+            },
+        }
+        db.commit()
+    except Exception as exc:  # noqa: BLE001 后台任务异常必须落库，不能静默
+        db.rollback()
+        row = db.get(ConsistencyCheck, check_id)
+        if row is not None:
+            row.status = "failed"
+            row.error_message = str(exc)[:500]
+            row.finished_at = datetime.now()
+            row.duration_ms = int((time.monotonic() - started) * 1000)
+            db.commit()
+    finally:
+        db.close()
+
+
+def start_async_check(
+    db: Session,
+    scope_type: str = "all",
+    scope_key: str = "",
+    username: str = "",
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    retry_count: int = 0,
+) -> dict:
+    """创建异步检测任务并立即返回任务号；前台通过 /checks/{id} 轮询进度。"""
+    modules = _validate_scope(scope_type, scope_key)
+    existing = active_check(db, scope_type, scope_key)
+    if existing is not None:
+        return {"reused": True, "check": serialize_check(existing)}
+
+    check = ConsistencyCheck(
+        scope_type=scope_type,
+        scope_key=scope_key,
+        status="queued",
+        progress=0,
+        retry_count=int(retry_count or 0),
+        triggered_by=username,
+        started_at=datetime.now(),
+        summary={"modules": modules, "modules_done": 0},
+    )
+    db.add(check)
+    db.commit()
+    db.refresh(check)
+
+    thread = threading.Thread(
+        target=_run_worker,
+        args=(check.id, modules, scope_type, scope_key, int(timeout_seconds)),
+        daemon=True,
+        name=f"consistency-{check.id}",
+    )
+    thread.start()
+    return {"reused": False, "check": serialize_check(check)}
+
+
+def retry_check(db: Session, check_id: int, username: str) -> dict:
+    """失败任务重试：沿用原范围创建新任务，retry_count 递增留痕。"""
+    row = db.get(ConsistencyCheck, check_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="检测任务不存在")
+    if row.status not in ("failed", "cancelled"):
+        raise HTTPException(status_code=400, detail="只有失败或已取消的任务可以重试")
+    result = start_async_check(
+        db, row.scope_type, row.scope_key, username,
+        retry_count=int(row.retry_count or 0) + 1,
+    )
+    return result
+
+
 def serialize_check(check: ConsistencyCheck) -> dict:
     return {
         "id": check.id,
         "scope_type": check.scope_type,
         "scope_key": check.scope_key,
         "status": check.status,
+        "progress": int(check.progress or 0),
+        "retry_count": int(check.retry_count or 0),
         "checked_count": check.checked_count,
         "issue_count": check.issue_count,
         "high_count": check.high_count,

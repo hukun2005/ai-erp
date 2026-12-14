@@ -26,6 +26,12 @@ class CheckIn(BaseModel):
     scope_key: str = ""
 
 
+class AsyncRunIn(BaseModel):
+    scope_type: str = Field(default="all", pattern="^(all|module|document)$")
+    scope_key: str = ""
+    timeout_seconds: int = Field(default=600, ge=30, le=3600)
+
+
 class IssueStatusIn(BaseModel):
     status: str = Field(pattern="^(pending|processing|resolved|ignored)$")
     resolution: str = ""
@@ -63,6 +69,65 @@ def run_check(
             f"检查 {result['checked_count']} 项，发现 {result['issue_count']} 个异常"
             f"（高风险 {result['high_count']}）"
         ),
+        request=request,
+    )
+    return result
+
+
+@router.post("/runs", summary="创建异步一致性检测任务（后台执行，可轮询进度）")
+def start_run(
+    payload: AsyncRunIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("consistency:manage")),
+):
+    result = consistency_service.start_async_check(
+        db,
+        scope_type=payload.scope_type,
+        scope_key=payload.scope_key,
+        username=user.username,
+        timeout_seconds=payload.timeout_seconds,
+    )
+    record(
+        username=user.username,
+        role=user.role,
+        action="创建异步一致性检测",
+        resource=f"任务 {result['check']['id']}",
+        detail=(
+            f"范围 {payload.scope_type}:{payload.scope_key or '全部'}"
+            f"，复用已有任务={result['reused']}"
+        ),
+        request=request,
+    )
+    return result
+
+
+@router.get("/runs/{check_id}", summary="查询异步检测任务进度")
+def get_run(
+    check_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_perm("consistency:view")),
+):
+    row = db.get(ConsistencyCheck, check_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="检测任务不存在")
+    return consistency_service.serialize_check(row)
+
+
+@router.post("/runs/{check_id}/retry", summary="重试失败的一致性检测任务")
+def retry_run(
+    check_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("consistency:manage")),
+):
+    result = consistency_service.retry_check(db, check_id, user.username)
+    record(
+        username=user.username,
+        role=user.role,
+        action="重试一致性检测",
+        resource=f"原任务 {check_id}",
+        detail=f"新任务 {result['check']['id']}，重试次数 {result['check']['retry_count']}",
         request=request,
     )
     return result
