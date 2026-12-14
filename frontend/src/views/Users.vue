@@ -1,9 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { userApi } from '../api'
 import { useUserStore } from '../stores/user'
 
+const router = useRouter()
 const userStore = useUserStore()
 const loading = ref(false)
 const roles = ref([])
@@ -276,6 +278,9 @@ onBeforeUnmount(() => clearInterval(staffTimer))
         <p class="page-subtitle">分配角色即控制模块权限与 AI 能力；手机号开户需短信验证码，新建用户默认启用</p>
       </div>
       <div class="header-actions">
+        <el-button @click="router.push({ name: 'data-scope' })">
+          <el-icon><Lock /></el-icon>&nbsp;数据范围
+        </el-button>
         <el-button @click="openStaff"><el-icon><Iphone /></el-icon>&nbsp;手机号开户</el-button>
         <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建用户</el-button>
       </div>

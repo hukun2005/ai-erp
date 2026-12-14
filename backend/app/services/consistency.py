@@ -839,6 +839,7 @@ def serialize_check(check: ConsistencyCheck) -> dict:
         "status": check.status,
         "progress": int(check.progress or 0),
         "retry_count": int(check.retry_count or 0),
+        "error_message": check.error_message or "",
         "checked_count": check.checked_count,
         "issue_count": check.issue_count,
         "high_count": check.high_count,
