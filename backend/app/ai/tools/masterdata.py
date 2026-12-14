@@ -14,7 +14,7 @@ from sqlalchemy import func, or_, select
 from ...models import Customer, Product, PurchaseOrder, SalesOrder, Supplier
 from ...permissions import has_permission
 from ...scoping import apply_owner_scope
-from ...services import analytics
+from ...services import analytics, field_guard
 from .base import Tool, ToolContext
 from .registry import register
 
@@ -45,10 +45,8 @@ def _search_products(ctx: ToolContext, params: SearchProductsParams) -> dict:
         stmt = stmt.where(Product.stock_qty <= Product.safety_stock)
     stmt = stmt.order_by((Product.stock_qty - Product.safety_stock), Product.id).limit(params.limit)
 
-    # 成本价只对库存/财务角色开放，销售员查商品只能看到售价与数量
-    show_cost = has_permission(ctx.user.role, "inventory:view") or has_permission(
-        ctx.user.role, "finance:view"
-    )
+    # 成本价按字段权限基线判定：与页面/导出同一套规则，AI 不能成为越权通道
+    show_cost = field_guard.can_view_field(ctx.db, ctx.user, "product", "cost_price")
     rows = []
     for product in ctx.db.scalars(stmt).all():
         row = {

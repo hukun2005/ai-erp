@@ -15,9 +15,10 @@ from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier, User
 from ..permissions import has_permission
 from ..schemas import PurchaseOrderCreate, PurchaseOrderUpdate, StatusUpdate
-from ..scoping import apply_owner_scope, ensure_owner
+from ..scoping import ensure_owner
 from ..services import alerts, approvals
 from ..services import approval_flow, matching, purchasing
+from ..services import data_scope as data_scope_service
 from ..services.docx_render import build_docx_download, build_purchase_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change, deduct_stock
@@ -39,6 +40,10 @@ def _get_order(db: Session, order_id: int, user: User, action: str = "查看") -
     if not order:
         raise HTTPException(status_code=404, detail="采购单不存在")
     ensure_owner(order.created_by, user, action)
+    data_scope_service.ensure(
+        db, user, "purchase", action=action,
+        owner=order.created_by, supplier_id=order.supplier_id,
+    )
     return order
 
 
@@ -81,7 +86,10 @@ def list_orders(
     user: User = Depends(require_perm("purchase:view")),
 ):
     stmt = select(PurchaseOrder).join(Supplier)
-    stmt = apply_owner_scope(stmt, PurchaseOrder.created_by, user)
+    stmt = data_scope_service.apply(
+        db, user, "purchase", stmt,
+        owner_col=PurchaseOrder.created_by, supplier_col=PurchaseOrder.supplier_id,
+    )
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(PurchaseOrder.order_no.like(like), Supplier.name.like(like)))

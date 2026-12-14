@@ -12,6 +12,7 @@ from ..database import get_db
 from ..deps import require_perm
 from ..models import Customer, SalesOrder, Supplier, PurchaseOrder, User
 from ..services.importer import XLSX_MEDIA_TYPE, build_template, parse_number, parse_workbook
+from ..services import data_scope as data_scope_service
 from ..scoping import ensure_owner_or_public, own_scope
 from ..schemas import (
     CustomerCreate,
@@ -39,7 +40,11 @@ def list_customers(
     user: User = Depends(require_perm("customer:view")),
 ):
     stmt = select(Customer)
-    if own_scope(user.role):
+    if data_scope_service.has_custom_rule(db, user, "customer"):
+        stmt = data_scope_service.apply(
+            db, user, "customer", stmt, owner_col=Customer.owner, customer_col=Customer.id
+        )
+    elif own_scope(user.role):
         # 仅本人负责的客户 + 公海客户
         stmt = stmt.where(or_(Customer.owner == user.username, Customer.owner == ""))
     if keyword:
@@ -57,7 +62,13 @@ def list_customers(
 @router.get("/api/customers/all", summary="全量客户（下拉用）", dependencies=[Depends(require_perm("customer:view"))])
 def all_customers(db: Session = Depends(get_db), user: User = Depends(require_perm("customer:view"))):
     stmt = select(Customer).order_by(Customer.name)
-    if own_scope(user.role):
+    if data_scope_service.has_custom_rule(db, user, "customer"):
+        stmt = data_scope_service.apply(
+            db, user, "customer",
+            select(Customer).order_by(Customer.name),
+            owner_col=Customer.owner, customer_col=Customer.id,
+        )
+    elif own_scope(user.role):
         stmt = select(Customer).where(or_(Customer.owner == user.username, Customer.owner == "")).order_by(Customer.name)
     rows = db.scalars(stmt).all()
     return [{"id": c.id, "name": c.name, "level": c.level} for c in rows]
@@ -89,6 +100,7 @@ def update_customer(
     if not customer:
         raise HTTPException(status_code=404, detail="客户不存在")
     ensure_owner_or_public(customer.owner, user, "编辑")
+    data_scope_service.ensure(db, user, "customer", action="编辑", owner=customer.owner, customer_id=customer.id)
     if own_scope(user.role) and not customer.owner:
         customer.owner = user.username  # 编辑公海客户即视为领取
     for key, value in payload.model_dump(exclude_unset=True).items():
@@ -108,6 +120,7 @@ def delete_customer(
     if not customer:
         raise HTTPException(status_code=404, detail="客户不存在")
     ensure_owner_or_public(customer.owner, user, "删除")
+    data_scope_service.ensure(db, user, "customer", action="删除", owner=customer.owner, customer_id=customer.id)
     if db.scalar(select(func.count()).select_from(SalesOrder).where(SalesOrder.customer_id == customer_id)):
         raise HTTPException(status_code=400, detail="该客户已有销售订单，无法删除")
     db.delete(customer)
@@ -122,8 +135,10 @@ def list_suppliers(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
+    user: User = Depends(require_perm("supplier:view")),
 ):
     stmt = select(Supplier)
+    stmt = data_scope_service.apply(db, user, "supplier", stmt, supplier_col=Supplier.id)
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(Supplier.name.like(like), Supplier.contact.like(like)))
@@ -135,8 +150,10 @@ def list_suppliers(
 
 
 @router.get("/api/suppliers/all", summary="全量供应商（下拉用）", dependencies=[Depends(require_perm("supplier:view"))])
-def all_suppliers(db: Session = Depends(get_db)):
-    rows = db.scalars(select(Supplier).order_by(Supplier.name)).all()
+def all_suppliers(db: Session = Depends(get_db), user: User = Depends(require_perm("supplier:view"))):
+    stmt = select(Supplier).order_by(Supplier.name)
+    stmt = data_scope_service.apply(db, user, "supplier", stmt, supplier_col=Supplier.id)
+    rows = db.scalars(stmt).all()
     return [{"id": s.id, "name": s.name, "supply_category": s.supply_category} for s in rows]
 
 
@@ -150,10 +167,11 @@ def create_supplier(payload: SupplierCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/api/suppliers/{supplier_id}", response_model=SupplierOut, summary="更新供应商", dependencies=[Depends(require_perm("supplier:manage"))])
-def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session = Depends(get_db)):
+def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session = Depends(get_db), user: User = Depends(require_perm("supplier:manage"))):
     supplier = db.get(Supplier, supplier_id)
     if not supplier:
         raise HTTPException(status_code=404, detail="供应商不存在")
+    data_scope_service.ensure(db, user, "supplier", action="编辑", supplier_id=supplier_id)
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(supplier, key, value)
     db.commit()
@@ -162,10 +180,11 @@ def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session = Dep
 
 
 @router.delete("/api/suppliers/{supplier_id}", summary="删除供应商", dependencies=[Depends(require_perm("supplier:manage"))])
-def delete_supplier(supplier_id: int, db: Session = Depends(get_db)):
+def delete_supplier(supplier_id: int, db: Session = Depends(get_db), user: User = Depends(require_perm("supplier:manage"))):
     supplier = db.get(Supplier, supplier_id)
     if not supplier:
         raise HTTPException(status_code=404, detail="供应商不存在")
+    data_scope_service.ensure(db, user, "supplier", action="删除", supplier_id=supplier_id)
     if db.scalar(select(func.count()).select_from(PurchaseOrder).where(PurchaseOrder.supplier_id == supplier_id)):
         raise HTTPException(status_code=400, detail="该供应商已有采购订单，无法删除")
     db.delete(supplier)

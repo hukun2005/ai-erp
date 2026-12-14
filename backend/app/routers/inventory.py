@@ -35,6 +35,8 @@ from ..models import (
 )
 from ..schemas import StockAdjust, StockFreezeIn, StockLogOut
 from ..services import alerts, inventory_center, reservation, transfer
+from ..services import data_scope as data_scope_service
+from ..services import field_guard
 from ..services.importer import PRODUCT_TYPE_LABELS
 from ..services.stock import apply_stock_change, deduct_stock
 
@@ -91,10 +93,13 @@ def _product_type_stats(db: Session, product_type: str) -> dict:
     }
 
 
-@router.get("/summary", summary="库存概览", dependencies=[Depends(require_perm("inventory:view"))])
-def summary(db: Session = Depends(get_db)):
+@router.get("/summary", summary="库存概览")
+def summary(db: Session = Depends(get_db), user: User = Depends(require_perm("inventory:view"))):
     total_qty = db.scalar(select(func.sum(Product.stock_qty))) or 0
     value = db.scalar(select(func.sum(Product.stock_qty * Product.cost_price))) or 0
+    # 成本金额属敏感字段：无成本查看权限的角色只看到 0，不能靠前端隐藏
+    if not field_guard.can_view_field(db, user, "product", "cost_price"):
+        value = 0
     low = db.scalar(
         select(func.count()).select_from(Product)
         .where(Product.is_active == True)  # noqa: E712
@@ -128,7 +133,7 @@ def _stock_stmt(keyword: str, only_low: bool, product_type: str = ""):
     return stmt
 
 
-@router.get("/stock", summary="库存列表", dependencies=[Depends(require_perm("inventory:view"))])
+@router.get("/stock", summary="库存列表")
 def stock_list(
     keyword: str = Query(""),
     only_low: bool = Query(False),
@@ -136,9 +141,20 @@ def stock_list(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
+    user: User = Depends(require_perm("inventory:view")),
 ):
     product_type = _normalize_product_type(product_type)
     stmt = _stock_stmt(keyword, only_low, product_type)
+    # 数据范围：限制到指定仓库时，只返回在该仓有库存的商品
+    allowed_warehouses = data_scope_service.warehouse_scope(db, user)
+    if allowed_warehouses is not None:
+        stmt = stmt.where(
+            select(StockBalance.id)
+            .where(StockBalance.product_id == Product.id)
+            .where(StockBalance.warehouse_id.in_(allowed_warehouses))
+            .exists()
+        )
+    show_cost = field_guard.can_view_field(db, user, "product", "cost_price")
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by((Product.stock_qty - Product.safety_stock))
@@ -173,8 +189,8 @@ def stock_list(
                 "last_in_at": moves.get(p.id, {}).get("last_in_at"),
                 "last_out_at": moves.get(p.id, {}).get("last_out_at"),
                 "safety_stock": p.safety_stock,
-                "cost_price": p.cost_price,
-                "stock_value": round(p.stock_qty * p.cost_price, 2),
+                "cost_price": p.cost_price if show_cost else 0.0,
+                "stock_value": round(p.stock_qty * p.cost_price, 2) if show_cost else 0.0,
                 "status": "缺货" if p.stock_qty <= 0 else ("预警" if p.stock_qty <= p.safety_stock else "正常"),
             }
             for p in rows
@@ -283,7 +299,7 @@ def _distribution_stmt(
     return stmt, warehouse
 
 
-@router.get("/distribution", summary="库存分布（按仓库/库位）", dependencies=[Depends(require_perm("inventory:view"))])
+@router.get("/distribution", summary="库存分布（按仓库/库位）")
 def stock_distribution(
     keyword: str = Query(""),
     warehouse_id: Optional[int] = Query(None),
@@ -291,9 +307,15 @@ def stock_distribution(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
+    user: User = Depends(require_perm("inventory:view")),
 ):
     product_type = _normalize_product_type(product_type)
     stmt, _ = _distribution_stmt(keyword, warehouse_id, db, product_type)
+    allowed_warehouses = data_scope_service.warehouse_scope(db, user)
+    if allowed_warehouses is not None:
+        if warehouse_id is not None and warehouse_id not in allowed_warehouses:
+            raise HTTPException(status_code=403, detail="数据范围限制：只能查看指定仓库的库存")
+        stmt = stmt.where(StockBalance.warehouse_id.in_(allowed_warehouses))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by(Product.sku, StockBalance.warehouse_id, StockBalance.location_id)
@@ -460,7 +482,7 @@ def batch_trace(
     }
 
 
-@router.get("/logs", summary="库存变动流水", dependencies=[Depends(require_perm("inventory:view"))])
+@router.get("/logs", summary="库存变动流水")
 def stock_logs(
     keyword: str = Query(""),
     product_id: Optional[int] = Query(None),
@@ -473,12 +495,18 @@ def stock_logs(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
+    user: User = Depends(require_perm("inventory:view")),
 ):
     filters = _validate_filters(
         keyword, product_id, change_type, start_date, end_date, warehouse_id, location_id, db,
         product_type,
     )
     stmt = _log_stmt(filters)
+    allowed_warehouses = data_scope_service.warehouse_scope(db, user)
+    if allowed_warehouses is not None:
+        if warehouse_id is not None and warehouse_id not in allowed_warehouses:
+            raise HTTPException(status_code=403, detail="数据范围限制：只能查看指定仓库的流水")
+        stmt = stmt.where(StockLog.warehouse_id.in_(allowed_warehouses))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by(StockLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
