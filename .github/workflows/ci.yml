@@ -150,9 +150,7 @@ jobs:
     name: 端到端验收（Playwright + 真实后端）
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # 新接入的 E2E 先以「观察模式」运行：失败会红叉提示但不阻塞其他 PR 的合并判断；
-    # 连续 5 次绿色后再去掉 continue-on-error 转为强制门禁。
-    continue-on-error: true
+    # 正式门禁：Playwright 失败会阻断 CI，不允许用删除失败用例换取绿色。
     env:
       SCHEDULER_ENABLED: "0"
       JWT_SECRET: ci-test-secret
@@ -181,11 +179,22 @@ jobs:
       - name: 运行 E2E
         working-directory: frontend
         run: npx playwright test
-      - name: 上传失败截图
-        if: failure()
+      - name: 上传 Playwright 报告与控制台截图
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: frontend/test-results
+          path: |
+            frontend/test-results
+            frontend/playwright-report
           retention-days: 7
+          if-no-files-found: ignore
+      - name: 上传后端运行日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-e2e-log
+          path: backend/uvicorn-e2e.log
+          retention-days: 7
+          if-no-files-found: ignore
 

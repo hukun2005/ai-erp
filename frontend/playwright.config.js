@@ -8,15 +8,17 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
-  reporter: [['list']],
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
   use: {
     baseURL: 'http://localhost:5173',
     viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',
+    trace: 'retain-on-failure',
   },
   webServer: [
     {
-      command: 'python -m uvicorn app.main:app --host 127.0.0.1 --port 8000',
+      command:
+        'python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --log-level info > uvicorn-e2e.log 2>&1',
       cwd: '../backend',
       url: 'http://127.0.0.1:8000/api/health',
       reuseExistingServer: true,
