@@ -21,6 +21,7 @@ from ..deps import require_perm
 from ..models import Customer, DocumentEvent, Payment, SalesOrder, StatementSnapshot, User
 from ..schemas import PaymentCreate, PaymentMatchRequest, StatementCreate
 from ..services import approval_flow, approvals, receivables, reconciliation
+from ..services import document_link as link_service
 from ..services.importer import XLSX_MEDIA_TYPE
 
 router = APIRouter(prefix="/api", tags=["应收与对账"])
@@ -156,6 +157,13 @@ def create_payment(
 
     db.add(payment)
     db.flush()
+    # 核销即建立「销售订单 → 收款单」结算关联，多笔收款按核销金额累计
+    for allocation in payment.allocations:
+        order = db.get(SalesOrder, allocation.order_id)
+        if order is not None:
+            link_service.link_payment_allocation(
+                db, payment, order, allocation.amount, user.username
+            )
     if pending:
         payment.approval_required = approval_flow.required_levels(
             db, "payment", payment.amount, approval_flow.context_for(db, "payment", payment)
@@ -191,6 +199,10 @@ def void_payment(
         raise HTTPException(status_code=400, detail="该收款单已作废")
     payment.status = "voided"
     payment.void_reason = reason or "未填写原因"
+    link_service.reverse_links_for(
+        db, doc_type="payment", doc_id=payment.id, side="target",
+        reason=payment.void_reason, username=user.username,
+    )
     db.commit()
     record(
         username=user.username,

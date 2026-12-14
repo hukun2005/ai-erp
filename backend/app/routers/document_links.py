@@ -120,6 +120,26 @@ def create(
     return _serialize(link)
 
 
+@router.post("/sync", summary="按现有业务字段补齐缺失关联（幂等）")
+def sync_links(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """升级老库或历史单据缺关联时一次性补齐；只依据已有外键/单号，不猜测业务。"""
+    link_service.ensure_manage(user)
+    result = link_service.reconcile(db, username=user.username)
+    record(
+        username=user.username,
+        role=user.role,
+        action="补齐单据关联",
+        resource="全部业务单据",
+        detail=f"新建关联 {result['created']} 条",
+        request=request,
+    )
+    return result
+
+
 @router.post("/{link_id}/reverse", summary="撤销单据关联")
 def reverse(
     link_id: int,

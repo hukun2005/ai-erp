@@ -312,6 +312,10 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
         )
     ret.status = "confirmed"
     ret.confirmed_at = datetime.now()
+    # 确认后建立「原订单/原出库 → 销售退货单」追溯关联，数量金额按退货明细累计
+    from . import document_link as link_service
+
+    link_service.link_sales_return(db, ret, user.username)
 
 
 def cancel_sales_return(db: Session, ret: SalesReturn, user) -> None:
@@ -331,6 +335,12 @@ def cancel_sales_return(db: Session, ret: SalesReturn, user) -> None:
             )
         ret.cancelled_at = datetime.now()
     ret.status = "cancelled"
+    from . import document_link as link_service
+
+    link_service.reverse_links_for(
+        db, doc_type="sales_return", doc_id=ret.id, side="target",
+        reason="销售退货单取消", username=user.username,
+    )
 
 
 def confirm_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
@@ -366,6 +376,10 @@ def confirm_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
         )
     ret.status = "confirmed"
     ret.confirmed_at = datetime.now()
+    # 确认后建立「原采购订单/原入库 → 采购退货单」追溯关联
+    from . import document_link as link_service
+
+    link_service.link_purchase_return(db, ret, user.username)
 
 
 def cancel_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
@@ -386,3 +400,9 @@ def cancel_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
             )
         ret.cancelled_at = datetime.now()
     ret.status = "cancelled"
+    from . import document_link as link_service
+
+    link_service.reverse_links_for(
+        db, doc_type="purchase_return", doc_id=ret.id, side="target",
+        reason="采购退货单取消", username=user.username,
+    )

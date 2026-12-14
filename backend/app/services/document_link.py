@@ -217,11 +217,16 @@ def create_link(
     remark: str = "",
     username: str = "",
     commit: bool = True,
+    allow_update: bool = False,
 ) -> DocumentLink:
     """建立一条单据关联。
 
     幂等：同一 (来源, 目标, 关系) 已存在且数量金额一致时直接返回旧记录；
     数量金额不同则拒绝，要求先撤销旧关系再建立新关系，避免静默改写历史。
+
+    allow_update=True 仅供系统自动关联使用：同一业务对象（如发票改金额、付款改核销额）
+    数量金额发生变化时，就地同步关联数量金额，不新增第二条关联。
+    手工接口始终使用严格模式，防止人工静默改写历史。
     """
     source_type = _clean(source_type)
     target_type = _clean(target_type)
@@ -254,6 +259,12 @@ def create_link(
         if abs(float(existing.quantity or 0) - float(quantity or 0)) > 1e-6 or abs(
             float(existing.amount or 0) - float(amount or 0)
         ) > 1e-6:
+            if allow_update:
+                existing.quantity = round(float(quantity or 0), 4)
+                existing.amount = round(float(amount or 0), 2)
+                if not commit:
+                    db.flush()
+                return existing
             raise HTTPException(
                 status_code=400,
                 detail="同一业务关联已存在且数量/金额不一致，请先撤销原关联再重新建立",
@@ -725,7 +736,342 @@ def link_outbound_to_sales(db: Session, outbound, username: str) -> List[Documen
     return created
 
 
+def link_quotation_to_order(db: Session, quote: Quotation, order: SalesOrder, username: str) -> DocumentLink:
+    """报价转销售订单：建立「报价单 → 销售订单」转单关联。"""
+    return create_link(
+        db,
+        source_type="quotation",
+        source_id=quote.id,
+        source_no=quote.quote_no,
+        target_type="sales_order",
+        target_id=order.id,
+        target_no=order.order_no,
+        relation_type="convert",
+        amount=float(order.total_amount or 0),
+        username=username,
+        commit=False,
+        allow_update=True,
+    )
+
+
+def link_requisition_to_order(
+    db: Session, req: PurchaseRequisition, order: PurchaseOrder, username: str
+) -> DocumentLink:
+    """采购申请转采购订单：建立「采购申请 → 采购订单」转单关联。"""
+    return create_link(
+        db,
+        source_type="purchase_requisition",
+        source_id=req.id,
+        source_no=req.req_no,
+        target_type="purchase_order",
+        target_id=order.id,
+        target_no=order.order_no,
+        relation_type="convert",
+        amount=float(order.total_amount or 0),
+        username=username,
+        commit=False,
+        allow_update=True,
+    )
+
+
+def link_invoice_to_order(db: Session, invoice: Invoice, username: str):
+    """发票按「关联单据号 + 方向」挂到销售/采购订单，形成开票追溯。
+
+    发票上的 order_no 是人工填写文本，这里解析成稳定内部 ID 后建关联；
+    找不到对应订单时静默跳过，不阻断开票业务。
+    """
+    order_no = _clean(invoice.order_no)
+    if not order_no:
+        return None
+    if (invoice.direction or "sales") == "purchase":
+        order = db.scalar(select(PurchaseOrder).where(PurchaseOrder.order_no == order_no))
+        source_type = "purchase_order"
+    else:
+        order = db.scalar(select(SalesOrder).where(SalesOrder.order_no == order_no))
+        source_type = "sales_order"
+    if order is None:
+        return None
+    return create_link(
+        db,
+        source_type=source_type,
+        source_id=order.id,
+        source_no=order.order_no,
+        target_type="invoice",
+        target_id=invoice.id,
+        target_no=invoice.invoice_no,
+        relation_type="invoice",
+        amount=float(invoice.total_amount or 0),
+        username=username,
+        commit=False,
+        allow_update=True,
+    )
+
+
+def link_payment_allocation(
+    db: Session, payment, order, amount: float, username: str
+) -> DocumentLink:
+    """收付款核销：建立「订单 → 收款单/付款单」结算关联，金额为本次核销金额。"""
+    is_receipt = isinstance(payment, Payment)
+    return create_link(
+        db,
+        source_type="sales_order" if is_receipt else "purchase_order",
+        source_id=order.id,
+        source_no=order.order_no,
+        target_type="payment" if is_receipt else "supplier_payment",
+        target_id=payment.id,
+        target_no=payment.payment_no,
+        relation_type="settlement",
+        amount=float(amount or 0),
+        username=username,
+        commit=False,
+        allow_update=True,
+    )
+
+
+def link_sales_return(db: Session, ret: SalesReturn, username: str) -> List[DocumentLink]:
+    """销售退货：关联原销售订单，并尽量追溯到具体出库单。"""
+    created: List[DocumentLink] = []
+    order = db.get(SalesOrder, ret.order_id)
+    if order is None:
+        return created
+    total_qty = sum(float(item.quantity or 0) for item in ret.items)
+    created.append(
+        create_link(
+            db,
+            source_type="sales_order",
+            source_id=order.id,
+            source_no=order.order_no,
+            target_type="sales_return",
+            target_id=ret.id,
+            target_no=ret.return_no,
+            relation_type="return",
+            quantity=total_qty,
+            amount=float(ret.total_amount or 0),
+            username=username,
+            commit=False,
+            allow_update=True,
+        )
+    )
+
+    outbounds = db.scalars(
+        select(OutboundOrder)
+        .where(OutboundOrder.sales_order_id == order.id)
+        .where(OutboundOrder.status.in_(("shipped", "signed")))
+        .order_by(OutboundOrder.id)
+    ).all()
+    if not outbounds:
+        return created
+    for item in ret.items:
+        remaining = float(item.quantity or 0)
+        for outbound in outbounds:
+            if remaining <= 1e-6:
+                break
+            for out_item in outbound.items:
+                if int(out_item.product_id) != int(item.product_id):
+                    continue
+                take = min(remaining, float(out_item.quantity or 0))
+                if take <= 1e-6:
+                    continue
+                created.append(
+                    create_link(
+                        db,
+                        source_type="outbound",
+                        source_id=outbound.id,
+                        source_no=outbound.outbound_no,
+                        source_line_id=out_item.id,
+                        target_type="sales_return",
+                        target_id=ret.id,
+                        target_no=ret.return_no,
+                        target_line_id=item.id,
+                        relation_type="return",
+                        quantity=take,
+                        amount=round(take * float(item.unit_price or 0), 2),
+                        username=username,
+                        commit=False,
+                        allow_update=True,
+                    )
+                )
+                remaining -= take
+                break
+    return created
+
+
+def link_purchase_return(db: Session, ret: PurchaseReturn, username: str) -> List[DocumentLink]:
+    """采购退货：关联原采购订单，并尽量追溯到具体入库单。"""
+    created: List[DocumentLink] = []
+    order = db.get(PurchaseOrder, ret.order_id)
+    if order is None:
+        return created
+    total_qty = sum(float(item.quantity or 0) for item in ret.items)
+    created.append(
+        create_link(
+            db,
+            source_type="purchase_order",
+            source_id=order.id,
+            source_no=order.order_no,
+            target_type="purchase_return",
+            target_id=ret.id,
+            target_no=ret.return_no,
+            relation_type="return",
+            quantity=total_qty,
+            amount=float(ret.total_amount or 0),
+            username=username,
+            commit=False,
+            allow_update=True,
+        )
+    )
+
+    inbounds = db.scalars(
+        select(InboundOrder)
+        .where(InboundOrder.purchase_order_id == order.id)
+        .where(InboundOrder.status == "confirmed")
+        .order_by(InboundOrder.id)
+    ).all()
+    if not inbounds:
+        return created
+    for item in ret.items:
+        remaining = float(item.quantity or 0)
+        for inbound in inbounds:
+            if remaining <= 1e-6:
+                break
+            for inbound_item in inbound.items:
+                if int(inbound_item.product_id) != int(item.product_id):
+                    continue
+                take = min(remaining, float(inbound_item.quantity or 0))
+                if take <= 1e-6:
+                    continue
+                created.append(
+                    create_link(
+                        db,
+                        source_type="inbound",
+                        source_id=inbound.id,
+                        source_no=inbound.inbound_no,
+                        source_line_id=inbound_item.id,
+                        target_type="purchase_return",
+                        target_id=ret.id,
+                        target_no=ret.return_no,
+                        target_line_id=item.id,
+                        relation_type="return",
+                        quantity=take,
+                        amount=round(take * float(item.unit_price or 0), 2),
+                        username=username,
+                        commit=False,
+                        allow_update=True,
+                    )
+                )
+                remaining -= take
+                break
+    return created
+
+
+def link_production_to_source(db: Session, order: ProductionOrder, username: str):
+    """生产工单关联来源单据：来源销售订单时建立「销售订单 → 生产工单」需求关联。"""
+    if (order.source_type or "") != "sales_order":
+        return None
+    source_no = _clean(order.source_no)
+    if not source_no:
+        return None
+    sales_order = db.scalar(select(SalesOrder).where(SalesOrder.order_no == source_no))
+    if sales_order is None:
+        return None
+    return create_link(
+        db,
+        source_type="sales_order",
+        source_id=sales_order.id,
+        source_no=sales_order.order_no,
+        target_type="production_order",
+        target_id=order.id,
+        target_no=order.order_no,
+        relation_type="production",
+        quantity=float(order.quantity or 0),
+        username=username,
+        commit=False,
+        allow_update=True,
+    )
+
+
+def reconcile(db: Session, username: str = "系统补齐") -> dict:
+    """按现有业务字段补齐缺失关联（幂等）：升级老库后一次性把历史单据接上。
+
+    只依据单据上已存在的稳定外键/单号建立关系，不猜测业务；已撤销的关联不会被重新启用。
+    """
+    created = 0
+
+    def _count(result) -> None:
+        nonlocal created
+        if result is None:
+            return
+        rows = result if isinstance(result, list) else [result]
+        created += sum(1 for row in rows if row in db.new)
+
+    for quote in db.scalars(
+        select(Quotation).where(Quotation.converted_order_id.isnot(None))
+    ).all():
+        order = db.get(SalesOrder, int(quote.converted_order_id))
+        if order is not None:
+            try:
+                _count(link_quotation_to_order(db, quote, order, username))
+            except HTTPException:
+                pass
+    for req in db.scalars(
+        select(PurchaseRequisition).where(PurchaseRequisition.converted_order_id.isnot(None))
+    ).all():
+        order = db.get(PurchaseOrder, int(req.converted_order_id))
+        if order is not None:
+            try:
+                _count(link_requisition_to_order(db, req, order, username))
+            except HTTPException:
+                pass
+    for invoice in db.scalars(select(Invoice)).all():
+        try:
+            _count(link_invoice_to_order(db, invoice, username))
+        except HTTPException:
+            pass
+    for payment in db.scalars(select(Payment)).all():
+        for allocation in payment.allocations:
+            order = db.get(SalesOrder, allocation.order_id)
+            if order is None:
+                continue
+            try:
+                _count(
+                    link_payment_allocation(db, payment, order, allocation.amount, username)
+                )
+            except HTTPException:
+                pass
+    for payment in db.scalars(select(SupplierPayment)).all():
+        for allocation in payment.allocations:
+            order = db.get(PurchaseOrder, allocation.order_id)
+            if order is None:
+                continue
+            try:
+                _count(
+                    link_payment_allocation(db, payment, order, allocation.amount, username)
+                )
+            except HTTPException:
+                pass
+    for ret in db.scalars(select(SalesReturn).where(SalesReturn.status == "confirmed")).all():
+        try:
+            _count(link_sales_return(db, ret, username))
+        except HTTPException:
+            pass
+    for ret in db.scalars(
+        select(PurchaseReturn).where(PurchaseReturn.status == "confirmed")
+    ).all():
+        try:
+            _count(link_purchase_return(db, ret, username))
+        except HTTPException:
+            pass
+    for order in db.scalars(select(ProductionOrder)).all():
+        try:
+            _count(link_production_to_source(db, order, username))
+        except HTTPException:
+            pass
+    db.commit()
+    return {"created": created}
+
+
 def user_can_manage_links(user: User) -> bool:
+
     from ..permissions import has_permission
 
     return any(

@@ -29,6 +29,7 @@ from ..schemas import (
     ProductionCreate,
     ProductionExpenseIn,
 )
+from ..services import document_link as link_service
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change, default_warehouse
 from ..utils import gen_order_no
@@ -292,6 +293,8 @@ def change_status(
             order.processes.append(ProductionProcess(seq=index, name=name, status="pending"))
         order.status = "released"
         order.released_at = datetime.now()
+        # 来源销售订单时建立「销售订单 → 生产工单」需求关联（同事务提交）
+        link_service.link_production_to_source(db, order, user.username)
         _refresh_cost(order)
 
     elif action == "complete":
