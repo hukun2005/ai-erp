@@ -7,17 +7,18 @@
 
 ## 1. PR 一览
 
-| PR | 标题 | 分支 | 状态 | CI（报告生成时） |
+| PR | 标题 | 分支 | 状态 | CI（最终） |
 |---|---|---|---|---|
 | #46 | 全业务单据自动关联补齐（A） | `feat/41-audit-and-doc-link` | 已提 PR，未合并 | 5/5 SUCCESS |
-| #47 | 企业权限与数据安全升级（B） | `feat/41-b-permission-security` | 已提 PR，未合并 | 4 项 SUCCESS，1 项运行中 |
-| #48 | 审批引擎版本快照与重审（C） | `feat/41-c-approval-snapshot` | 已提 PR，未合并 | 4 项 SUCCESS，1 项运行中 |
-| #49 | QMS 自动检验与标准库（D） | `feat/41-d-qms-automation` | 已提 PR，未合并 | 4 项 SUCCESS，1 项运行中 |
-| #50 | 一致性异步检测（E） | `feat/41-e-consistency-async` | 已提 PR，未合并 | 3 项 SUCCESS，2 项运行中 |
-| #51 | 幂等验收与 Playwright E2E（G） | `feat/41-g-e2e-acceptance` | 已提 PR，未合并 | 4 项 SUCCESS，2 项运行中 |
+| #47 | 企业权限与数据安全升级（B） | `feat/41-b-permission-security` | 已提 PR，未合并 | 5/5 SUCCESS |
+| #48 | 审批引擎版本快照与重审（C） | `feat/41-c-approval-snapshot` | 已提 PR，未合并 | 5/5 SUCCESS |
+| #49 | QMS 自动检验与标准库（D） | `feat/41-d-qms-automation` | 已提 PR，未合并 | 5/5 SUCCESS |
+| #50 | 一致性异步检测（E） | `feat/41-e-consistency-async` | 已提 PR，未合并 | 5/5 SUCCESS |
+| #51 | 幂等验收与 Playwright E2E（G） | `feat/41-g-e2e-acceptance` | 已提 PR，未合并 | 6/6 SUCCESS（含端点 E2E） |
+| #52 | 交付报告（docs） | `docs/41-delivery-reports` | 已提 PR，未合并 | 5/5 SUCCESS |
 | — | UI/UX 最终完善（F） | 未创建 | **未实施** | — |
 
-> CI 状态为本次报告生成时通过 GitHub API 读取的快照；后续以 PR 页面实时状态为准。任何「运行中」都不在本报告中记为通过。
+> CI 为 GitHub Actions 实际执行结果：7 个 PR 全部检查通过，其中 #51 的「端到端验收（Playwright + 真实后端）」真实启动前后端并执行 3 个 spec 通过。所有 PR 均**未合并**，等待人工审查。
 
 ## 2. 各 PR 完成内容与本地验证
 
@@ -47,8 +48,9 @@
 - 未完成：checker 内部分页/增量扫描、修复工作流自动化、前端进度面板、多实例任务锁。
 
 ### PR-G（#51）
-- 幂等用例 4 个（重复提交/审批/发货/作废）；2 个 Playwright spec；CI 新增 e2e job（观察模式）。
-- 本地：后端 4 用例通过；Playwright 仅语法校验，**未实际执行**。
+- 幂等用例 4 个（重复提交/审批/发货/作废）；2 个 Playwright spec；CI 新增 e2e job。
+- 本地：后端 4 用例通过；Playwright 本地仅语法校验。
+- CI：**6/6 SUCCESS**，Playwright 端到端 job 真实执行通过（真实后端 + 真实前端）。
 - 未完成：生产/质量/退货的 UI 级 E2E、并发写测试、独立测试租户。
 
 ## 3. 明确未完成 / 被阻塞
@@ -62,7 +64,7 @@
 | OQC 强制拦截出库 | 未实现 | 需企业级开关，避免改变既有出库流程 |
 | 质量让步/NCR/报废/库存调整审批 | 未接入 | 缺业务单据类型与界面 |
 | 高风险操作审批阈值 | 已可配置 | 通过既有审批规则由管理员维护，未写死 |
-| Playwright 实际执行结果 | 未知 | 首次执行在 CI e2e job，观察模式 |
+| Playwright 实际执行结果 | **已通过** | CI e2e job 真实执行 3 个 spec 通过（PR #51 第 6 项检查） |
 | 并发写测试 | 未覆盖 | SQLite 并发写锁风险，建议 PostgreSQL 环境补测 |
 | HR/固定资产/项目/开放 API/供应商协同/预算 | 未启动 | 任务书要求只审计不开发，见差距矩阵 |
 
