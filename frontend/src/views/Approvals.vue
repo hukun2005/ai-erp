@@ -12,6 +12,9 @@ import {
   salesApi,
   stocktakeApi,
 } from '../api'
+import { useUserStore } from '../stores/user'
+
+const userStore = useUserStore()
 
 const loading = ref(false)
 const list = ref([])
@@ -131,6 +134,101 @@ async function viewLogs(row) {
 
 const ACTION_TEXT = { submit: '提交', approve: '通过', reject: '驳回' }
 
+const SNAPSHOT_STATUS = {
+  pending: { text: '审批中', type: 'warning' },
+  approved: { text: '已通过', type: 'success' },
+  rejected: { text: '已驳回', type: 'danger' },
+  superseded: { text: '已被新版本替代', type: 'info' },
+  cancelled: { text: '已取消', type: 'info' },
+}
+
+// 审批快照：流程版本 + 业务数据快照 + 关键字段变更是否需重审
+const canManageImpact = computed(() => userStore.hasPerm('approval:manage'))
+const snapVisible = ref(false)
+const snapLoading = ref(false)
+const snapRow = ref(null)
+const snapshots = ref([])
+const criticalFields = ref([])
+const impactInputs = reactive({})
+const impactResult = ref(null)
+const impactLoading = ref(false)
+const reopening = ref(false)
+
+const latestSnapshot = computed(() =>
+  snapshots.value.length ? snapshots.value[snapshots.value.length - 1] : null,
+)
+
+async function openSnapshots(row) {
+  snapRow.value = row
+  snapVisible.value = true
+  snapLoading.value = true
+  snapshots.value = []
+  impactResult.value = null
+  criticalFields.value = []
+  Object.keys(impactInputs).forEach((key) => delete impactInputs[key])
+  try {
+    const data = await approvalApi.snapshots(row.order_type, row.order_id)
+    snapshots.value = data.items || []
+    if (canManageImpact.value) {
+      try {
+        const result = await approvalApi.changeImpact(row.order_type, row.order_id, {})
+        criticalFields.value = result.critical_fields || []
+      } catch {
+        criticalFields.value = []
+      }
+    }
+  } catch {
+    // 无审批权限时的错误由拦截器提示
+  } finally {
+    snapLoading.value = false
+  }
+}
+
+async function evaluateImpact() {
+  if (!snapRow.value) return
+  const changes = {}
+  for (const field of criticalFields.value) {
+    const value = impactInputs[field]
+    if (value !== '' && value !== undefined && value !== null) changes[field] = value
+  }
+  impactLoading.value = true
+  try {
+    impactResult.value = await approvalApi.changeImpact(snapRow.value.order_type, snapRow.value.order_id, changes)
+  } finally {
+    impactLoading.value = false
+  }
+}
+
+async function reopenApproval() {
+  if (!snapRow.value) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('请填写重新审批原因（会写入审批快照与审计日志）', '重新进入审批', {
+      inputPattern: /\S+/,
+      inputErrorMessage: '原因不能为空',
+    })
+    reason = result.value
+  } catch {
+    return
+  }
+  reopening.value = true
+  try {
+    await approvalApi.reopen(snapRow.value.order_type, snapRow.value.order_id, reason)
+    ElMessage.success('已重新进入审批')
+    await openSnapshots(snapRow.value)
+    load()
+  } finally {
+    reopening.value = false
+  }
+}
+
+function snapshotBusiness(snapshot) {
+  const business = snapshot?.business || {}
+  const keys = Object.keys(business)
+  if (!keys.length) return '—'
+  return keys.map((key) => `${key}: ${business[key]}`).join('；')
+}
+
 onMounted(load)
 </script>
 
@@ -221,11 +319,12 @@ onMounted(load)
         <el-table-column label="订单日期" width="150">
           <template #default="{ row }">{{ date(row.order_date) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
             <el-button link type="success" @click="openAction(row, 'approve')">通过</el-button>
             <el-button link type="danger" @click="openAction(row, 'reject')">驳回</el-button>
             <el-button link type="primary" @click="viewLogs(row)">轨迹</el-button>
+            <el-button link type="primary" @click="openSnapshots(row)">版本</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -281,6 +380,77 @@ onMounted(load)
       </el-timeline>
       <div v-else class="empty-text">暂无审批记录</div>
     </el-drawer>
+
+    <el-drawer
+      v-model="snapVisible"
+      :title="`审批版本与快照 · ${snapRow?.order_no || ''}`"
+      size="560px"
+    >
+      <div v-loading="snapLoading">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="审批发起时冻结流程版本与业务数据快照；关键金额、数量、客户、供应商变更后应重新审批"
+          class="snap-tip"
+        />
+        <el-timeline v-if="snapshots.length">
+          <el-timeline-item
+            v-for="snap in snapshots"
+            :key="snap.id"
+            :timestamp="`${datetime(snap.created_at)}${snap.closed_at ? ' → ' + datetime(snap.closed_at) : ''}`"
+            :type="SNAPSHOT_STATUS[snap.status]?.type || 'primary'"
+          >
+            <div class="snap-head">
+              <b>版本 v{{ snap.version }}</b>
+              <el-tag size="small" :type="SNAPSHOT_STATUS[snap.status]?.type || 'info'" effect="plain">
+                {{ SNAPSHOT_STATUS[snap.status]?.text || snap.status }}
+              </el-tag>
+              <span class="hint">金额 {{ money(snap.amount) }}</span>
+            </div>
+            <p class="snap-line"><span class="label">发起人</span>{{ snap.created_by || '—' }}</p>
+            <p v-if="snap.reason" class="snap-line"><span class="label">原因</span>{{ snap.reason }}</p>
+            <p class="snap-line"><span class="label">流程</span>{{ JSON.stringify(snap.flow) }}</p>
+            <p class="snap-line"><span class="label">数据快照</span>{{ snapshotBusiness(snap) }}</p>
+          </el-timeline-item>
+        </el-timeline>
+        <div v-else class="empty-text">暂无审批快照</div>
+
+        <template v-if="canManageImpact && snapshots.length">
+          <el-divider content-position="left">关键变更影响评估</el-divider>
+          <p class="hint">填写拟修改的字段新值，系统按快照版本判定是否需要重新审批（留空字段不参与评估）。</p>
+          <el-form v-if="criticalFields.length" label-width="120px" size="small">
+            <el-form-item v-for="field in criticalFields" :key="field" :label="field">
+              <el-input v-model="impactInputs[field]" placeholder="新值（可选）" />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="impactLoading" @click="evaluateImpact">评估影响</el-button>
+            </el-form-item>
+          </el-form>
+          <div v-else class="hint">暂无关键字段定义</div>
+
+          <el-alert
+            v-if="impactResult"
+            :type="impactResult.required ? 'warning' : 'success'"
+            :closable="false"
+            show-icon
+            :title="impactResult.required ? '关键字段变更，需要重新审批' : '未命中关键字段，无需重新审批'"
+          >
+            <p v-if="impactResult.reasons?.length">触发原因：{{ impactResult.reasons.join('；') }}</p>
+            <p>当前快照版本：v{{ impactResult.snapshot_version }}</p>
+          </el-alert>
+
+          <div
+            v-if="latestSnapshot && ['approved', 'superseded'].includes(latestSnapshot.status)"
+            class="snap-actions"
+          >
+            <el-button type="warning" plain :loading="reopening" @click="reopenApproval">
+              重新进入审批
+            </el-button>
+          </div>
+        </template>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -334,5 +504,38 @@ onMounted(load)
 
 .overdue {
   color: #dc2626;
+}
+
+.snap-tip {
+  margin-bottom: 12px;
+}
+
+.snap-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.snap-line {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.snap-line .label {
+  display: inline-block;
+  width: 64px;
+  color: var(--text-muted);
+}
+
+.snap-actions {
+  margin-top: 14px;
 }
 </style>

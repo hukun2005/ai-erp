@@ -81,6 +81,14 @@ export const purchaseApi = {
 export const approvalApi = {
   pending: (params) => http.get('/approvals/pending', { params }),
   logs: (orderType, orderId) => http.get(`/approvals/${orderType}/${orderId}/logs`),
+  // 审批版本快照：流程版本、业务数据快照、审批前后差异
+  snapshots: (orderType, orderId) => http.get(`/approvals/${orderType}/${orderId}/snapshots`),
+  // 关键字段变更判定：金额/数量/客户/供应商变化是否需要重新审批
+  changeImpact: (orderType, orderId, changes) =>
+    http.post(`/approvals/${orderType}/${orderId}/change-impact`, { changes: changes || {} }),
+  // 已审批通过的单据因关键变更重新进入审批
+  reopen: (orderType, orderId, reason) =>
+    http.post(`/approvals/${orderType}/${orderId}/reopen`, { reason }),
 }
 
 export const returnsApi = {
@@ -223,6 +231,22 @@ export const userApi = {
   remove: (id) => http.delete(`/users/${id}`),
   sendCode: (phone) => http.post('/users/send-code', { phone }),
   registerByPhone: (data) => http.post('/users/register', data),
+}
+
+/**
+ * 数据范围权限：后端在查询层强制，前端只负责配置与展示服务端返回的「有效范围」，
+ * 不得在前端自行推断最终授权结果。
+ */
+export const dataScopeApi = {
+  // 当前登录用户在各资源上实际生效的数据范围（所有登录用户可读）
+  effective: () => http.get('/data-scope/effective'),
+  // 按角色/用户读取数据范围配置（需 user:manage）
+  rules: (subjectType, subject) =>
+    http.get('/data-scope/rules', { params: { subject_type: subjectType, subject } }),
+  // 保存配置（需 user:manage，后端记录变更历史）
+  saveRules: (data) => http.put('/data-scope/rules', data),
+  // 数据范围变更历史（需 user:manage）
+  logs: (params) => http.get('/data-scope/logs', { params }),
 }
 
 export const aiApi = {
@@ -954,7 +978,12 @@ export const documentLinkApi = {
 
 export const consistencyApi = {
   summary: (days = 7) => http.get('/consistency/summary', { params: { days } }),
+  // 同步检测（保留兼容）：只登记异常，不修改业务数据
   runCheck: (data) => http.post('/consistency/checks', data),
+  // 异步任务：创建后台检测任务，排队执行，可轮询真实进度
+  startRun: (data) => http.post('/consistency/runs', data),
+  getRun: (id) => http.get(`/consistency/runs/${id}`),
+  retryRun: (id) => http.post(`/consistency/runs/${id}/retry`),
   checks: (params) => http.get('/consistency/checks', { params }),
   issues: (params) => http.get('/consistency/issues', { params }),
   issueDetail: (id) => http.get(`/consistency/issues/${id}`),
@@ -963,6 +992,12 @@ export const consistencyApi = {
 
 export const qualityApi = {
   overview: () => http.get('/quality/overview'),
+  // 检验标准库：物料/工序/成品/出货检验标准，版本化管理
+  standards: (params) => http.get('/quality/standards', { params }),
+  createStandard: (data) => http.post('/quality/standards', data),
+  archiveStandard: (id) => http.post(`/quality/standards/${id}/archive`),
+  // 质量指标：真实检验/不合格/CAPA 数据聚合
+  metrics: (days = 90) => http.get('/quality/metrics', { params: { days } }),
   inspections: (params) => http.get('/quality/inspections', { params }),
   inspectionDetail: (id) => http.get(`/quality/inspections/${id}`),
   submitInspection: (id, data) => http.post(`/quality/inspections/${id}/submit`, data),

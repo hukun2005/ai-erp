@@ -680,6 +680,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'data-scope',
+    name: 'data-scope',
+    component: () => import('../views/DataScope.vue'),
+    meta: {
+      title: '数据范围权限',
+      icon: 'Lock',
+      perm: 'user:manage',
+      group: '系统设置',
+      desc: '按角色/用户细化各模块可见的全企业/部门/本人/仓库/客户/供应商数据',
+    },
+  },
+  {
     path: 'audit-logs',
     name: 'audit-logs',
     component: () => import('../views/AuditLogs.vue'),
