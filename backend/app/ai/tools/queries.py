@@ -28,7 +28,8 @@ from ...models import (
 )
 from ...permissions import has_permission
 from ...scoping import apply_owner_scope
-from ...services import analytics, approvals as approval_service, payables as payable_service
+from ...services import analytics, field_guard
+from ...services import approvals as approval_service, payables as payable_service
 from .base import Tool, ToolContext
 from .registry import register
 
@@ -238,9 +239,7 @@ def _get_stock(ctx: ToolContext, params: GetStockParams) -> dict:
     sold = {row["id"]: row["qty"] for row in analytics.product_sales(ctx.db, 30, ctx.owner)}
     transit = _in_transit(ctx.db)
     # 成本价只对能看到库存或财务的角色开放，销售员只能看数量
-    show_cost = has_permission(ctx.user.role, "inventory:view") or has_permission(
-        ctx.user.role, "finance:view"
-    )
+    show_cost = field_guard.can_view_field(ctx.db, ctx.user, "product", "cost_price")
 
     rows = []
     for product in products:

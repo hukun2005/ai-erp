@@ -216,7 +216,7 @@ def export_data(
 
     end_exclusive = end_dt + timedelta(days=1)
     try:
-        path = exchange.build_export(db, start_dt, end_exclusive)
+        path = exchange.build_export(db, start_dt, end_exclusive, user=user)
     except Exception as exc:  # noqa: BLE001 导出异常兜底，避免日志缺失
         _log_failed(user, request, "期末导出", f"导出异常：{exc}", 500)
         raise

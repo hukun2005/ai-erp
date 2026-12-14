@@ -3791,6 +3791,52 @@ class BusinessFieldPermission(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
+class DataScopeRule(Base):
+    """数据范围规则：按「角色或用户 × 资源」配置可见数据边界。
+
+    scope_type 支持 all（全企业）/own（本人负责）/department（本部门）/
+    warehouse（指定仓库）/customer（指定客户）/supplier（指定供应商）。
+    用户级配置覆盖角色级配置；所有过滤都在后端 SQL 层执行，前端隐藏不构成安全边界。
+    """
+
+    __tablename__ = "data_scope_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "subject_type", "subject", "resource",
+            name="uq_data_scope_rule",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    subject_type: Mapped[str] = mapped_column(String(10), default="role", index=True)  # role / user
+    subject: Mapped[str] = mapped_column(String(50), default="", index=True)
+    resource: Mapped[str] = mapped_column(String(20), default="", index=True)
+    scope_type: Mapped[str] = mapped_column(String(20), default="all", index=True)
+    warehouse_ids: Mapped[str] = mapped_column(String(300), default="")
+    customer_ids: Mapped[str] = mapped_column(String(300), default="")
+    supplier_ids: Mapped[str] = mapped_column(String(300), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class DataScopeChangeLog(Base):
+    """数据范围变更历史：记录操作人、时间、原因与变更前后内容。"""
+
+    __tablename__ = "data_scope_change_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    subject_type: Mapped[str] = mapped_column(String(10), default="")
+    subject: Mapped[str] = mapped_column(String(50), default="", index=True)
+    resource: Mapped[str] = mapped_column(String(20), default="", index=True)
+    before: Mapped[str] = mapped_column(Text, default="")
+    after: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
 class BusinessFieldRegistryVersion(Base):
     """字段注册表版本：同步、启停、权限变更都留痕，便于回溯。"""
 
