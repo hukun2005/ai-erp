@@ -761,6 +761,34 @@ class VerificationCode(Base):
 
 
 # ---------------- 订单审批 ----------------
+class ApprovalSnapshot(Base):
+    """审批版本快照：提交时冻结当时的流程配置与业务数据。
+
+    之后管理员修改审批规则、商品价格或单据字段，都不会影响已经发起的审批：
+    审批人看到的仍是提交那一刻的流程与金额，历史决策可以完整复现。
+    """
+
+    __tablename__ = "approval_snapshots"
+    __table_args__ = (
+        UniqueConstraint("order_type", "order_id", "version", name="uq_approval_snapshot"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_type: Mapped[str] = mapped_column(String(20), index=True)
+    order_id: Mapped[int] = mapped_column(Integer, index=True)
+    order_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # in_flight / approved / rejected / superseded / voided
+    status: Mapped[str] = mapped_column(String(20), default="in_flight", index=True)
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    flow: Mapped[str] = mapped_column(Text, default="")  # JSON：各级规则、审批人、会签/或签
+    business: Mapped[str] = mapped_column(Text, default="")  # JSON：单据业务数据快照
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
 class ApprovalLog(Base):
     """订单审批留痕：提交、通过、驳回逐条追加，不覆盖历史。
 
