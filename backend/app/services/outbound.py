@@ -227,6 +227,11 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     if shortages:
         raise HTTPException(status_code=400, detail="库存不足：" + "；".join(shortages))
 
+    # 出库前自动生成 OQC 出货检验任务（幂等；检验结论不阻断发货，异常由 NCR 闭环）
+    from . import quality as quality_service
+
+    quality_service.auto_oqc_for_outbound(db, outbound, user)
+
     for item in outbound.items:
         product = products[item.product_id]
         # 先按当前批次成本层结转 COGS（FIFO 需在扣减前看到完整层），再扣库存

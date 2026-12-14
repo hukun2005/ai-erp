@@ -345,6 +345,21 @@ def _ensure_unit_columns(conn, tables: Set[str]) -> None:
                 conn.execute(text(f"ALTER TABLE inbound_items ADD COLUMN {name} {ddl}"))
 
 
+def _ensure_quality_columns(conn, tables: Set[str]) -> None:
+    """质量检验标准快照列：老库升级只补列，历史检验单保持原值（版本 0）。"""
+    columns = _columns(conn, tables, "quality_inspections")
+    if not columns:
+        return
+    for name, ddl in (
+        ("standard_id", "INTEGER"),
+        ("standard_version", "INTEGER DEFAULT 0"),
+        ("aql", "FLOAT DEFAULT 0"),
+        ("sample_level", "VARCHAR(20) DEFAULT ''"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE quality_inspections ADD COLUMN {name} {ddl}"))
+
+
 def _ensure_dynamic_view_columns(conn, tables: Set[str]) -> None:
     """动态视图四级配置依赖的归属列：租户、部门、岗位。
 
@@ -455,6 +470,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_audit_columns(conn, tables)
         _ensure_audit_triggers(conn, tables, target.dialect.name)
         _ensure_unit_columns(conn, tables)
+        _ensure_quality_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")
