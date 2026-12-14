@@ -13,7 +13,7 @@
 | #54 | `feat/141-a-frontend-integration` | 后端能力前端统一接入 + PRE_AUDIT 文档 | P0 |
 | #55 | `feat/141-b-oqc-gate` | OQC 出库强制控制与授权放行 | P0 |
 | #56 | `feat/141-d-e2e-gate` | E2E 强制 CI 门禁与失败证据 | P0 |
-| 待创建 | `docs/141-delivery` | 本报告及其余 1.4.1 文档 | — |
+| #57 | `docs/141-delivery` | 本报告及其余 1.4.1 文档 | — |
 
 **已合并 PR：0**（按任务要求不自动合并）。
 
