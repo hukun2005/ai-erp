@@ -245,7 +245,9 @@ def test_bom_master_detail_and_compare(api):
     assert item["actual_required_qty"] == 2.1
     assert detail["cost_summary"]["item_material_cost"] == round(2 * 1.05 * 38.5, 2)
     assert detail["processes"] == ["组装"]
-    assert "substitute_material" in detail["unsupported_fields"]
+    # PR-05 起替代料有真实来源（bom_item_substitutes），不再标注为不支持
+    assert item["substitutes"] == []
+    assert "substitute_material" not in detail["unsupported_fields"]
 
     second = client.post(
         "/api/boms",

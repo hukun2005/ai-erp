@@ -22,6 +22,7 @@ from ..deps import require_perm
 from ..models import (
     BillOfMaterials,
     BomItem,
+    BomItemSubstitute,
     Customer,
     Product,
     ProductionOrder,
@@ -116,6 +117,20 @@ def serialize_item(item: BomItem, stock_qty: Optional[int] = None) -> dict:
         "stock_qty": stock_qty if stock_qty is not None else 0,
         "default_warehouse_id": item.default_warehouse_id,
         "default_location_id": item.default_location_id,
+        "substitutes": [
+            {
+                "id": substitute.id,
+                "product_id": substitute.product_id,
+                "product_sku": substitute.product.sku if substitute.product else "",
+                "product_name": substitute.product.name if substitute.product else "",
+                "unit": substitute.product.unit if substitute.product else "",
+                "usage_ratio": substitute.usage_ratio,
+                "priority": substitute.priority,
+                "is_active": bool(substitute.is_active),
+                "remark": substitute.remark,
+            }
+            for substitute in item.substitutes or []
+        ],
         "remark": item.remark,
     }
 
@@ -173,7 +188,12 @@ def serialize_bom(bom: BillOfMaterials, stock_map: Optional[Dict[int, int]] = No
 def _get(db: Session, bom_id: int) -> BillOfMaterials:
     bom = db.scalar(
         select(BillOfMaterials)
-        .options(selectinload(BillOfMaterials.items).selectinload(BomItem.product))
+        .options(
+            selectinload(BillOfMaterials.items).selectinload(BomItem.product),
+            selectinload(BillOfMaterials.items)
+            .selectinload(BomItem.substitutes)
+            .selectinload(BomItemSubstitute.product),
+        )
         .where(BillOfMaterials.id == bom_id)
     )
     if not bom:
@@ -209,6 +229,33 @@ def _validate_items(db: Session, items, product_id: int) -> None:
                 raise HTTPException(status_code=400, detail="子件默认库位不存在")
             if item.default_warehouse_id and location.warehouse_id != item.default_warehouse_id:
                 raise HTTPException(status_code=400, detail="子件默认库位不属于所选仓库")
+        _validate_substitutes(db, item, product_id)
+
+
+def _validate_substitutes(db: Session, item, product_id: int) -> None:
+    """替代料校验：不能顶替自己、不能是成品本身、类型必须可领料且不重复。"""
+    seen: Set[int] = set()
+    for substitute in getattr(item, "substitutes", []) or []:
+        if substitute.product_id == item.product_id:
+            raise HTTPException(status_code=400, detail="替代料不能与主料相同")
+        if substitute.product_id == product_id:
+            raise HTTPException(status_code=400, detail="替代料不能是 BOM 成品本身")
+        if substitute.product_id in seen:
+            raise HTTPException(status_code=400, detail="同一子件的替代料重复")
+        seen.add(substitute.product_id)
+        product = db.get(Product, substitute.product_id)
+        if not product:
+            raise HTTPException(status_code=400, detail="替代料不存在")
+        if not product.is_active:
+            raise HTTPException(
+                status_code=400,
+                detail=f"替代料「{product.sku} {product.name}」已停用，不能加入 BOM",
+            )
+        if product.product_type not in ("raw_material", "finished_good"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"替代料「{product.sku} {product.name}」类型不支持生产领料",
+            )
 
 
 def _cycle_warning(db: Session, product_id: int, child_ids: List[int]) -> Optional[str]:
@@ -411,30 +458,39 @@ def _new_bom_from(
         change_reason=(reason or "")[:300],
     )
     for item in bom.items:
-        clone.items.append(
-            BomItem(
-                product_id=item.product_id,
-                quantity=item.quantity,
-                remark=item.remark,
-                seq=item.seq,
-                unit=item.unit,
-                loss_rate=item.loss_rate,
-                usage_ratio=item.usage_ratio,
-                is_customer_supplied=item.is_customer_supplied,
-                customer_product_code=item.customer_product_code,
-                customer_product_name=item.customer_product_name,
-                customer_product_spec=item.customer_product_spec,
-                process_name=item.process_name,
-                unit_price=item.unit_price,
-                amount=item.amount,
-                tax_rate=item.tax_rate,
-                tax_price=item.tax_price,
-                tax_amount=item.tax_amount,
-                work_amount=item.work_amount,
-                default_warehouse_id=item.default_warehouse_id,
-                default_location_id=item.default_location_id,
-            )
+        line = BomItem(
+            product_id=item.product_id,
+            quantity=item.quantity,
+            remark=item.remark,
+            seq=item.seq,
+            unit=item.unit,
+            loss_rate=item.loss_rate,
+            usage_ratio=item.usage_ratio,
+            is_customer_supplied=item.is_customer_supplied,
+            customer_product_code=item.customer_product_code,
+            customer_product_name=item.customer_product_name,
+            customer_product_spec=item.customer_product_spec,
+            process_name=item.process_name,
+            unit_price=item.unit_price,
+            amount=item.amount,
+            tax_rate=item.tax_rate,
+            tax_price=item.tax_price,
+            tax_amount=item.tax_amount,
+            work_amount=item.work_amount,
+            default_warehouse_id=item.default_warehouse_id,
+            default_location_id=item.default_location_id,
         )
+        for substitute in item.substitutes or []:
+            line.substitutes.append(
+                BomItemSubstitute(
+                    product_id=substitute.product_id,
+                    usage_ratio=substitute.usage_ratio,
+                    priority=substitute.priority,
+                    is_active=substitute.is_active,
+                    remark=substitute.remark,
+                )
+            )
+        clone.items.append(line)
     db.add(clone)
     db.flush()
     return clone
@@ -475,27 +531,36 @@ def _apply_payload(db: Session, bom: BillOfMaterials, payload: BomIn) -> Product
     bom.items.clear()
     for index, item in enumerate(payload.items, start=1):
         material = db.get(Product, item.product_id)
-        bom.items.append(
-            BomItem(
-                product_id=item.product_id,
-                quantity=item.quantity,
-                remark=item.remark,
-                seq=item.seq or index,
-                unit=item.unit or (material.unit if material else ""),
-                loss_rate=item.loss_rate,
-                usage_ratio=item.usage_ratio,
-                is_customer_supplied=item.is_customer_supplied,
-                customer_product_code=item.customer_product_code,
-                customer_product_name=item.customer_product_name,
-                customer_product_spec=item.customer_product_spec,
-                process_name=item.process_name,
-                unit_price=item.unit_price,
-                tax_rate=item.tax_rate,
-                work_amount=item.work_amount,
-                default_warehouse_id=item.default_warehouse_id,
-                default_location_id=item.default_location_id,
-            )
+        line = BomItem(
+            product_id=item.product_id,
+            quantity=item.quantity,
+            remark=item.remark,
+            seq=item.seq or index,
+            unit=item.unit or (material.unit if material else ""),
+            loss_rate=item.loss_rate,
+            usage_ratio=item.usage_ratio,
+            is_customer_supplied=item.is_customer_supplied,
+            customer_product_code=item.customer_product_code,
+            customer_product_name=item.customer_product_name,
+            customer_product_spec=item.customer_product_spec,
+            process_name=item.process_name,
+            unit_price=item.unit_price,
+            tax_rate=item.tax_rate,
+            work_amount=item.work_amount,
+            default_warehouse_id=item.default_warehouse_id,
+            default_location_id=item.default_location_id,
         )
+        for substitute in item.substitutes:
+            line.substitutes.append(
+                BomItemSubstitute(
+                    product_id=substitute.product_id,
+                    usage_ratio=substitute.usage_ratio,
+                    priority=substitute.priority,
+                    is_active=substitute.is_active,
+                    remark=substitute.remark,
+                )
+            )
+        bom.items.append(line)
     db.flush()
     bom.level_count = _level_count(db, bom)
     return product
@@ -515,7 +580,12 @@ def list_boms(
 ):
     stmt = (
         select(BillOfMaterials)
-        .options(selectinload(BillOfMaterials.items).selectinload(BomItem.product))
+        .options(
+            selectinload(BillOfMaterials.items).selectinload(BomItem.product),
+            selectinload(BillOfMaterials.items)
+            .selectinload(BomItem.substitutes)
+            .selectinload(BomItemSubstitute.product),
+        )
         .join(Product, Product.id == BillOfMaterials.product_id)
     )
     if keyword:

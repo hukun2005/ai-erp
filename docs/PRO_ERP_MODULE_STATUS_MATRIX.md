@@ -60,13 +60,13 @@
 
 | 模块 | 状态 | 后端证据 | 前端证据 | 测试 | 缺口 |
 |---|---|---|---|---|---|
-| BOM 主数据 | 已完整实现 | `bom.py`（CRUD/审核/版本/影响分析/树展开） | `Bom.vue`、`ProBom.vue` | `test_bom_management.py` | — |
-| BOM 库存联动 | 已完整实现 | `bom_stock.bom_stock_payload`（成品+子件+仓库分布+批次下钻） | `ProBom.vue` 主从表 | `test_bom_stock.py`、`e2e/bom-stock.spec.js` | 无跨请求缓存 |
+| BOM 主数据 | 已完整实现 | `bom.py`（CRUD/审核/版本/影响分析/树展开/替代料 `bom_item_substitutes`） | `Bom.vue`（替代料选择）、`ProBom.vue` | `test_bom_management.py`、`test_pr05_bom_production.py` | — |
+| BOM 库存联动 | 已完整实现 | `bom_stock.bom_stock_payload`（成品+子件+替代料库存+仓库分布+批次下钻） | `ProBom.vue` 主从表 | `test_bom_stock.py`、`e2e/bom-stock.spec.js` | 无跨请求缓存 |
 | BOM 多级展开 | 已完整实现 | `bom_stock.bom_stock_tree_payload` | `ProBom.vue` 层级展开 | `test_bom_stock.py` | — |
-| MRP | 已完整实现 | `production_center/mrp.py`（可用/预留/在途/损耗/缺口） | `ProductionCenter.vue` | `test_mrp_available.py` | 与 `bom_requirement_payload` 口径需统一 |
+| MRP | 已完整实现 | `production_center/mrp.py`（可用/预留/在途/损耗/缺口/替代料覆盖） | `ProductionCenter.vue` | `test_mrp_available.py`、`test_pr05_bom_production.py` | 已与 `bom_requirement_payload` 对拍（同一展开引擎，PR-05） |
 | 生产计划/排程 | 已完整实现 | `production_center/scheduling.py`、产能模型、工作日历 | `ProductionCenter.vue` | `test_production_center.py` | — |
 | 生产工单 | 已完整实现 | `production.py`、`production_center/orders.py` | `Production.vue`、`ProductionOrders.vue` | `test_production_center.py` | — |
-| 领料/退料/补料/超领 | 已完整实现 | `production_center/materials.py`、`ProductionOverissue` 审批 | `ProductionMaterials.vue` | `test_production_center.py` | G-07 简单工单无幂等 |
+| 领料/退料/补料/超领 | 已完整实现 | `production_center/materials.py`、`ProductionOverissue` 审批；简单工单 `/issue` 幂等键 `production_issue_requests` | `ProductionMaterials.vue`、`Production.vue` | `test_production_center.py`、`test_pr05_bom_production.py` | G-07 已关闭 |
 | 完工入库 | 已完整实现 | `production.py::change_status complete`（库存 + 成本回写 + 自动 FQC） | `Production.vue` | `test_qms_automation.py` | — |
 | 生产成本 | 部分实现 | `production_center/costing.py`、`ProductionCostSettlement` | `CostProfit.vue` | `test_production_final_expansion.py` | Float 精度 |
 | 设备/维护/班次/异常 | 已完整实现 | `production_center/equipment.py`、`handover.py`、`exceptions.py` | `EquipmentMaintenance.vue`、`ShiftHandover.vue` | `test_production_final_expansion.py` | — |

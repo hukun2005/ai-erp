@@ -1403,6 +1403,34 @@ class BomItem(Base):
 
     bom: Mapped["BillOfMaterials"] = relationship(back_populates="items")
     product: Mapped["Product"] = relationship()
+    substitutes: Mapped[List['BomItemSubstitute']] = relationship(
+        back_populates="item", cascade="all, delete-orphan"
+    )
+
+
+class BomItemSubstitute(Base):
+    """BOM 子件替代料：主料不足时按优先级用替代料覆盖，不改变主料标准用量。
+
+    usage_ratio 表示「1 个主料需要用多少个替代料顶替」，默认 1:1；
+    priority 越小越优先使用。替代料只参与需求测算与建议，不会自动改库存。
+    """
+
+    __tablename__ = "bom_item_substitutes"
+    __table_args__ = (
+        UniqueConstraint("bom_item_id", "product_id", name="uq_bom_item_substitute"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bom_item_id: Mapped[int] = mapped_column(ForeignKey("bom_items.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    usage_ratio: Mapped[float] = mapped_column(Float, default=1.0)
+    priority: Mapped[int] = mapped_column(Integer, default=100)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    remark: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    item: Mapped["BomItem"] = relationship(back_populates="substitutes")
+    product: Mapped["Product"] = relationship()
 
 
 class ProductionOrder(Base):
@@ -1525,6 +1553,30 @@ class ProductionExpense(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     production: Mapped["ProductionOrder"] = relationship(back_populates="expenses")
+
+
+class ProductionIssueRequest(Base):
+    """生产领料幂等记录：同一工单 + 同一幂等键只真正扣减一次库存。
+
+    幂等键由调用方传入（请求体 idempotency_key 或 Idempotency-Key 头）；
+    payload_hash 用于识别「同一幂等键但内容不同」的冲突提交。
+    """
+
+    __tablename__ = "production_issue_requests"
+    __table_args__ = (
+        UniqueConstraint("production_id", "idempotency_key", name="uq_production_issue_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    production_id: Mapped[int] = mapped_column(ForeignKey("production_orders.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120), index=True)
+    payload_hash: Mapped[str] = mapped_column(String(64), default="")
+    warehouse_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("warehouses.id"), nullable=True, default=None
+    )
+    items_json: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
 # ---------------- 销售报价 ----------------

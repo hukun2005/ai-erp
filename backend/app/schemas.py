@@ -892,6 +892,16 @@ class SupplierPaymentMatchRequest(BaseModel):
 
 
 # ---------- BOM ----------
+class BomSubstituteIn(BaseModel):
+    """BOM 子件替代料行：1 个主料需要用 usage_ratio 个替代料顶替。"""
+
+    product_id: int
+    usage_ratio: float = Field(default=1.0, gt=0)
+    priority: int = Field(default=100, ge=0, le=9999)
+    is_active: bool = True
+    remark: str = ""
+
+
 class BomItemIn(BaseModel):
     product_id: int
     quantity: float = Field(gt=0)
@@ -911,6 +921,8 @@ class BomItemIn(BaseModel):
     work_amount: float = Field(default=0.0, ge=0)
     default_warehouse_id: Optional[int] = None
     default_location_id: Optional[int] = None
+    substitutes: List[BomSubstituteIn] = Field(default_factory=list, max_length=20)
+
 
 
 class BomIn(BaseModel):
@@ -973,6 +985,8 @@ class MaterialIssue(BaseModel):
     items: List[MaterialIssueItem] = []  # 留空则按未领数量整单领料
     warehouse_id: Optional[int] = None  # 领料仓，不传则默认仓
     remark: str = ""
+    # 幂等键：同一工单同一键重复提交只扣减一次；也可用 Idempotency-Key 请求头传入
+    idempotency_key: str = Field(default="", max_length=120)
 
 
 class ProcessScan(BaseModel):

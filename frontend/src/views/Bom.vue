@@ -63,7 +63,7 @@ const blank = () => ({
   energy_cost: 0,
   manufacturing_cost: 0,
   change_reason: '',
-  items: [{ product_id: null, quantity: 1, loss_rate: 0, tax_rate: 0, process_name: '', remark: '' }],
+  items: [{ product_id: null, quantity: 1, loss_rate: 0, tax_rate: 0, process_name: '', remark: '', substitutes: [] }],
 })
 const form = reactive(blank())
 
@@ -131,6 +131,13 @@ function openEdit(row) {
       tax_rate: item.tax_rate || 0,
       process_name: item.process_name || '',
       remark: item.remark || '',
+      substitutes: (item.substitutes || []).map((sub) => ({
+        product_id: sub.product_id,
+        usage_ratio: sub.usage_ratio ?? 1,
+        priority: sub.priority ?? 100,
+        is_active: sub.is_active !== false,
+        remark: sub.remark || '',
+      })),
     })),
   })
   dialogVisible.value = true
@@ -221,7 +228,17 @@ function onProductChange() {
 }
 
 function addItem() {
-  form.items.push({ product_id: null, quantity: 1, loss_rate: 0, tax_rate: 0, process_name: '', remark: '' })
+  form.items.push({ product_id: null, quantity: 1, loss_rate: 0, tax_rate: 0, process_name: '', remark: '', substitutes: [] })
+}
+
+// 替代料按选择顺序生成优先级（越靠前越优先），用量系数默认 1:1
+function setSubstitutes(item, productIds) {
+  item.substitutes = (productIds || []).map((productId, index) => ({
+    product_id: productId,
+    usage_ratio: 1,
+    priority: (index + 1) * 10,
+    is_active: true,
+  }))
 }
 
 function removeItem(index) {
@@ -258,6 +275,15 @@ async function submit() {
       tax_rate: i.tax_rate,
       process_name: i.process_name,
       remark: i.remark,
+      substitutes: (i.substitutes || [])
+        .filter((sub) => sub.product_id && sub.product_id !== i.product_id)
+        .map((sub) => ({
+          product_id: sub.product_id,
+          usage_ratio: sub.usage_ratio || 1,
+          priority: sub.priority ?? 100,
+          is_active: sub.is_active !== false,
+          remark: sub.remark || '',
+        })),
     })),
   }
   if (editingId.value) {
@@ -567,6 +593,7 @@ onMounted(async () => {
               <span class="col-num">损耗率</span>
               <span class="col-num">税率%</span>
               <span class="col-process">工序</span>
+              <span class="col-substitutes">替代料</span>
               <span class="col-remark">备注</span>
               <span class="col-op"></span>
             </div>
@@ -583,6 +610,24 @@ onMounted(async () => {
               <el-input-number v-model="item.loss_rate" :min="0" :max="1" :step="0.01" :precision="2" class="col-num" />
               <el-input-number v-model="item.tax_rate" :min="0" :max="100" :precision="1" class="col-num" />
               <el-input v-model="item.process_name" placeholder="选填" class="col-process" />
+              <el-select
+                :model-value="(item.substitutes || []).map((sub) => sub.product_id)"
+                multiple
+                collapse-tags
+                filterable
+                clearable
+                placeholder="主料不足时按优先级顶替"
+                class="col-substitutes"
+                @change="(ids) => setSubstitutes(item, ids)"
+              >
+                <el-option
+                  v-for="p in rawMaterials.concat(finishedProducts)"
+                  :key="`sub-${p.id}`"
+                  :label="`${p.sku} ${p.name}（库存 ${p.stock_qty}）`"
+                  :value="p.id"
+                  :disabled="p.id === item.product_id"
+                />
+              </el-select>
               <el-input v-model="item.remark" placeholder="选填" class="col-remark" />
               <el-button class="col-op" link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
                 <el-icon><Delete /></el-icon>
@@ -735,6 +780,15 @@ onMounted(async () => {
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
+          <el-table-column label="替代料" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.substitutes && row.substitutes.length">
+                {{ row.substitutes.map((s) => `${s.product_name}${Number(s.usage_ratio || 1) !== 1 ? '×' + s.usage_ratio : ''}`).join('、') }}
+                <span v-if="row.substitute_covered_qty > 0" class="ok">（可覆盖 {{ row.substitute_covered_qty }}）</span>
+              </span>
+              <span v-else class="muted">-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="库存仓库" min-width="130" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.warehouses && row.warehouses.length">
@@ -779,6 +833,7 @@ onMounted(async () => {
         <p class="detail-remark">
           计划 {{ reqData.planned_qty }} · 物料 {{ reqData.summary.item_count }} 项 ·
           缺料 {{ reqData.summary.shortage_count }} 项 · 缺口合计 {{ reqData.summary.total_shortage_qty }} ·
+          替代料可覆盖 {{ reqData.summary.total_substitute_covered_qty }} ·
           建议采购合计 {{ reqData.summary.total_suggested_purchase_qty }}
         </p>
         <el-table :data="reqData.items" size="small" max-height="440">
@@ -795,6 +850,14 @@ onMounted(async () => {
             <template #default="{ row }">
               <span :class="{ danger: row.shortage_qty > 0 }">{{ row.shortage_qty }}</span>
             </template>
+          </el-table-column>
+          <el-table-column label="替代料覆盖" width="100" align="right">
+            <template #default="{ row }">
+              <span :class="{ ok: row.substitute_covered_qty > 0 }">{{ row.substitute_covered_qty }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="剩余缺口" width="90" align="right">
+            <template #default="{ row }">{{ row.substitute_remaining_shortage_qty }}</template>
           </el-table-column>
           <el-table-column prop="suggested_purchase_qty" label="建议采购" width="90" align="right" />
           <el-table-column label="状态" width="80" align="center">
@@ -925,6 +988,7 @@ onMounted(async () => {
 .col-product { flex: 1; min-width: 180px; }
 .col-num { width: 96px; }
 .col-process { width: 100px; }
+.col-substitutes { width: 170px; }
 .col-remark { width: 130px; }
 .col-op { width: 32px; }
 .detail-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; }
