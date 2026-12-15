@@ -33,6 +33,7 @@ def require_perm(permission: str):
 
     每次都从数据库解析当前用户的有效权限（角色 + 多角色 + 用户级授权），
     因此管理员撤销权限后，下一次请求立即被拒绝，不依赖重新登录。
+    依赖函数上标记 required_perms，供权限矩阵审计脚本/测试直接读取。
     """
 
     def checker(
@@ -46,6 +47,8 @@ def require_perm(permission: str):
             )
         return user
 
+    checker.required_perms = (permission,)
+    checker.permission_mode = "all"
     return checker
 
 
@@ -63,4 +66,6 @@ def require_any_perm(*permissions: str):
             )
         return user
 
+    checker.required_perms = tuple(permissions)
+    checker.permission_mode = "any"
     return checker
