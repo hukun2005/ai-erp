@@ -193,6 +193,8 @@ class SystemSetting(Base):
     oqc_enforce_mode: Mapped[str] = mapped_column(String(20), default="off")
     # 采购超收策略：warn（默认，仅提示，兼容旧行为）/ block（超过订单未入数量直接拒绝）
     over_receipt_policy: Mapped[str] = mapped_column(String(20), default="warn")
+    # IQC 来料待检库存策略：off（默认，待检不冻结，兼容旧行为）/ hold（待检数量冻结，检验放行后解冻）
+    iqc_hold_mode: Mapped[str] = mapped_column(String(20), default="off")
     updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -4411,6 +4413,9 @@ class QualityInspection(Base):
     inspector: Mapped[str] = mapped_column(String(50), default="")
     inspected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None, index=True)
     exempt_reason: Mapped[str] = mapped_column(String(300), default="")
+    # 本检验单持有的待检冻结数量：hold 模式下入库自动按批次冻结，
+    # 登记结果/授权放行/取消入库时按此数量精确解冻，保证冻结不泄漏、不误伤其他单据
+    hold_qty: Mapped[int] = mapped_column(Integer, default=0)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

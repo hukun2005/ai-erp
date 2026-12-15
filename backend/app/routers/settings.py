@@ -17,6 +17,7 @@ def _payload(db: Session) -> dict:
     row = settings_service.get(db)
     mode = settings_service.effective_oqc_mode(db)
     policy = settings_service.effective_over_receipt_policy(db)
+    hold_mode = settings_service.effective_iqc_hold_mode(db)
     return {
         "cost_method": row.cost_method,
         "cost_method_label": settings_service.COST_METHOD_LABELS.get(row.cost_method, row.cost_method),
@@ -31,6 +32,12 @@ def _payload(db: Session) -> dict:
         "over_receipt_policies": [
             {"value": value, "label": settings_service.OVER_RECEIPT_LABELS[value]}
             for value in settings_service.OVER_RECEIPT_POLICIES
+        ],
+        "iqc_hold_mode": hold_mode,
+        "iqc_hold_label": settings_service.IQC_HOLD_LABELS.get(hold_mode, hold_mode),
+        "iqc_hold_modes": [
+            {"value": value, "label": settings_service.IQC_HOLD_LABELS[value]}
+            for value in settings_service.IQC_HOLD_MODES
         ],
         "updated_by": row.updated_by,
         "updated_at": row.updated_at,
@@ -64,6 +71,12 @@ def update_settings(
         detail += (
             "；采购超收策略调整为 "
             f"{settings_service.OVER_RECEIPT_LABELS.get(payload.over_receipt_policy, payload.over_receipt_policy)}"
+        )
+    if payload.iqc_hold_mode is not None:
+        settings_service.update_iqc_hold_mode(db, payload.iqc_hold_mode, user.username)
+        detail += (
+            "；IQC 待检库存策略调整为 "
+            f"{settings_service.IQC_HOLD_LABELS.get(payload.iqc_hold_mode, payload.iqc_hold_mode)}"
         )
     record(
         username=user.username,
