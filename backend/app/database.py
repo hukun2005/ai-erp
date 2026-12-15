@@ -385,6 +385,14 @@ def _ensure_system_setting_columns(conn, tables: Set[str]) -> None:
                 "VARCHAR(20) DEFAULT 'warn'"
             )
         )
+    # IQC 待检冻结：老库默认 off，待检库存照旧可用，升级不改变既有行为
+    if "iqc_hold_mode" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE system_settings ADD COLUMN iqc_hold_mode "
+                "VARCHAR(20) DEFAULT 'off'"
+            )
+        )
 
 
 def _ensure_quality_columns(conn, tables: Set[str]) -> None:
@@ -397,6 +405,8 @@ def _ensure_quality_columns(conn, tables: Set[str]) -> None:
         ("standard_version", "INTEGER DEFAULT 0"),
         ("aql", "FLOAT DEFAULT 0"),
         ("sample_level", "VARCHAR(20) DEFAULT ''"),
+        # 待检冻结数量：老库补列默认 0，历史检验单不持有冻结
+        ("hold_qty", "INTEGER DEFAULT 0"),
     ):
         if name not in columns:
             conn.execute(text(f"ALTER TABLE quality_inspections ADD COLUMN {name} {ddl}"))

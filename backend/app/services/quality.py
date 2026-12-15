@@ -135,6 +135,90 @@ def _unfreeze(db: Session, product_id: int, warehouse_id: Optional[int], batch_n
     return float(int(round(release_qty)))
 
 
+def _balance_at(
+    db: Session,
+    product_id: int,
+    warehouse_id: Optional[int],
+    location_id: Optional[int],
+    batch_no: str,
+) -> Optional[StockBalance]:
+    """按仓库 + 库位 + 批次精确定位余额行，待检冻结必须落在实际入库的那一行。"""
+    stmt = select(StockBalance).where(StockBalance.product_id == int(product_id))
+    if warehouse_id:
+        stmt = stmt.where(StockBalance.warehouse_id == int(warehouse_id))
+    if location_id:
+        stmt = stmt.where(StockBalance.location_id == int(location_id))
+    stmt = stmt.where(StockBalance.batch_no == (batch_no or ""))
+    return db.scalars(stmt.order_by(StockBalance.id)).first()
+
+
+def hold_for_inspection(db: Session, inspection: QualityInspection) -> int:
+    """IQC 待检冻结：hold 模式下按入库批次冻结待检数量，并记录本单持有数量。
+
+    返回实际冻结数量；off 模式、免检单、非 IQC 或无对应余额行时返回 0，
+    保证升级后默认行为与旧版本一致。
+    """
+    from .settings_service import effective_iqc_hold_mode
+
+    if inspection.kind != "iqc" or inspection.inspection_mode == "exempt":
+        inspection.hold_qty = 0
+        return 0
+    if effective_iqc_hold_mode(db) != "hold":
+        inspection.hold_qty = 0
+        return 0
+    qty = int(round(float(inspection.received_qty or 0)))
+    if qty <= 0:
+        inspection.hold_qty = 0
+        return 0
+    balance = _balance_at(
+        db, inspection.product_id, inspection.warehouse_id, inspection.location_id, inspection.batch_no
+    )
+    if balance is None:
+        inspection.hold_qty = 0
+        return 0
+    available = int(balance.quantity or 0) - int(balance.frozen_qty or 0)
+    hold_qty = min(qty, max(available, 0))
+    if hold_qty <= 0:
+        inspection.hold_qty = 0
+        return 0
+    balance.frozen_qty = int(balance.frozen_qty or 0) + hold_qty
+    inspection.hold_qty = hold_qty
+    return hold_qty
+
+
+def release_hold(db: Session, inspection: QualityInspection) -> int:
+    """释放本检验单持有的待检冻结，返回实际解冻数量。
+
+    先按仓库 + 库位 + 批次精确定位，找不到再按仓库 + 批次回退，
+    防止冻结长期滞留导致库存被永久锁死。
+    """
+    held = int(inspection.hold_qty or 0)
+    inspection.hold_qty = 0
+    if held <= 0:
+        return 0
+    balance = _balance_at(
+        db, inspection.product_id, inspection.warehouse_id, inspection.location_id, inspection.batch_no
+    ) or _balance_for(db, inspection.product_id, inspection.warehouse_id, inspection.batch_no)
+    if balance is None or int(balance.frozen_qty or 0) <= 0:
+        return 0
+    released = min(held, int(balance.frozen_qty or 0))
+    balance.frozen_qty = int(balance.frozen_qty or 0) - released
+    # 立即落库：库存扣减走原子 SQL 校验 frozen 列，未 flush 会被旧冻结值挡住
+    db.flush()
+    return released
+
+
+def release_inbound_holds(db: Session, inbound) -> int:
+    """取消已确认入库前释放该入库单所有 IQC 待检冻结，避免冻结挂在已回滚的库存上。"""
+    rows = db.scalars(
+        select(QualityInspection)
+        .where(QualityInspection.kind == "iqc")
+        .where(QualityInspection.source_type == "inbound")
+        .where(QualityInspection.source_id == int(inbound.id))
+    ).all()
+    return sum(release_hold(db, row) for row in rows)
+
+
 def create_inspection(db: Session, data: dict, user, commit: bool = True) -> QualityInspection:
     kind = (data.get("kind") or "iqc").strip().lower()
     if kind not in KINDS:
@@ -295,6 +379,9 @@ def submit_inspection(db: Session, inspection_id: int, data: dict, user) -> dict
         db.add(row)
 
     ncr = None
+    # 先释放本单待检冻结，再由 NCR 按不合格数量重新冻结：
+    # 合格部分立即回到可用库存，不合格部分继续被隔离，不会出现双重冻结
+    release_hold(db, inspection)
     if unqualified > 1e-6:
         ncr = create_ncr(
             db,
@@ -443,6 +530,35 @@ def dispose_ncr(
         "ncr": serialize_ncr(db.get(NonConformanceReport, ncr.id)),
         "released_qty": released,
     }
+
+
+def void_ncr(db: Session, ncr_id: int, reason: str, user) -> NonConformanceReport:
+    """作废 NCR：释放尚未处理的冻结数量，避免错误单据把库存永久锁死。
+
+    作废需要质量审批权限（由路由层校验），必须填写原因并写入分析记录；
+    已处理的历史处理记录保持不动，只释放剩余数量，禁止覆盖历史。
+    """
+    ncr = db.get(NonConformanceReport, ncr_id)
+    if ncr is None:
+        raise HTTPException(status_code=404, detail="不合格品报告不存在")
+    if ncr.status in ("closed", "void"):
+        raise HTTPException(status_code=400, detail="该 NCR 已关闭或已作废，不能再次作废")
+    reason = (reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="作废 NCR 必须填写原因")
+    _unfreeze(
+        db, ncr.product_id, ncr.warehouse_id, ncr.batch_no, float(ncr.remaining_qty or 0)
+    )
+    ncr.remaining_qty = 0
+    ncr.status = "void"
+    ncr.isolation_status = "released"
+    ncr.decided_by = user.username
+    ncr.decided_at = _now()
+    ncr.closed_at = _now()
+    ncr.analysis = (f"{ncr.analysis}\n【作废】{reason}" if ncr.analysis else f"【作废】{reason}").strip()
+    db.commit()
+    db.refresh(ncr)
+    return ncr
 
 
 def create_capa(db: Session, data: dict, user) -> CapaRecord:
@@ -757,6 +873,8 @@ def auto_iqc_for_inbound(db: Session, inbound, user) -> List[QualityInspection]:
             commit=False,
         )
         created.append(inspection)
+        # hold 模式下把待检数量冻结在该入库批次上，检验放行前不可出库/领料
+        hold_for_inspection(db, inspection)
     return created
 
 
@@ -1088,6 +1206,7 @@ def serialize_inspection(row: QualityInspection) -> dict:
         "sample_level": row.sample_level,
         "result": row.result,
         "release_status": row.release_status,
+        "hold_qty": int(row.hold_qty or 0),
         "inspector": row.inspector,
         "inspected_at": row.inspected_at,
         "exempt_reason": row.exempt_reason,

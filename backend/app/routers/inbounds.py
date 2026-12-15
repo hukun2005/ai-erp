@@ -446,6 +446,8 @@ def change_status(
         if row.status == "cancelled":
             raise HTTPException(status_code=400, detail="入库单已取消")
         if row.status == "confirmed":
+            # 先释放 IQC 待检冻结，否则取消入库会因可用量不足被拒绝
+            quality_service.release_inbound_holds(db, row)
             for item in row.items:
                 product = db.get(Product, item.product_id)
                 if not product:

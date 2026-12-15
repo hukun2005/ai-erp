@@ -146,6 +146,13 @@ def overview(db: Session = Depends(get_db)):
         "held_inspections": count(QualityInspection, QualityInspection.release_status == "held"),
         "open_ncrs": count(NonConformanceReport, NonConformanceReport.status.in_(("open", "processing"))),
         "open_capas": count(CapaRecord, CapaRecord.status != "closed"),
+        # 待检冻结合计：hold 模式下未完成 IQC 的库存数量，反映「质量锁定的库存」
+        "held_qty": int(
+            db.scalar(
+                select(func.coalesce(func.sum(QualityInspection.hold_qty), 0))
+            )
+            or 0
+        ),
         "by_kind": {
             kind: count(QualityInspection, QualityInspection.kind == kind)
             for kind in quality_service.KINDS
@@ -364,7 +371,7 @@ class WaiveIn(BaseModel):
     reason: str = Field(min_length=1, max_length=200, description="质量放行原因，必填并写入审计")
 
 
-@router.post("/inspections/{inspection_id}/waive", summary="质量授权放行（OQC 例外放行）")
+@router.post("/inspections/{inspection_id}/waive", summary="质量授权放行（IQC/OQC 例外放行）")
 def waive_inspection(
     inspection_id: int,
     payload: WaiveIn,
@@ -372,19 +379,25 @@ def waive_inspection(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("quality:approve")),
 ):
-    """OQC 不合格或特殊情况下的授权放行：必须由具备 quality:approve 的角色操作并填写原因。
+    """质量授权放行：必须由具备 quality:approve 的角色操作并填写原因。
 
-    放行只改变检验单 release_status，不动库存；出库仍走正常发货流程，
-    服务端 OQC 策略会把 waived 视为可放行，并留下审计记录。
+    - OQC：只改变检验单 release_status，不动库存；出库时服务端 OQC 策略把
+      waived 视为可放行。
+    - IQC：同时释放该检验单持有的待检冻结，让步接收/免检后库存可立即使用。
     """
     row = db.get(QualityInspection, inspection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="检验单不存在")
-    if row.kind != "oqc":
-        raise HTTPException(status_code=400, detail="只有 OQC 出货检验可以执行质量放行")
+    if row.kind not in ("oqc", "iqc"):
+        raise HTTPException(status_code=400, detail="只有 OQC 出货检验或 IQC 来料检验可以执行质量放行")
     if row.release_status == "waived":
         raise HTTPException(status_code=400, detail="该检验单已放行，无需重复操作")
-    before = {"release_status": row.release_status, "result": row.result}
+    before = {
+        "release_status": row.release_status,
+        "result": row.result,
+        "hold_qty": int(row.hold_qty or 0),
+    }
+    released = quality_service.release_hold(db, row)
     row.release_status = "waived"
     row.exempt_reason = payload.reason.strip()
     db.commit()
@@ -399,7 +412,11 @@ def waive_inspection(
         doc_id=row.id,
         doc_no=row.inspection_no,
         before=before,
-        after={"release_status": row.release_status, "result": row.result},
+        after={
+            "release_status": row.release_status,
+            "result": row.result,
+            "released_hold_qty": released,
+        },
         reason=payload.reason.strip(),
         request=request,
     )
@@ -507,6 +524,48 @@ def dispose_ncr(
         request=request,
     )
     return result
+
+
+class NcrVoidIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=200, description="作废原因，必填并写入审计")
+
+
+@router.post("/ncrs/{ncr_id}/void", summary="作废不合格品报告并释放未处理的隔离冻结")
+def void_ncr(
+    ncr_id: int,
+    payload: NcrVoidIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("quality:approve")),
+):
+    """错误登记或重复开具的 NCR 由质量审批角色作废，剩余冻结数量立即回到可用库存。
+
+    已执行的处理记录不回溯，只释放剩余数量，避免冻结长期滞留。
+    """
+    before = db.get(NonConformanceReport, ncr_id)
+    if before is None:
+        raise HTTPException(status_code=404, detail="不合格品报告不存在")
+    before_snapshot = {
+        "status": before.status,
+        "remaining_qty": float(before.remaining_qty or 0),
+        "isolation_status": before.isolation_status,
+    }
+    row = quality_service.void_ncr(db, ncr_id, payload.reason, user)
+    record_change(
+        username=user.username,
+        role=user.role,
+        module="quality",
+        action="作废不合格品报告",
+        action_type="void",
+        doc_type="ncr",
+        doc_id=row.id,
+        doc_no=row.ncr_no,
+        before=before_snapshot,
+        after={"status": row.status, "isolation_status": row.isolation_status},
+        reason=payload.reason.strip(),
+        request=request,
+    )
+    return quality_service.serialize_ncr(row)
 
 
 @router.get("/capas", summary="CAPA 列表", dependencies=[Depends(require_perm("quality:view"))])

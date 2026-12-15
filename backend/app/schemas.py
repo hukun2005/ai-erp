@@ -303,6 +303,8 @@ class SystemSettingIn(BaseModel):
     oqc_enforce_mode: Optional[Literal["off", "inspected", "passed"]] = None
     # 不传则保持现有超收策略；warn 只提示，block 拒绝超过订单未入数量的入库
     over_receipt_policy: Optional[Literal["warn", "block"]] = None
+    # 不传则保持现有 IQC 待检策略；hold 时待检数量冻结，检验放行后解冻
+    iqc_hold_mode: Optional[Literal["off", "hold"]] = None
 
 
 class SystemSettingOut(BaseModel):

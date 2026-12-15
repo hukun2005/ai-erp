@@ -26,6 +26,13 @@ OVER_RECEIPT_LABELS = {
     "block": "拒绝超过订单未入数量的入库",
 }
 
+# IQC 来料待检库存策略：off 兼容旧行为（待检不冻结）；hold 待检数量冻结、放行后解冻
+IQC_HOLD_MODES = ("off", "hold")
+IQC_HOLD_LABELS = {
+    "off": "待检不冻结（兼容旧行为）",
+    "hold": "待检数量冻结，IQC 放行后解冻",
+}
+
 
 def get(db: Session) -> SystemSetting:
     """读取系统设置单行，不存在则按 env 默认创建。"""
@@ -94,6 +101,28 @@ def update_over_receipt_policy(db: Session, policy: str, username: str) -> Syste
         policy = "warn"
     row = get(db)
     row.over_receipt_policy = policy
+    row.updated_by = username
+    row.updated_at = datetime.now()
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def effective_iqc_hold_mode(db: Session) -> str:
+    """IQC 待检冻结策略：未配置按 off，保证升级后旧系统行为不变。"""
+    row = db.scalars(select(SystemSetting).limit(1)).first()
+    if row is None:
+        return "off"
+    mode = (row.iqc_hold_mode or "off").strip()
+    return mode if mode in IQC_HOLD_MODES else "off"
+
+
+def update_iqc_hold_mode(db: Session, mode: str, username: str) -> SystemSetting:
+    """单独更新 IQC 待检冻结策略，避免与其他设置互相覆盖。"""
+    if mode not in IQC_HOLD_MODES:
+        mode = "off"
+    row = get(db)
+    row.iqc_hold_mode = mode
     row.updated_by = username
     row.updated_at = datetime.now()
     db.commit()
