@@ -13,7 +13,9 @@ import { inboxApi } from '../api'
 import { availableQuickActions, buildNavGroups, recentNavItems, rememberVisit, visibleRoutes } from '../utils/nav'
 import CommandPalette from '../components/CommandPalette.vue'
 import AiContextPanel from '../components/AiContextPanel.vue'
+import MobileTabBar from '../components/MobileTabBar.vue'
 import SideNav from '../components/SideNav.vue'
+import { useBreakpoint } from '../composables/useBreakpoint'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +27,8 @@ uiStore.init()
 
 const NARROW_BREAKPOINT = 1200
 const COLLAPSED_KEY = 'erp.nav.collapsed'
+
+const { isMobile } = useBreakpoint()
 
 const isNarrow = ref(window.innerWidth < NARROW_BREAKPOINT)
 const drawerOpen = ref(false)
@@ -231,7 +235,7 @@ async function handleLogout() {
       </div>
     </template>
 
-    <div class="workspace">
+    <div class="workspace" :class="{ 'with-mobile-tabbar': isMobile }">
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" :aria-label="navToggleLabel" :title="navToggleLabel" @click="toggleNav">
@@ -339,7 +343,7 @@ async function handleLogout() {
         </div>
       </header>
 
-      <nav class="page-tabs" aria-label="已打开页面">
+      <nav v-if="!isMobile" class="page-tabs" aria-label="已打开页面">
         <div class="tabs-scroll">
           <button
             v-for="tab in tabs"
@@ -389,6 +393,7 @@ async function handleLogout() {
 
     <CommandPalette />
     <AiContextPanel />
+    <MobileTabBar v-if="isMobile" :inbox-count="unreadCount" />
   </div>
 </template>
 
@@ -839,6 +844,33 @@ async function handleLogout() {
 
   .ai-chip {
     border-radius: 9px;
+  }
+}
+
+/* 手机端：底部快捷导航固定，内容区留出安全距离，顶栏只保留必要入口 */
+.with-mobile-tabbar .content {
+  padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 768px) {
+  .topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .crumb-group,
+  .crumb-sep,
+  .search-btn,
+  .ai-chip {
+    display: none;
+  }
+
+  .user-name {
+    display: none;
+  }
+
+  .topbar-right {
+    gap: 4px;
   }
 }
 </style>

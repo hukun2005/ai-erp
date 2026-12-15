@@ -13,6 +13,9 @@ import {
   stocktakeApi,
 } from '../api'
 import { useUserStore } from '../stores/user'
+import PageTabs from '../components/PageTabs.vue'
+import DocDetailDrawer from '../components/DocDetailDrawer.vue'
+import { APPROVAL_DOC_TYPE, getDocDetail } from '../utils/docDetailRegistry'
 
 const userStore = useUserStore()
 
@@ -130,6 +133,38 @@ async function viewLogs(row) {
   logs.value = data.items || []
   logTitle.value = `${row.order_no} 审批轨迹`
   logsVisible.value = true
+}
+
+// 页内标签：按单据类型切换待办，数量徽标直接取后端统计
+const typeTabs = computed(() => [
+  { key: '', label: '全部', count: stats.value?.total ?? total.value },
+  { key: 'sales', label: '销售订单', count: stats.value?.sales || 0 },
+  { key: 'purchase', label: '采购订单', count: stats.value?.purchase || 0 },
+  { key: 'requisition', label: '采购申请', count: stats.value?.requisition || 0 },
+  { key: 'outbound', label: '销售出库' },
+  { key: 'sales_return', label: '销售退货' },
+  { key: 'purchase_return', label: '采购退货' },
+  { key: 'payment', label: '收款单' },
+  { key: 'supplier_payment', label: '付款单' },
+  { key: 'stocktake', label: '盘点单' },
+])
+
+// 统一详情抽屉：单据类型能映射到详情配置时才显示「详情」，不猜测缺失接口
+const docVisible = ref(false)
+const docType = ref('')
+const docId = ref(null)
+
+function docTypeOf(row) {
+  const type = APPROVAL_DOC_TYPE[row.order_type]
+  return type && getDocDetail(type) ? type : ''
+}
+
+function openDoc(row) {
+  const type = docTypeOf(row)
+  if (!type) return
+  docType.value = type
+  docId.value = row.order_id
+  docVisible.value = true
 }
 
 const ACTION_TEXT = { submit: '提交', approve: '通过', reject: '驳回' }
@@ -267,18 +302,7 @@ onMounted(load)
 
     <div class="card">
       <div class="toolbar">
-        <el-radio-group v-model="query.type" size="small" @change="onTypeChange">
-          <el-radio-button value="">全部</el-radio-button>
-          <el-radio-button value="sales">销售</el-radio-button>
-          <el-radio-button value="purchase">采购</el-radio-button>
-          <el-radio-button value="requisition">采购申请</el-radio-button>
-          <el-radio-button value="outbound">出库</el-radio-button>
-          <el-radio-button value="sales_return">销售退货</el-radio-button>
-          <el-radio-button value="purchase_return">采购退货</el-radio-button>
-          <el-radio-button value="payment">收款</el-radio-button>
-          <el-radio-button value="supplier_payment">付款</el-radio-button>
-          <el-radio-button value="stocktake">盘点</el-radio-button>
-        </el-radio-group>
+        <PageTabs v-model="query.type" :items="typeTabs" sync-query="type" @change="onTypeChange" />
         <span class="hint">审批通过销售订单会立即扣减库存，请先确认库存充足</span>
       </div>
 
@@ -319,10 +343,11 @@ onMounted(load)
         <el-table-column label="订单日期" width="150">
           <template #default="{ row }">{{ date(row.order_date) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="操作" width="290" fixed="right">
           <template #default="{ row }">
             <el-button link type="success" @click="openAction(row, 'approve')">通过</el-button>
             <el-button link type="danger" @click="openAction(row, 'reject')">驳回</el-button>
+            <el-button v-if="docTypeOf(row)" link type="primary" @click="openDoc(row)">详情</el-button>
             <el-button link type="primary" @click="viewLogs(row)">轨迹</el-button>
             <el-button link type="primary" @click="openSnapshots(row)">版本</el-button>
           </template>
@@ -451,6 +476,8 @@ onMounted(load)
         </template>
       </div>
     </el-drawer>
+
+    <DocDetailDrawer v-model="docVisible" :doc-type="docType" :doc-id="docId" />
   </div>
 </template>
 

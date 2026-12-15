@@ -9,6 +9,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { viewConfigApi } from '../api'
+import { useBreakpoint } from '../composables/useBreakpoint'
 import StatusTag from './StatusTag.vue'
 
 const props = defineProps({
@@ -41,6 +42,7 @@ const emit = defineEmits([
   'sorts-change',
   'selection-change',
   'refresh',
+  'row-click',
 ])
 
 const density = ref(localStorage.getItem('pro-table-density') || 'compact')
@@ -57,6 +59,18 @@ const newSortField = ref('')
 const newSortDirection = ref('asc')
 
 const visibleColumns = computed(() => columnState.value.filter((column) => column.visible !== false))
+
+// 手机端改为卡片列表：首列做标题、状态列做徽标，其余列作为字段行
+const { isMobile } = useBreakpoint()
+const statusColumn = computed(() => columnState.value.find((column) => column.type === 'status'))
+const primaryColumn = computed(
+  () => columnState.value.find((column) => column.type === 'code') || columnState.value[0] || null,
+)
+const mobileColumns = computed(() =>
+  visibleColumns.value
+    .filter((column) => column.key !== primaryColumn.value?.key && column.key !== statusColumn.value?.key)
+    .slice(0, 8),
+)
 
 // 分组：仅对当前页数据分组并插入小标题行，不改变服务端分页/排序
 const displayData = computed(() => {
@@ -340,6 +354,36 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
       </template>
     </el-alert>
 
+    <div v-else-if="isMobile" v-loading="loading" class="pro-cards">
+      <article
+        v-for="row in data"
+        :key="row[rowKey]"
+        class="pro-card"
+        @click="emit('row-click', row)"
+      >
+        <div class="pro-card-head">
+          <span class="pro-card-title">
+            {{ primaryColumn ? formatValue(primaryColumn, row[primaryColumn.key]) : row[rowKey] }}
+          </span>
+          <StatusTag
+            v-if="statusColumn"
+            :value="row[statusColumn.key]"
+            :module="module"
+            size="small"
+          />
+        </div>
+        <dl class="pro-card-fields">
+          <div v-for="column in mobileColumns" :key="column.key" class="pro-card-field">
+            <dt>{{ column.label }}</dt>
+            <dd :class="cellClass(column, row[column.key])">
+              {{ formatValue(column, row[column.key]) }}
+            </dd>
+          </div>
+        </dl>
+      </article>
+      <el-empty v-if="!data.length && !loading" :description="emptyText" :image-size="72" />
+    </div>
+
     <el-table
       v-else
       v-loading="loading"
@@ -505,6 +549,63 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
 }
 .grid {
   width: 100%;
+}
+/* 手机端卡片列表：与表格共用同一份行数据与列格式化 */
+.pro-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pro-card {
+  padding: 10px 12px;
+  background: var(--erp-bg-canvas);
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-md);
+  cursor: pointer;
+}
+.pro-card:active {
+  background: var(--erp-bg-hover);
+}
+.pro-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px dashed var(--erp-border-subtle);
+}
+.pro-card-title {
+  font-weight: var(--erp-font-weight-semibold);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pro-card-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  margin: 0;
+}
+.pro-card-field {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.pro-card-field dt {
+  flex-shrink: 0;
+  color: var(--erp-text-tertiary);
+}
+.pro-card-field dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--erp-text-primary);
 }
 /* 分组小标题行：与服务端分页共存，仅对当前页做视觉分组 */
 :deep(.group-row td.el-table__cell) {
