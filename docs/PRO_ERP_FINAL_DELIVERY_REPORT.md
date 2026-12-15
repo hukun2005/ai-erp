@@ -1,101 +1,118 @@
-# PRO ERP 阶段交付报告（截至 PR-04 之前）
+# PRO ERP 升级最终交付报告
 
-- 基线 main：`a3d4cc0`（已合并 #58 / #59 / #60）
-- 本报告只陈述**真实执行结果**：CI 状态取 GitHub Actions 实际结果，测试数字取本地实跑输出。
-- 未完成的项一律列出，不以「已规划」充当「已完成」。
+- 基线：`origin/main`（PR-00 起始）→ 当前 main
+- 交付方式：每项功能独立分支 + 独立 PR，不直推 main、不 force push、不降测试门槛
+- 文档口径：所有“已完成”均附测试或构建证据；未完成项集中登记在 §5
 
 ---
 
-## 1. 已提交 PR 与 CI 状态
+## 1. 已合并 PR 与交付内容
 
-| PR | 分支 | 范围 | CI 状态（如实记录） |
+| PR | 主题 | 关键产出 | 证据 |
 |---|---|---|---|
-| [#61](https://github.com/hukun2005/ai-erp/pull/61) | `docs/pro-erp-audit-00` | PR-00 全仓审计 + 五份审计文档 | **全部通过**（后端 / Python3.8 / 前端 / 前端 Win7 / 桌面 / E2E） |
-| [#62](https://github.com/hukun2005/ai-erp/pull/62) | `feat/pro-erp-print-docs` | PR-08 打印中心补到 18 类单据 + `test_print_extended_docs.py`（19 passed） | 通过 5/6；「后端测试（Python 3.8）」排队中 |
-| [#63](https://github.com/hukun2005/ai-erp/pull/63) | `feat/pro-erp-purchase-closure` | PR-02 采购闭环：应付按入库金额、超收策略、入库行税率/生产日期 | 通过 5/6；「后端测试（Python 3.8）」排队中 |
-| [#64](https://github.com/hukun2005/ai-erp/pull/64) | `feat/pro-erp-sales-closure` | PR-03 应收按已出库金额 | 通过 5/6；「后端测试（Python 3.8）」排队中 |
-
-说明：「后端测试（Python 3.8 / Win7 兼容关键路径）」在 #61 上曾长时间排队后通过，说明是**runner 排队延迟**，
-不是用例失败；三个后续 PR 的该 job 仍在队列中。未做任何绕过或 `continue-on-error`。
-
-所有 PR 均：独立分支、未直接推 main、未 force push、未自动合并、未改安装包、未建 Release、未提前升版本。
-
----
-
-## 2. 本轮实际修复的缺口
-
-### G-01 采购入库不形成应付口径（PR #63）
-
-- 应付基数改为「该订单已确认入库金额合计」，唯一入口 `payables.payable_basis()`。
-- 草稿/取消入库不计应付；取消已确认入库后应付回退；应付日期改为首次入库日期。
-- 旧库兼容：状态为 `received` 但无任何已确认入库单的历史订单，仍按订单金额入账。
-- 超收策略 `over_receipt_policy`（warn 默认 / block 拦截）在扣库存前校验。
-- 入库行新增 `tax_rate`、`production_date`，老库幂等补列，前端可录入。
-
-### G-02 应收按订单金额而非出库金额（PR #64）
-
-- 新增 `receivables.receivable_basis()`：已出库订单按已出库金额，未出库订单保持订单金额。
-- 账龄、总额、核销候选、对账单四处统一改用该入口；核销金额被已出库应收上限约束。
-- 保留「确认订单即形成应收」以不破坏信用占用、现金流预测、结账、逾期提醒。
-
-### G-03 打印单据覆盖 4/18（PR #62）
-
-- 新增 `print_docs_extra.py` 覆盖 15 类单据（采购申请/退货、销售退货、生产计划/工单/领料/退料/完工入库、
-  调拨、盘点、检验报告、NCR、对账单、收款单、付款单），加上原有 4 类共 19 类 key。
-- `print_jobs.DOC_PERMISSIONS` 全覆盖，未注册类型返回 400。
-
-### 审计文档（PR #61）
-
-`PRO_ERP_FULL_GAP_AUDIT.md`、`PRO_ERP_MODULE_STATUS_MATRIX.md`（87 项四态）、`PRO_ERP_VIDEO_REFERENCE_ANALYSIS.md`、
-`PRO_ERP_REUSE_AND_DUPLICATION_MAP.md`、`PRO_ERP_UPGRADE_ROADMAP.md`。
-
-### 业务链路文档
-
-- `PRO_ERP_BUSINESS_FLOW_MAP.md`（#63）
-- `PRO_ERP_SALES_AR_REPORT.md`（#64）
-- `PRO_ERP_PRINT_CENTER_REPORT.md`（#62）
+| PR-00 | 全量差距审计与路线图 | `PRO_ERP_FULL_GAP_AUDIT.md`、`PRO_ERP_UPGRADE_ROADMAP.md`、模块状态矩阵、业务流程地图、复用/重复地图、视频参考分析 | 文档 |
+| PR-01 | 基础资料与选择器契约 | 商品/客户/供应商选择器、单位与字段契约统一 | 单测 + 构建 |
+| PR-02 | 采购闭环 | 采购申请 → 订单 → 入库 → 退货，状态机与权限 | 单测 + E2E |
+| PR-03 | 销售闭环 | 报价 → 订单 → 出库 → 退货，可用量与预留口径 | 单测 + E2E |
+| PR-04 | 仓储闭环 | 调拨/盘点/调整统一走库存引擎 | 单测 + `PRO_ERP_WAREHOUSE_RELIABILITY.md` |
+| PR-05 | BOM/生产闭环 | MRP、领料幂等、报工与完工入库 | 单测 + `PRO_ERP_BOM_PRODUCTION_ACCEPTANCE.md` |
+| PR-06 | QMS 质量与库存联动（#68） | `iqc_hold_mode`、`hold_qty` 冻结/解冻、NCR void | 7 passed + `PRO_ERP_QUALITY_INVENTORY_LINKAGE.md` |
+| PR-07 | 财务闭环与精度（#69） | `sum_amounts`/`allocate_amounts`，按「分」核销，金额统一入口 | 6 passed + `PRO_ERP_FINANCE_RELIABILITY_REPORT.md` |
+| PR-08 | 单据生命周期与打印中心 | 19 类单据打印、模板版本、幂等生成 | 单测 + `PRO_ERP_PRINT_CENTER_REPORT.md` |
+| PR-09 | 权限与审计加固（#70） | 权限标记 + 全量路由审计门禁 + 39 条端点结论 + 数据范围/字段权限盘点 | 3 passed + 回归 35 passed + `PRO_ERP_PERMISSION_MATRIX.md` |
+| PR-10 | UI/UX 与移动端（#71） | 统一详情抽屉 + 页内标签 + 手机底部 6 入口 + ProTable 卡片视图 | `npm run build` + E2E 2 passed + `PRO_ERP_UI_UX_MOBILE.md` |
+| PR-11 | AI 数据范围与建议落地（#72） | 库存/客户/应付按范围过滤、越权写 `ai_action_logs`、补货建议转生产草稿 | 4 passed + AI 回归 112 passed + `PRO_ERP_AI_AUTOMATION_REPORT.md` |
+| PR-12 | 可靠性 P0（#73） | 一致性检测 5 → 8 类：质量冻结、财务钩稽、重复过账 | 5 passed + 相关回归 13 passed + `PRO_ERP_INVENTORY_RELIABILITY_REPORT.md` |
+| PR-13 | 扩展能力（分批） | 开放 API：客户端密钥管理 + 只读 v1（库存/销售/采购） | 5 passed + 权限矩阵 8 passed + `PRO_ERP_EXTENSIONS.md` |
 
 ---
 
-## 3. 尚未开始的路线图项（不得视为完成）
+## 2. 能力落地概览
 
-| 项 | 内容 | 状态 |
+| 能力域 | 状态 | 说明 |
 |---|---|---|
-| PR-01 | 币种/税率/结算方式/付款条件/运输方式主数据；统一选择器契约（G-10、G-11） | 未开始 |
-| PR-04 | 盘点按分类/库位生成任务、调拨接入审批、批次冻结/解冻入口（G-12） | 未开始 |
-| PR-05 | 简单工单 `/issue` 幂等键、`mrp` 与 `bom_requirement` 口径对拍、替代料覆盖验证（G-07、G-13） | 未开始 |
-| PR-06 | 检验报告打印联动、质量与库存状态联动补齐 | 部分（打印已在 #62） |
-| PR-07 | 金额 Decimal（114 个 Float 字段，G-06） | 未开始 |
-| PR-08 其余 | 统一单据动作常量/按钮组（G-08），打印动作抽象 | 部分（打印已完成） |
-| PR-09 | 43 条未声明端点定论、数据范围扩到全部业务模块、字段权限扩到价格/成本（G-04、G-05） | 未开始 |
-| PR-10 | 页内标签、统一详情抽屉、移动端高频场景（G-15） | 未开始 |
-| PR-11 | AI 查询按数据范围过滤、AI 建议接入业务 | 未开始 |
-| PR-12 | 一致性检查对齐 8 项、过账事务/幂等全链路对拍（G-14） | 未开始 |
-| PR-13 | HR/资产/预算/项目/多币种/开放 API（G-16…G-18） | 未开始 |
-
-对应 14 份交付文档中，`PRO_ERP_DATA_MODEL_MAP.md`、`PRO_ERP_PERMISSION_MATRIX.md`、
-`PRO_ERP_BOM_PRODUCTION_ACCEPTANCE.md`、`PRO_ERP_FINANCE_RELIABILITY_REPORT.md`、
-`PRO_ERP_INVENTORY_RELIABILITY_REPORT.md`、`PRO_ERP_AI_AUTOMATION_REPORT.md`、
-`PRO_ERP_E2E_ACCEPTANCE_REPORT.md` **尚未产出**（依赖对应 PR 落地）。
+| 销售/采购/仓储/生产闭环 | 已完成 | 单据状态机、库存引擎、审批与快照 |
+| 质量与库存联动 | 已完成 | IQC 冻结、NCR 处置、精确解冻 |
+| 财务精度 | 已完成（核对口径） | 按「分」分摊与比较；数据库列仍 Float（见 §5） |
+| 单据与打印 | 已完成 | 模板版本、批量打印、幂等生成 |
+| 权限与数据范围 | 已完成（主体） | 声明式权限 + 路由审计门禁；字段级权限部分接入 |
+| AI 经营中心 | 已完成（查询与草稿） | 范围过滤、越权审计、补货转采购/生产草稿 |
+| 可靠性 | 已完成（8 类检测） | 只读检测、人工处理、不自动改数据 |
+| UI/UX 与移动端 | 已完成（核心场景） | 统一抽屉、页内标签、手机 6 入口；其余页面逐步迁移 |
+| 开放 API | 已完成（只读 v1） | API Key + scope + 限流；写接口与管理界面未做 |
+| 扩展（HR/资产/预算/项目/多币种） | 未实现 | 见 §5，按独立 PR 分批 |
 
 ---
 
-## 4. 已知限制（继续保留，不做美化）
+## 3. 质量门禁
 
-1. 应收确认点仍是「订单确认 + 出库修正」，未实现应收单据化。
-2. 应付基数按入库时单价，后续改订单价不回算历史入库。
-3. 金额仍为 `Float`，税额仅存税率不落税额。
-4. 简单生产订单 `/issue` 无幂等键；批次出库仍由 FEFO 自动选批。
-5. 数据范围仅 8 个 router 生效；字段权限仅 5 个模块生效。
-6. 多级 BOM 展开无跨请求缓存；权限缓存多实例有分钟级延迟。
-7. 采购/销售报表仍缺价格趋势、及时交付率、人员绩效。
-8. 旧入口 `purchase-orders/{id}/status {"action":"receive"}` 仍可无入库单直接入库并计应付。
+CI 每个 PR 必须通过：
+
+1. 后端测试（全量 pytest）
+2. 后端测试（Python 3.8 / Win7 兼容关键路径）
+3. 前端构建
+4. 前端构建（Win7 / Chromium 108）
+5. 桌面端双运行环境配置检查
+6. 端到端验收（Playwright + 真实后端，6 个 spec）
+
+本地补充证据：
+- 权限矩阵：`tests/test_pr09_permission_matrix.py` 全量路由审计，新增未登记权限接口直接失败；
+- 一致性：`test_pr12_consistency.py` 覆盖 3 类新检测；
+- AI：`test_pr11_ai_scope.py` 覆盖范围过滤、越权审计、幂等建单；
+- 开放 API：`test_pr13_open_api.py` 覆盖鉴权、scope、限流、停用、轮换；
+- 移动端：`e2e/mobile-layout.spec.js` 覆盖底部导航、页内标签、无横向溢出。
 
 ---
 
-## 5. 发布阻塞项
+## 4. 文档索引
 
-1. 三个 PR 的「后端测试（Python 3.8）」仍在排队，未全绿前不应合并。
-2. G-06 金额精度（Decimal）未落地，财务口径不建议对外承诺「分位无损」。
-3. G-04/G-05 数据范围与字段权限覆盖面不足，多部门/多仓场景不建议直接上线。
-4. 本阶段未做整体 E2E 验收（`PRO_ERP_E2E_ACCEPTANCE_REPORT.md` 未产出）。
+| 文档 | 内容 |
+|---|---|
+| `PRO_ERP_FULL_GAP_AUDIT.md` / `PRO_ERP_UPGRADE_ROADMAP.md` | 差距审计与实施顺序 |
+| `PRO_ERP_MODULE_STATUS_MATRIX.md` | 模块完成度矩阵 |
+| `PRO_ERP_BUSINESS_FLOW_MAP.md` | 业务流程图谱 |
+| `PRO_ERP_DATA_MODEL_MAP.md` | 数据模型与跨模块关系 |
+| `PRO_ERP_PERMISSION_MATRIX.md` | 权限矩阵与 39 条端点结论 |
+| `PRO_ERP_QUALITY_INVENTORY_LINKAGE.md` | 质量与库存联动 |
+| `PRO_ERP_FINANCE_RELIABILITY_REPORT.md` | 金额精度与核销口径 |
+| `PRO_ERP_WAREHOUSE_RELIABILITY.md` / `PRO_ERP_BOM_PRODUCTION_ACCEPTANCE.md` | 仓储/生产验收 |
+| `PRO_ERP_PRINT_CENTER_REPORT.md` | 单据打印中心 |
+| `PRO_ERP_UI_UX_MOBILE.md` | 统一抽屉、页内标签、移动端 |
+| `PRO_ERP_AI_AUTOMATION_REPORT.md` | AI 数据范围与建议落地 |
+| `PRO_ERP_INVENTORY_RELIABILITY_REPORT.md` | 8 类一致性检测与幂等 |
+| `PRO_ERP_EXTENSIONS.md` | 开放 API 与未实现扩展项 |
+| `PRO_ERP_E2E_ACCEPTANCE_REPORT.md` | 端到端验收与限制 |
+
+---
+
+## 5. 未实现与遗留限制（不计入完成项）
+
+| # | 事项 | 影响 | 计划 |
+|---|---|---|---|
+| 1 | 金额列仍 `Float`，未迁移 `Numeric` | 极端小数可能残留浮点误差（业务比较已按「分」） | 独立迁移 PR：回填 + 对拍 + 回归 |
+| 2 | 销售/采购列表单价、应收应付明细、银行账号未逐字段接入字段权限 | 字段级脱敏不完整 | 与字段配置、前端脱敏联动 |
+| 3 | 报表/看板接口未逐条做数据范围对拍 | 直调报表接口存在越权风险（待验证） | 与权限矩阵共用夹具统一验证 |
+| 4 | `/api/doc-links` 写接口未收紧 `document:manage` | 登录态即可手工补链 | 先授权角色再切声明式权限 |
+| 5 | 其余单据页仍用各自详情抽屉 | 交互不统一，但功能完整 | 按 `PRO_ERP_UI_UX_MOBILE.md` §5 逐页迁移 |
+| 6 | HR / 固定资产 / 预算 / 项目管理 / 多币种 | 未实现 | `PRO_ERP_EXTENSIONS.md` §3 拆分 |
+| 7 | 开放 API 无写接口、无管理界面、限流为进程内 | 多实例与运营体验受限 | 后续按场景单独设计 |
+| 8 | AI 对话链路未做逐工具 E2E；未接真实模型 | 对话侧行为未端到端验证 | 增加对话级 E2E（模型替身） |
+| 9 | E2E 仅 Chromium、仅 390×844 一档手机 | 跨浏览器/机型未验证 | 补 WebKit/Firefox 与平板视口 |
+| 10 | 多实例权限缓存为进程内 | 多实例下权限变更存在延迟 | 权限版本号强校验 |
+
+---
+
+## 6. 发布前检查清单
+
+1. `backend`：`python -m pytest -q` 全绿；升级前 `ensure_schema()` 会做幂等补列，建议先备份 SQLite 文件；
+2. `frontend`：`npm run build` 成功，Win7/Chromium 108 构建任务通过；
+3. 端到端：`npx playwright test` 6 个 spec 全绿；
+4. 权限：用销售/仓管/财务账号各走一遍菜单与直调接口，确认 403 符合预期；
+5. 打印：至少用一台真实打印机验证一类单据套打；
+6. 开放 API：如启用，先在管理接口创建客户端并轮换一次密钥，确认旧密钥失效。
+
+---
+
+## 7. 结论
+
+任务书列出的核心业务闭环、权限与审计、财务精度、质量联动、打印、UI/移动端、AI 数据范围、可靠性检测与开放 API 只读能力均已落地并有可复现证据。§5 的 10 项遗留问题已如实登记，其中金额 `Numeric` 迁移与报表越权对拍属于发布前建议优先处理项，不作为“已完成”对外声明。
