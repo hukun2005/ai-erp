@@ -36,6 +36,7 @@ from ..models import (
     PurchaseOrderItem,
     PurchaseReturn,
     PurchaseReturnItem,
+    QualityInspection,
     SalesOrder,
     StockBalance,
     StockLog,
@@ -47,7 +48,7 @@ from . import inventory_center
 
 SEVERITIES = ("high", "medium", "low")
 ISSUE_STATUSES = ("pending", "processing", "resolved", "ignored")
-MODULES = ("inventory", "purchase", "production", "finance", "document")
+MODULES = ("inventory", "purchase", "production", "finance", "document", "quality", "linkage", "idempotency")
 
 # 检测结果展示用：问题类型 → 中文名，前端不用自己维护映射
 ISSUE_LABELS = {
@@ -64,6 +65,12 @@ ISSUE_LABELS = {
     "ap_allocation_over_order": "付款核销超过采购订单金额",
     "invoice_amount_mismatch": "发票金额与关联单据不符",
     "orphan_document_link": "单据关联指向不存在的单据",
+    "quality_hold_not_frozen": "质检待检冻结数量不足",
+    "frozen_over_quality_hold": "冻结数量超过质检待检合计",
+    "ar_allocation_order_missing": "收款核销指向不存在的销售订单",
+    "ap_allocation_order_missing": "付款核销指向不存在的采购订单",
+    "invoice_order_missing": "发票关联的订单不存在",
+    "duplicate_stock_posting": "疑似重复过账",
 }
 
 
@@ -517,12 +524,236 @@ def check_document(db: Session) -> dict:
     return {"issues": issues, "scanned": len(links)}
 
 
+# ---------------- 质量冻结与库存对账 ----------------
+def check_quality_hold(db: Session) -> dict:
+    """检验单持有的待检数量必须与库存冻结数量一致。
+
+    冻结少于待检：货可能被提前放行/消耗，是质量风险（high）；
+    冻结多于待检：解冻逻辑可能漏释放，占用可用库存（medium）。
+    """
+    issues: List[dict] = []
+    inspections = db.scalars(
+        select(QualityInspection).where(QualityInspection.hold_qty > 0)
+    ).all()
+    products = {p.id: p for p in db.scalars(select(Product)).all()}
+    scanned = len(inspections)
+
+    def balance_of(product_id: int, warehouse_id: int, location_id: int, batch_no: str):
+        return db.scalar(
+            select(StockBalance)
+            .where(StockBalance.product_id == product_id)
+            .where(StockBalance.warehouse_id == int(warehouse_id or 0))
+            .where(StockBalance.location_id == int(location_id or 0))
+            .where(StockBalance.batch_no == (batch_no or ""))
+            .limit(1)
+        )
+
+    hold_sum: Dict[Tuple[int, int, int, str], int] = {}
+    for inspection in inspections:
+        if not inspection.warehouse_id:
+            continue
+        balance = balance_of(
+            inspection.product_id,
+            inspection.warehouse_id,
+            inspection.location_id or 0,
+            inspection.batch_no,
+        )
+        frozen = int(balance.frozen_qty or 0) if balance else 0
+        key = (
+            int(inspection.product_id),
+            int(inspection.warehouse_id),
+            int(inspection.location_id or 0),
+            inspection.batch_no or "",
+        )
+        hold_sum[key] = hold_sum.get(key, 0) + int(inspection.hold_qty or 0)
+        if frozen < int(inspection.hold_qty or 0):
+            product = products.get(inspection.product_id)
+            issues.append(
+                _item(
+                    issue_type="quality_hold_not_frozen",
+                    module="quality",
+                    severity="high",
+                    summary=f"检验单 {inspection.inspection_no} 待检 {inspection.hold_qty}，库存冻结仅 {frozen}",
+                    detail=(
+                        f"商品「{product.name if product else inspection.product_id}」"
+                        f"仓库 {inspection.warehouse_id} 库位 {inspection.location_id or 0} "
+                        f"批次 {inspection.batch_no or '-'}"
+                    ),
+                    suggestion="核对该批次是否被提前放行或出库；按检验单重新冻结，禁止无依据解冻。",
+                    doc_type="quality_inspection",
+                    doc_id=inspection.id,
+                    doc_no=inspection.inspection_no,
+                    product=product,
+                    expected=str(inspection.hold_qty),
+                    actual=str(frozen),
+                    key_extra=f"{inspection.warehouse_id}:{inspection.location_id or 0}:{inspection.batch_no}",
+                )
+            )
+
+    for balance in db.scalars(select(StockBalance).where(StockBalance.frozen_qty > 0)).all():
+        key = (
+            int(balance.product_id),
+            int(balance.warehouse_id or 0),
+            int(balance.location_id or 0),
+            balance.batch_no or "",
+        )
+        hold = hold_sum.get(key, 0)
+        frozen = int(balance.frozen_qty or 0)
+        if frozen > hold:
+            product = products.get(int(balance.product_id))
+            issues.append(
+                _item(
+                    issue_type="frozen_over_quality_hold",
+                    module="quality",
+                    severity="medium",
+                    summary=f"商品「{product.name if product else balance.product_id}」冻结 {frozen} 超过待检合计 {hold}",
+                    detail=(
+                        f"仓库 {balance.warehouse_id} 库位 {balance.location_id} "
+                        f"批次 {balance.batch_no or '-'} 存在无法对应的冻结数量"
+                    ),
+                    suggestion="检查检验取消/放行时是否漏解冻；按检验单逐笔核对后释放多余冻结并留原因。",
+                    product=product,
+                    expected=str(hold),
+                    actual=str(frozen),
+                    key_extra=f"{balance.warehouse_id}:{balance.location_id}:{balance.batch_no}",
+                )
+            )
+    return {"issues": issues, "scanned": scanned}
+
+
+# ---------------- 应收应付与单据钩稽 ----------------
+def check_finance_linkage(db: Session) -> dict:
+    """核销明细必须指向存在的订单；发票必须能对应到订单。"""
+    issues: List[dict] = []
+    scanned = 0
+    pairs = [
+        (PaymentAllocation, SalesOrder, "收款核销", "ar_allocation_order_missing", "sales_order", "销售订单"),
+        (
+            SupplierPaymentAllocation,
+            PurchaseOrder,
+            "付款核销",
+            "ap_allocation_order_missing",
+            "purchase_order",
+            "采购订单",
+        ),
+    ]
+    for alloc_model, order_model, label, issue_type, doc_type, order_label in pairs:
+        rows = db.execute(
+            select(alloc_model.order_id, func.count(alloc_model.id)).group_by(alloc_model.order_id)
+        ).all()
+        scanned += len(rows)
+        for order_id, count in rows:
+            if order_id and db.get(order_model, int(order_id)) is not None:
+                continue
+            issues.append(
+                _item(
+                    issue_type=issue_type,
+                    module="linkage",
+                    severity="high",
+                    summary=f"{label}指向不存在的{order_label} #{order_id}",
+                    detail=f"{count} 条核销明细找不到对应订单，应收应付无法钩稽",
+                    suggestion="核对核销记录来源；补录被删订单或反核销该笔款项，禁止直接修改历史金额。",
+                    doc_type=doc_type,
+                    doc_id=int(order_id or 0),
+                    expected="订单存在",
+                    actual="订单缺失",
+                    key_extra=str(order_id),
+                )
+            )
+
+    invoices = db.scalars(select(Invoice).where(Invoice.status != "voided")).all()
+    scanned += len(invoices)
+    for invoice in invoices:
+        if not invoice.order_no:
+            continue
+        if invoice.direction == "sales":
+            exists = db.scalar(select(SalesOrder.id).where(SalesOrder.order_no == invoice.order_no))
+            doc_type, order_label = "sales_order", "销售订单"
+        elif invoice.direction == "purchase":
+            exists = db.scalar(
+                select(PurchaseOrder.id).where(PurchaseOrder.order_no == invoice.order_no)
+            )
+            doc_type, order_label = "purchase_order", "采购订单"
+        else:
+            continue
+        if exists is None:
+            issues.append(
+                _item(
+                    issue_type="invoice_order_missing",
+                    module="linkage",
+                    severity="medium",
+                    summary=f"发票 {invoice.invoice_no} 关联的{order_label} {invoice.order_no} 不存在",
+                    detail=f"发票金额 {float(invoice.total_amount or 0):.2f}，无法与订单钩稽",
+                    suggestion="核对发票录入的单号；若为历史订单被删，请走财务备查登记，不要改历史发票。",
+                    doc_type=doc_type,
+                    doc_no=invoice.order_no,
+                    expected="订单存在",
+                    actual="订单缺失",
+                    risk_amount=float(invoice.total_amount or 0),
+                    key_extra=invoice.invoice_no,
+                )
+            )
+    return {"issues": issues, "scanned": scanned}
+
+
+# ---------------- 重复过账 / 幂等 ----------------
+def check_posting_idempotency(db: Session) -> dict:
+    """同一单号出现完全相同的库存流水，视为疑似重复过账。
+
+    只登记不修改：是否真的重复需要人工核对业务单据；确认重复走冲销，
+    禁止删除历史流水（会破坏余额与流水对账）。
+    """
+    issues: List[dict] = []
+    products = {p.id: p for p in db.scalars(select(Product)).all()}
+    group_cols = (
+        StockLog.ref_no,
+        StockLog.biz_type,
+        StockLog.product_id,
+        StockLog.warehouse_id,
+        StockLog.location_id,
+        StockLog.batch_no,
+        StockLog.change_qty,
+    )
+    rows = db.execute(
+        select(*group_cols, func.count(StockLog.id))
+        .where(StockLog.ref_no != "")
+        .group_by(*group_cols)
+        .having(func.count(StockLog.id) > 1)
+    ).all()
+    for ref_no, biz_type, product_id, warehouse_id, location_id, batch_no, change_qty, count in rows:
+        product = products.get(int(product_id))
+        issues.append(
+            _item(
+                issue_type="duplicate_stock_posting",
+                module="idempotency",
+                severity="medium",
+                summary=f"单号 {ref_no} 出现 {count} 条完全相同的库存流水",
+                detail=(
+                    f"类型 {biz_type}，商品「{product.name if product else product_id}」"
+                    f"仓库 {warehouse_id} 库位 {location_id} 批次 {batch_no or '-'} "
+                    f"变动 {change_qty}"
+                ),
+                suggestion="核对是否重复确认/重复过账；确认重复后按冲销流程反向登记，不要删除历史流水。",
+                doc_no=ref_no,
+                product=product,
+                expected="1 条",
+                actual=f"{count} 条",
+                key_extra=f"{biz_type}:{product_id}:{warehouse_id}:{location_id}:{batch_no}:{change_qty}",
+            )
+        )
+    scanned = db.scalar(select(func.count(StockLog.id)).where(StockLog.ref_no != "")) or 0
+    return {"issues": issues, "scanned": int(scanned)}
+
+
 CHECKERS = {
     "inventory": check_inventory,
     "purchase": check_purchase,
     "production": check_production,
     "finance": check_finance,
     "document": check_document,
+    "quality": check_quality_hold,
+    "linkage": check_finance_linkage,
+    "idempotency": check_posting_idempotency,
 }
 
 

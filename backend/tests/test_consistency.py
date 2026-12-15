@@ -39,7 +39,16 @@ def test_full_check_detects_seeded_data_and_respects_permissions(api):
     board = client.get("/api/consistency/summary").json()
     assert board["today_checks"] >= 1
     assert board["last_check"]["id"] == result["id"]
-    assert set(board["by_module"]) == {"inventory", "purchase", "production", "finance", "document"}
+    assert set(board["by_module"]) == {
+        "inventory",
+        "purchase",
+        "production",
+        "finance",
+        "document",
+        "quality",
+        "linkage",
+        "idempotency",
+    }
 
     # 销售员无一致性权限
     denied = client.post(
