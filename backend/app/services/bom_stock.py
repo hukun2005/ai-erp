@@ -254,7 +254,13 @@ def bom_stock_payload(
     product_ids = [item.product_id for item in items]
     if bom.product_id:
         product_ids.append(bom.product_id)
-    snapshot = stock_snapshot(db, product_ids, warehouse_id)
+    substitute_ids = [
+        substitute.product_id
+        for item in items
+        for substitute in item.substitutes or []
+        if substitute.is_active
+    ]
+    snapshot = stock_snapshot(db, product_ids + substitute_ids, warehouse_id)
     batches = batch_rows(db, [item.product_id for item in items], warehouse_id) if include_batches else {}
     base = float(bom.base_qty or 1) or 1.0
     warehouse_ids = [item.default_warehouse_id for item in items if item.default_warehouse_id]
@@ -293,6 +299,18 @@ def bom_stock_payload(
                 "stock_status": _status(shortage, stock["actual_qty"]),
                 "warehouses": stock["warehouses"],
                 "batches": batches.get(item.product_id, []),
+                "substitutes": [
+                    {
+                        "product_id": substitute.product_id,
+                        "product_sku": substitute.product.sku if substitute.product else "",
+                        "product_name": substitute.product.name if substitute.product else "",
+                        "usage_ratio": float(substitute.usage_ratio or 1.0),
+                        "priority": int(substitute.priority or 100),
+                        "stock": snapshot.get(substitute.product_id, _empty_snapshot()),
+                    }
+                    for substitute in item.substitutes or []
+                    if substitute.is_active
+                ],
                 "default_warehouse_id": item.default_warehouse_id,
                 "default_warehouse_name": warehouse_names.get(item.default_warehouse_id or 0, ""),
             }
@@ -481,7 +499,6 @@ def bom_requirement_payload(
         product = products.get(pid)
         required = round_qty(item["required_qty"])
         shortage = round_qty(max(required - max(available, 0), 0))
-        suggested = round_qty(max(shortage - pending_in - in_transit, 0))
         rows.append(
             {
                 "product_id": pid,
@@ -501,18 +518,36 @@ def bom_requirement_payload(
                 "pending_in_qty": pending_in,
                 "in_transit_qty": in_transit,
                 "shortage_qty": shortage,
-                "suggested_purchase_qty": suggested,
+                "substitutes": item.get("substitutes", []),
+                "suggested_purchase_qty": 0.0,
                 "stock_status": _status(shortage, actual),
                 "explain": (
                     f"理论需求 {required}（计划 {round_qty(planned_qty)} × BOM 用量，含损耗）；"
                     f"可用 {available} = 实际 {actual} − 预留 {reserved} − 冻结 {frozen}；"
-                    f"缺口 {shortage}；扣除待入 {pending_in} 与在途 {in_transit} 后建议采购 {suggested}"
+                    f"缺口 {shortage}"
                 ),
             }
         )
 
+    # 替代料覆盖：缺口先由替代料可用量顶替，剩余缺口再扣待入/在途得到建议采购量
+    mrp.substitute_coverage(db, rows, shortage_key="shortage_qty")
+    for row in rows:
+        remaining = row["substitute_remaining_shortage_qty"]
+        row["suggested_purchase_qty"] = round_qty(
+            max(remaining - row["pending_in_qty"] - row["in_transit_qty"], 0)
+        )
+        if row["substitute_covered_qty"] > 0:
+            row["explain"] = (
+                f"{row['explain']}；替代料可覆盖 {row['substitute_covered_qty']}，"
+                f"剩余缺口 {remaining}"
+            )
+        row["explain"] = (
+            f"{row['explain']}；扣除待入 {row['pending_in_qty']} 与在途 "
+            f"{row['in_transit_qty']} 后建议采购 {row['suggested_purchase_qty']}"
+        )
+
     rows.sort(key=lambda row: (row["level"], row["product_id"]))
-    shortage_list = [row for row in rows if row["shortage_qty"] > 0]
+    shortage_list = [row for row in rows if row["substitute_remaining_shortage_qty"] > 0]
     return {
         "bom_id": bom.id,
         "bom_no": bom.bom_no,
@@ -526,6 +561,12 @@ def bom_requirement_payload(
             "shortage_count": len(shortage_list),
             "total_required_qty": round_qty(sum(row["required_qty"] for row in rows)),
             "total_shortage_qty": round_qty(sum(row["shortage_qty"] for row in rows)),
+            "total_substitute_covered_qty": round_qty(
+                sum(row["substitute_covered_qty"] for row in rows)
+            ),
+            "total_remaining_shortage_qty": round_qty(
+                sum(row["substitute_remaining_shortage_qty"] for row in rows)
+            ),
             "total_suggested_purchase_qty": round_qty(
                 sum(row["suggested_purchase_qty"] for row in rows)
             ),

@@ -1,12 +1,14 @@
 from __future__ import annotations
 from typing import List, Optional, Tuple
 
+import hashlib
 import math
 import json
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
@@ -16,6 +18,7 @@ from ..models import (
     BillOfMaterials,
     Product,
     ProductionExpense,
+    ProductionIssueRequest,
     ProductionMaterial,
     ProductionOrder,
     ProductionProcess,
@@ -371,7 +374,55 @@ def change_status(
     return serialize_order(order)
 
 
-@router.post("/{order_id}/issue", summary="生产领料（按 BOM 扣减库存）")
+def _issue_payload_hash(payload: MaterialIssue) -> str:
+    """领料请求指纹：幂等键相同但明细不同视为冲突，不允许静默复用旧结果。"""
+    normalized = json.dumps(
+        {
+            "warehouse_id": payload.warehouse_id,
+            "remark": payload.remark or "",
+            "items": sorted(
+                [
+                    {"product_id": int(entry.product_id), "quantity": float(entry.quantity)}
+                    for entry in payload.items
+                ],
+                key=lambda row: row["product_id"],
+            ),
+            "full_issue": not payload.items,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _idempotent_issue(
+    db: Session, order: ProductionOrder, key: str, payload_hash: str
+) -> Optional[ProductionOrder]:
+    """命中幂等键时返回既有结果；明细不一致直接 409，避免重复扣料。"""
+    existing = db.scalar(
+        select(ProductionIssueRequest)
+        .where(ProductionIssueRequest.production_id == order.id)
+        .where(ProductionIssueRequest.idempotency_key == key)
+    )
+    if not existing:
+        return None
+    if existing.payload_hash and existing.payload_hash != payload_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="该幂等键已用于另一笔领料明细，请更换幂等键后重试",
+        )
+    db.refresh(order)
+    return order
+
+
+def _issue_response(order: ProductionOrder, *, replay: bool, key: str) -> dict:
+    data = serialize_order(order)
+    data["idempotent_replay"] = replay
+    data["idempotency_key"] = key
+    return data
+
+
+@router.post("/{order_id}/issue", summary="生产领料（按 BOM 扣减库存，支持幂等键）")
 def issue_materials(
     order_id: int,
     payload: MaterialIssue,
@@ -380,6 +431,15 @@ def issue_materials(
     user: User = Depends(require_perm("production:manage")),
 ):
     order = _get(db, order_id)
+    idem_key = (payload.idempotency_key or request.headers.get("Idempotency-Key") or "").strip()[
+        :120
+    ]
+    payload_hash = _issue_payload_hash(payload)
+    if idem_key:
+        replay = _idempotent_issue(db, order, idem_key, payload_hash)
+        if replay is not None:
+            return _issue_response(replay, replay=True, key=idem_key)
+
     if order.status not in ("released", "in_progress"):
         raise HTTPException(status_code=400, detail="只有已下达或生产中的订单可以领料")
 
@@ -438,17 +498,47 @@ def issue_materials(
     if order.status == "released":
         order.status = "in_progress"
     _refresh_cost(order)
-    db.commit()
+    if idem_key:
+        db.add(
+            ProductionIssueRequest(
+                production_id=order.id,
+                idempotency_key=idem_key,
+                payload_hash=payload_hash,
+                warehouse_id=warehouse.id,
+                items_json=json.dumps(
+                    [{"product_id": material.product_id, "quantity": qty} for material, qty in requests],
+                    ensure_ascii=False,
+                ),
+                created_by=user.username,
+            )
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发下另一个请求先写入了同一幂等键：整体回滚，返回先成功的那次结果
+        db.rollback()
+        if not idem_key:
+            raise HTTPException(status_code=409, detail="领料提交冲突，请刷新后重试")
+        order = _get(db, order_id)
+        existing = db.scalar(
+            select(ProductionIssueRequest)
+            .where(ProductionIssueRequest.production_id == order.id)
+            .where(ProductionIssueRequest.idempotency_key == idem_key)
+        )
+        if not existing:
+            raise HTTPException(status_code=409, detail="领料提交冲突，请刷新后重试")
+        return _issue_response(order, replay=True, key=idem_key)
     db.refresh(order)
     record(
         username=user.username,
         role=user.role,
         action="生产领料",
         resource=f"生产订单 {order.order_no}",
-        detail=f"仓库 {warehouse.name}，领料 {len(requests)} 行",
+        detail=f"仓库 {warehouse.name}，领料 {len(requests)} 行"
+        + (f"，幂等键 {idem_key}" if idem_key else ""),
         request=request,
     )
-    return serialize_order(order)
+    return _issue_response(order, replay=False, key=idem_key)
 
 
 @router.get("/{order_id}/issue-preview", summary="生产领料需求与实时库存（批次/库位）")

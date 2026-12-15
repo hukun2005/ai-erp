@@ -39,6 +39,8 @@ const issueVisible = ref(false)
 const issueLoading = ref(false)
 const issueSaving = ref(false)
 const issueData = ref(null)
+// 领料幂等键：同一张领料抽屉的重复点击/网络重试只扣一次库存，提交成功后重新生成
+const issueKey = ref('')
 const issueWarehouse = ref(null)
 const issueQty = reactive({})
 
@@ -121,8 +123,16 @@ async function issue(row) {
   issueVisible.value = true
   issueWarehouse.value = row.warehouse_id || null
   issueData.value = null
+  issueKey.value = newIssueKey()
   Object.keys(issueQty).forEach((key) => delete issueQty[key])
   await loadIssuePreview(row.id)
+}
+
+function newIssueKey() {
+  const suffix = window.crypto?.randomUUID
+    ? window.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+  return `issue-${suffix}`.slice(0, 120)
 }
 
 async function loadIssuePreview(orderId = issueData.value?.order_id) {
@@ -150,13 +160,17 @@ async function submitIssue() {
     await productionApi.issue(issueData.value.order_id, {
       items,
       warehouse_id: issueWarehouse.value || undefined,
+      idempotency_key: issueKey.value,
     })
     ElMessage.success('领料已过账，库存流水同步生成')
+    issueKey.value = ''
     issueVisible.value = false
     await refreshCurrent()
     load()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '领料失败')
+    // 服务端明确拒绝后重新生成幂等键，允许用户调整数量后再次提交
+    if (e?.response) issueKey.value = newIssueKey()
   } finally {
     issueSaving.value = false
   }

@@ -17,8 +17,9 @@
 - 基础资料：分类树计数 + 主数据服务端分页 + 商品 360（库存分布/历史交易/BOM 与
   供应商关系），全部按内部稳定 ID 关联，不重复创建主数据。
 
-禁止：不返回编造字段。模型里没有来源的字段（设备编号、序列号台账、替代料）在
+禁止：不返回编造字段。模型里没有来源的字段（设备编号、序列号台账）在
 ``field_notes``/``unsupported_fields`` 里明确标注，界面上不出现假数据。
+BOM 替代料已有 ``bom_item_substitutes`` 表，按真实主数据返回，不再标注为不支持。
 """
 from __future__ import annotations
 
@@ -66,7 +67,6 @@ INVENTORY_FIELD_NOTES = {
     "customer_item_no": "客户料号来自商品主数据；未维护时显示「未维护」，不按 BOM 行反推",
 }
 BOM_UNSUPPORTED_FIELDS = {
-    "substitute_material": "BOM 子件没有替代料分组表，暂不展示替代料",
     "organization": "BOM 没有公司/组织字段，按单组织部署处理",
 }
 SETTLEMENT_SCOPE_NOTE = (

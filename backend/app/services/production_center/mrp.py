@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, selectinload
 from ...models import (
     BillOfMaterials,
     BomItem,
+    BomItemSubstitute,
     InboundOrder,
     OutboundItem,
     OutboundOrder,
@@ -40,7 +41,12 @@ MAX_BOM_DEPTH = 6
 def active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
     return db.scalar(
         select(BillOfMaterials)
-        .options(selectinload(BillOfMaterials.items).selectinload(BomItem.product))
+        .options(
+            selectinload(BillOfMaterials.items).selectinload(BomItem.product),
+            selectinload(BillOfMaterials.items)
+            .selectinload(BomItem.substitutes)
+            .selectinload(BomItemSubstitute.product),
+        )
         .where(BillOfMaterials.product_id == product_id)
         .where(BillOfMaterials.status == "active")
         .order_by(BillOfMaterials.id.desc())
@@ -189,11 +195,104 @@ def explode(
                 "level": level,
                 "bom_no": bom.bom_no,
                 "bom_version": bom.version,
+                "substitutes": [],
             },
         )
         row["required_qty"] = round_qty(row["required_qty"] + need)
         row["level"] = min(row["level"], level)
+        for substitute in _item_substitutes(item):
+            if substitute["product_id"] not in {s["product_id"] for s in row["substitutes"]}:
+                row["substitutes"].append(substitute)
     return {"items": list(result.values()), "warnings": warnings}
+
+
+def _item_substitutes(item: BomItem) -> List[dict]:
+    """取子件启用的替代料行，按优先级排序；只为测算提供口径，不改主料用量。"""
+    rows = []
+    for substitute in item.substitutes or []:
+        if not substitute.is_active:
+            continue
+        product = substitute.product
+        if product is not None and not product.is_active:
+            continue
+        rows.append(
+            {
+                "product_id": substitute.product_id,
+                "product_sku": product.sku if product else "",
+                "product_name": product.name if product else "",
+                "unit": product.unit if product else "",
+                "usage_ratio": float(substitute.usage_ratio or 1.0) or 1.0,
+                "priority": int(substitute.priority or 100),
+                "is_active": True,
+            }
+        )
+    rows.sort(key=lambda row: (row["priority"], row["product_id"]))
+    return rows
+
+
+def substitute_coverage(
+    db: Session,
+    rows: List[dict],
+    *,
+    shortage_key: str = "shortage_qty",
+    context: Optional[Dict[int, dict]] = None,
+) -> List[dict]:
+    """用替代料可用库存覆盖缺口：只做测算，不写库存、不改主料需求。
+
+    按 priority 依次占用替代料可用量，同一替代料在本次测算内不重复占用；
+    每条明细返回覆盖量、覆盖明细与剩余缺口，供页面展示「缺口由谁顶替」。
+    """
+    substitute_ids: List[int] = []
+    for row in rows:
+        for substitute in row.get("substitutes") or []:
+            substitute_ids.append(int(substitute["product_id"]))
+    if not substitute_ids:
+        for row in rows:
+            row.setdefault("substitute_covered_qty", 0.0)
+            row.setdefault("substitute_coverage", [])
+            row.setdefault("substitute_remaining_shortage_qty", round_qty(row.get(shortage_key, 0)))
+        return rows
+
+    ctx = context or stock_context(db, substitute_ids)
+    claimed: Dict[int, float] = {}
+    for row in rows:
+        shortage = round_qty(row.get(shortage_key, 0))
+        covered = 0.0
+        details: List[dict] = []
+        substitutes = sorted(
+            row.get("substitutes") or [],
+            key=lambda s: (int(s.get("priority") or 100), int(s["product_id"])),
+        )
+        for substitute in substitutes:
+            remaining_need = round_qty(shortage - covered)
+            if remaining_need <= 0:
+                break
+            pid = int(substitute["product_id"])
+            ratio = float(substitute.get("usage_ratio") or 1.0) or 1.0
+            available = round_qty(ctx.get(pid, {}).get("available_qty", 0) - claimed.get(pid, 0.0))
+            if available <= 0:
+                continue
+            used = round_qty(min(available, remaining_need * ratio))
+            if used <= 0:
+                continue
+            claimed[pid] = claimed.get(pid, 0.0) + used
+            covered = round_qty(covered + used / ratio)
+            details.append(
+                {
+                    "product_id": pid,
+                    "product_sku": substitute.get("product_sku", ""),
+                    "product_name": substitute.get("product_name", ""),
+                    "usage_ratio": ratio,
+                    "priority": int(substitute.get("priority") or 100),
+                    "available_qty": round_qty(ctx.get(pid, {}).get("available_qty", 0)),
+                    "used_qty": used,
+                    "covered_qty": round_qty(used / ratio),
+                }
+            )
+        row["substitute_covered_qty"] = covered
+        row["substitute_coverage"] = details
+        row["substitute_remaining_shortage_qty"] = round_qty(max(shortage - covered, 0))
+    return rows
 
 
 def _allocated_for_others(db: Session, product_id: int, production_id: int) -> float:
@@ -659,9 +758,15 @@ def plan(
                         "unit": item["unit"],
                         "required_qty": 0.0,
                         "sources": [],
+                        "substitutes": [],
                     },
                 )
                 leaf["required_qty"] = round_qty(leaf["required_qty"] + float(item["required_qty"]))
+                for substitute in item.get("substitutes") or []:
+                    if substitute["product_id"] not in {
+                        s["product_id"] for s in leaf["substitutes"]
+                    }:
+                        leaf["substitutes"].append(substitute)
                 leaf["sources"].append(
                     {
                         "type": "bom_explosion",
@@ -685,6 +790,7 @@ def plan(
                     "unit": row["unit"],
                     "required_qty": 0.0,
                     "sources": [],
+                    "substitutes": [],
                 },
             )
             leaf["required_qty"] = round_qty(leaf["required_qty"] + to_produce)
@@ -717,6 +823,7 @@ def plan(
                 "pending_in_qty": ctx.get("pending_in_qty", 0),
                 "in_transit_qty": ctx.get("in_transit_qty", 0),
                 "net_required": net,
+                "substitutes": leaf.get("substitutes", []),
                 "suggested_purchase_qty": net,
                 "safety_stock": int(product.safety_stock or 0) if product else 0,
                 "lead_days": lead_days,
@@ -731,6 +838,16 @@ def plan(
                 "status": "shortage" if net > 0 else "covered",
             }
         )
+    # 替代料覆盖：净需求先由替代料可用量顶替，剩余缺口才是真正建议采购量
+    substitute_coverage(db, items, shortage_key="net_required")
+    for row in items:
+        row["suggested_purchase_qty"] = row["substitute_remaining_shortage_qty"]
+        if row["substitute_covered_qty"] > 0:
+            row["status"] = "substitute_covered" if row["substitute_remaining_shortage_qty"] <= 0 else "shortage"
+            row["explain"] = (
+                f"{row['explain']}；替代料可覆盖 {row['substitute_covered_qty']}，"
+                f"剩余缺口 {row['substitute_remaining_shortage_qty']}"
+            )
     items.sort(key=lambda row: (-row["net_required"], row["product_name"]))
     return {
         "items": items,
@@ -738,8 +855,16 @@ def plan(
         "summary": {
             "demand_count": len(demand),
             "material_count": len(items),
-            "shortage_count": len([row for row in items if row["net_required"] > 0]),
+            "shortage_count": len(
+                [row for row in items if row["substitute_remaining_shortage_qty"] > 0]
+            ),
+            "substitute_covered_count": len(
+                [row for row in items if row["substitute_covered_qty"] > 0]
+            ),
             "include_safety_stock": include_safety_stock,
         },
-        "note": "净需求只扣减可用库存；待入库/在途作为未来供应参考，需人工确认到货日期后参与计划",
+        "note": (
+            "净需求只扣减可用库存；待入库/在途作为未来供应参考，需人工确认到货日期后参与计划；"
+            "替代料覆盖只做测算，实际用料仍需按 BOM 或经审批的替代方案执行"
+        ),
     }
