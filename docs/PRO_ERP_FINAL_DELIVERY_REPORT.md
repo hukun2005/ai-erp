@@ -23,7 +23,7 @@
 | PR-10 | UI/UX 与移动端（#71） | 统一详情抽屉 + 页内标签 + 手机底部 6 入口 + ProTable 卡片视图 | `npm run build` + E2E 2 passed + `PRO_ERP_UI_UX_MOBILE.md` |
 | PR-11 | AI 数据范围与建议落地（#72） | 库存/客户/应付按范围过滤、越权写 `ai_action_logs`、补货建议转生产草稿 | 4 passed + AI 回归 112 passed + `PRO_ERP_AI_AUTOMATION_REPORT.md` |
 | PR-12 | 可靠性 P0（#73） | 一致性检测 5 → 8 类：质量冻结、财务钩稽、重复过账 | 5 passed + 相关回归 13 passed + `PRO_ERP_INVENTORY_RELIABILITY_REPORT.md` |
-| PR-13 | 扩展能力（分批） | 开放 API：客户端密钥管理 + 只读 v1（库存/销售/采购） | 5 passed + 权限矩阵 8 passed + `PRO_ERP_EXTENSIONS.md` |
+| PR-13 | 扩展能力（分批， #74） | 开放 API：客户端密钥管理 + 只读 v1（库存/销售/采购） | 5 passed + 权限矩阵 8 passed + `PRO_ERP_EXTENSIONS.md` |
 
 ---
 
