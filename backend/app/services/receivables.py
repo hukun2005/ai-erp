@@ -24,6 +24,7 @@ from ..models import (
     Customer,
     DocumentEvent,
     OpeningBalance,
+    OutboundOrder,
     Payment,
     PaymentAllocation,
     SalesOrder,
@@ -41,6 +42,60 @@ TOKEN_MAX_USES = 20
 
 
 # ---------------- 应收 ----------------
+def receivable_basis(db: Session) -> Dict[int, dict]:
+    """应收入账基数（按销售订单），应收账龄/未结清/对账单的唯一取数入口。
+
+    口径：
+    - 已经有出库记录（shipped/signed）的订单：按**已出库金额合计**确认应收，
+      避免「部分出库仍按订单全额计应收」导致的高估；
+    - 没有任何出库记录的已确认订单：沿用旧行为按订单金额确认应收。
+      收款核销、现金流预测、信用占用都依赖「确认订单即形成应收」，直接改成
+      仅出库才确认会打断这些既有链路，因此这里保留旧语义并明确标注来源。
+    """
+    basis: Dict[int, dict] = {}
+    rows = db.execute(
+        select(
+            OutboundOrder.sales_order_id,
+            SalesOrder.order_no,
+            SalesOrder.customer_id,
+            func.sum(OutboundOrder.total_amount),
+            func.min(
+                func.coalesce(
+                    OutboundOrder.shipped_at, OutboundOrder.ship_date, OutboundOrder.created_at
+                )
+            ),
+        )
+        .join(SalesOrder, SalesOrder.id == OutboundOrder.sales_order_id)
+        .where(OutboundOrder.status.in_(("shipped", "signed")))
+        .where(SalesOrder.status != "cancelled")
+        .group_by(OutboundOrder.sales_order_id, SalesOrder.order_no, SalesOrder.customer_id)
+    ).all()
+    for order_id, order_no, customer_id, amount, first_date in rows:
+        if order_id is None:
+            continue
+        basis[int(order_id)] = {
+            "order_id": int(order_id),
+            "order_no": str(order_no or ""),
+            "customer_id": int(customer_id),
+            "amount": round(float(amount or 0), 2),
+            "date": first_date,
+            "source": "outbound",
+        }
+
+    for order in db.scalars(select(SalesOrder).where(SalesOrder.status.in_(AR_STATUS))).all():
+        if int(order.id) in basis:
+            continue
+        basis[int(order.id)] = {
+            "order_id": int(order.id),
+            "order_no": order.order_no,
+            "customer_id": int(order.customer_id),
+            "amount": round(float(order.total_amount or 0), 2),
+            "date": order.order_date,
+            "source": "order",
+        }
+    return basis
+
+
 def allocated_by_customer(db: Session) -> Dict[int, float]:
     """客户维度已核销金额；作废收款不计入。"""
     rows = db.execute(
@@ -69,22 +124,8 @@ def allocated_by_order(db: Session, customer_id: Optional[int] = None) -> Dict[i
 
 
 def customer_receivables(db: Session) -> List[dict]:
-    """客户维度应收账龄：只返回还有余额的客户。"""
-    rows = db.execute(
-        select(
-            Customer.id,
-            Customer.name,
-            Customer.level,
-            func.sum(SalesOrder.total_amount).label("total"),
-            func.count(SalesOrder.id).label("orders"),
-            func.min(SalesOrder.order_date).label("oldest"),
-        )
-        .join(SalesOrder, SalesOrder.customer_id == Customer.id)
-        .where(SalesOrder.status.in_(AR_STATUS))
-        .group_by(Customer.id)
-        .order_by(func.sum(SalesOrder.total_amount).desc())
-    ).all()
-
+    """客户维度应收账龄：只返回还有余额的客户。金额取应收基数（出库优先）。"""
+    basis = receivable_basis(db)
     allocated = allocated_by_customer(db)
     returned = sales_returned_amount_by_customer(db)
     opening_rows = db.scalars(
@@ -92,14 +133,34 @@ def customer_receivables(db: Session) -> List[dict]:
     ).all()
     opening_map = {int(row.partner_id): row for row in opening_rows}
     today = datetime.now().date()
+
+    grouped: Dict[int, dict] = {}
+    for item in basis.values():
+        bucket = grouped.setdefault(
+            item["customer_id"], {"total": 0.0, "orders": 0, "oldest": None}
+        )
+        bucket["total"] = round(bucket["total"] + item["amount"], 2)
+        bucket["orders"] += 1
+        when = item["date"]
+        if when is not None and (bucket["oldest"] is None or when < bucket["oldest"]):
+            bucket["oldest"] = when
+
+    customers = {
+        row.id: row
+        for row in db.scalars(select(Customer).where(Customer.id.in_(list(grouped)))).all()
+    } if grouped else {}
+
     items = []
-    for row in rows:
-        total = round(float(row.total or 0), 2)
-        returned_amount = returned.get(int(row.id), 0.0)
-        paid = allocated.get(int(row.id), 0.0)
+    for customer_id, bucket in grouped.items():
+        customer = customers.get(customer_id)
+        if customer is None:
+            continue
+        total = bucket["total"]
+        returned_amount = returned.get(customer_id, 0.0)
+        paid = allocated.get(customer_id, 0.0)
         balance = round(total - returned_amount - paid, 2)
-        opening = opening_map.pop(int(row.id), None)
-        oldest = row.oldest.date() if row.oldest else today
+        opening = opening_map.pop(customer_id, None)
+        oldest = bucket["oldest"].date() if bucket["oldest"] else today
         if opening and opening.amount > 0:
             balance = round(balance + float(opening.amount), 2)
             oldest = min(oldest, opening.balance_date.date())
@@ -108,15 +169,15 @@ def customer_receivables(db: Session) -> List[dict]:
         age = (today - oldest).days
         items.append(
             {
-                "customer_id": int(row.id),
-                "customer": row.name,
-                "level": row.level,
+                "customer_id": customer_id,
+                "customer": customer.name,
+                "level": customer.level,
                 "total": total,
                 "returned": returned_amount,
                 "paid": paid,
                 "balance": balance,
                 "opening": round(float(opening.amount), 2) if opening else 0.0,
-                "orders": int(row.orders or 0),
+                "orders": bucket["orders"],
                 "age_days": age,
                 "bucket": "0-30天" if age <= 30 else ("31-60天" if age <= 60 else "60天以上"),
             }
@@ -150,12 +211,8 @@ def customer_receivables(db: Session) -> List[dict]:
 
 
 def receivable_total(db: Session) -> float:
-    """全部应收余额 = 已确认订单 − 已确认退货 − 已收款 + 期初应收。"""
-    orders = db.scalar(
-        select(func.coalesce(func.sum(SalesOrder.total_amount), 0)).where(
-            SalesOrder.status.in_(AR_STATUS)
-        )
-    ) or 0
+    """全部应收余额 = 应收基数（出库优先）− 已确认退货 − 已收款 + 期初应收。"""
+    orders = sum(item["amount"] for item in receivable_basis(db).values())
     returned = sum(sales_returned_amount_by_customer(db).values())
     paid = db.scalar(
         select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == "posted")
@@ -169,28 +226,29 @@ def receivable_total(db: Session) -> float:
 
 
 def open_orders(db: Session, customer_id: int) -> List[dict]:
-    """客户未结清订单，按时间正序，供核销时按先进先出手动选择。"""
+    """客户未结清订单，按时间正序，供核销时按先进先出手动选择。金额取应收基数。"""
     allocated = allocated_by_order(db, customer_id)
     returned = sales_returned_amount_by_order(db)
-    rows = db.scalars(
-        select(SalesOrder)
-        .where(SalesOrder.customer_id == customer_id)
-        .where(SalesOrder.status.in_(AR_STATUS))
-        .order_by(SalesOrder.order_date, SalesOrder.id)
-    ).all()
+    basis = {
+        oid: item
+        for oid, item in receivable_basis(db).items()
+        if item["customer_id"] == customer_id
+    }
     items = []
-    for order in rows:
-        paid = allocated.get(order.id, 0.0)
-        returned_amount = returned.get(order.id, 0.0)
-        balance = round(float(order.total_amount) - returned_amount - paid, 2)
+    for order_id in sorted(basis, key=lambda oid: (basis[oid]["date"] or datetime.min, oid)):
+        item = basis[order_id]
+        paid = allocated.get(order_id, 0.0)
+        returned_amount = returned.get(order_id, 0.0)
+        balance = round(item["amount"] - returned_amount - paid, 2)
         if balance <= 0.005:
             continue
+        when = item["date"]
         items.append(
             {
-                "order_id": order.id,
-                "order_no": order.order_no,
-                "order_date": order.order_date.strftime("%Y-%m-%d"),
-                "total_amount": round(float(order.total_amount), 2),
+                "order_id": order_id,
+                "order_no": item["order_no"],
+                "order_date": when.strftime("%Y-%m-%d") if when else "",
+                "total_amount": round(item["amount"], 2),
                 "returned": returned_amount,
                 "allocated": paid,
                 "balance": balance,
@@ -248,12 +306,16 @@ def build_statement(db: Session, customer_id: int, period_start: str, period_end
     if end_exclusive <= start:
         raise ValueError("账期结束日期必须晚于开始日期")
 
-    orders_before = db.scalar(
-        select(func.coalesce(func.sum(SalesOrder.total_amount), 0))
-        .where(SalesOrder.customer_id == customer_id)
-        .where(SalesOrder.status.in_(AR_STATUS))
-        .where(SalesOrder.order_date < start)
-    ) or 0
+    basis = {
+        oid: item
+        for oid, item in receivable_basis(db).items()
+        if item["customer_id"] == customer_id
+    }
+    orders_before = sum(
+        item["amount"]
+        for item in basis.values()
+        if item["date"] is not None and item["date"] < start
+    )
     paid_before = db.scalar(
         select(func.coalesce(func.sum(Payment.amount), 0))
         .where(Payment.customer_id == customer_id)
@@ -293,14 +355,14 @@ def build_statement(db: Session, customer_id: int, period_start: str, period_end
         float(orders_before) - float(returns_before) - float(paid_before) + opening_extra, 2
     )
 
-    orders = db.scalars(
-        select(SalesOrder)
-        .where(SalesOrder.customer_id == customer_id)
-        .where(SalesOrder.status.in_(AR_STATUS))
-        .where(SalesOrder.order_date >= start)
-        .where(SalesOrder.order_date < end_exclusive)
-        .order_by(SalesOrder.order_date, SalesOrder.id)
-    ).all()
+    period_orders = sorted(
+        (
+            item
+            for item in basis.values()
+            if item["date"] is not None and start <= item["date"] < end_exclusive
+        ),
+        key=lambda item: (item["date"], item["order_id"]),
+    )
     returns = db.scalars(
         select(SalesReturn)
         .where(SalesReturn.customer_id == customer_id)
@@ -319,17 +381,17 @@ def build_statement(db: Session, customer_id: int, period_start: str, period_end
     ).all()
 
     entries: List[dict] = []
-    for order in orders:
+    for item in period_orders:
         entries.append(
             {
-                "date": order.order_date.strftime("%Y-%m-%d"),
-                "sort": order.order_date,
+                "date": item["date"].strftime("%Y-%m-%d"),
+                "sort": item["date"],
                 "type": "order",
-                "no": order.order_no,
-                "summary": f"销售出库（{order.status}）",
-                "increase": round(float(order.total_amount), 2),
+                "no": item["order_no"],
+                "summary": "销售出库" if item["source"] == "outbound" else "销售确认",
+                "increase": round(float(item["amount"]), 2),
                 "decrease": 0.0,
-                "ref_id": order.id,
+                "ref_id": item["order_id"],
             }
         )
     for ret in returns:
