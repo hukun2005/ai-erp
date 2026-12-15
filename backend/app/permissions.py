@@ -103,6 +103,8 @@ ALL_PERMISSIONS = [
     "quality:view",
     "quality:manage",
     "quality:approve",
+    # 扩展：开放 API 客户端管理
+    "api:manage",
 ]
 
 # 运行时可编辑的角色模板覆盖：由 services/access_control 在登录/权限变更时刷新。
