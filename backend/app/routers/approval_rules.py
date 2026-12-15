@@ -27,6 +27,7 @@ DOC_TYPES = (
     "supplier_payment",
     "requisition",
     "stocktake",
+    "transfer",
 )
 
 

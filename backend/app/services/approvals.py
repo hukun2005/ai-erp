@@ -30,6 +30,8 @@ from ..models import (
     StocktakeItem,
     StocktakeOrder,
     SupplierPayment,
+    TransferItem,
+    TransferOrder,
 )
 
 ACTION_LABELS = {"submit": "提交审批", "approve": "审批通过", "reject": "审批驳回"}
@@ -273,10 +275,28 @@ def pending_orders(db: Session) -> List[dict]:
             )
         )
 
+    # 7) 库存调拨（配置调拨审批规则后才会有 pending 单据）
+    for order in db.scalars(
+        select(TransferOrder)
+        .options(
+            selectinload(TransferOrder.from_warehouse),
+            selectinload(TransferOrder.to_warehouse),
+            selectinload(TransferOrder.items).selectinload(TransferItem.product),
+        )
+        .where(TransferOrder.status == "pending")
+        .order_by(TransferOrder.id.desc())
+    ).all():
+        items.append(
+            _entry(
+                "transfer", order, order.transfer_no,
+                f"{order.from_warehouse.name if order.from_warehouse else ''} → "
+                f"{order.to_warehouse.name if order.to_warehouse else ''}",
+                0.0, order.created_at, _items_summary(order.items),
+            )
+        )
+
     items.sort(key=lambda row: row["order_date"], reverse=True)
     return items
-
-
 def ensure_status(order, allowed: Tuple[str, ...], action_label: str) -> None:
     if order.status not in allowed:
         current = {"draft": "草稿", "pending": "待审批"}.get(order.status, order.status)

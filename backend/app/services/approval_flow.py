@@ -34,6 +34,7 @@ DOC_LABELS = {
     "supplier_payment": "付款单",
     "requisition": "采购申请",
     "stocktake": "盘点单",
+    "transfer": "库存调拨单",
 }
 DEFAULT_PERMISSIONS = {
     "sales": "sales:approve",
@@ -45,6 +46,7 @@ DEFAULT_PERMISSIONS = {
     "supplier_payment": "payable:approve",
     "requisition": "requisition:approve",
     "stocktake": "stocktake:approve",
+    "transfer": "transfer:approve",
 }
 VALID_MODES = ("single", "or", "counter")
 

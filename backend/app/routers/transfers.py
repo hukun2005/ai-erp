@@ -2,19 +2,53 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
-from ..deps import require_perm
+from ..deps import require_any_perm, require_perm
 from ..models import Product, StockBalance, StorageLocation, TransferItem, TransferOrder, User
 from ..schemas import TransferActionIn, TransferIn
-from ..services import alerts, transfer
+from ..services import access_control, alerts, approval_flow, approvals, transfer
 
-router = APIRouter(prefix="/api/transfers", tags=["库存调拨"])
+_TRANSFER_APPROVAL_COLUMNS = (
+    ("approval_required", "INTEGER DEFAULT 0"),
+    ("approval_approved", "INTEGER DEFAULT 0"),
+)
 
-ACTION_LABELS = {"send": "发出调拨", "complete": "确认到达", "cancel": "取消调拨"}
+
+def ensure_transfer_approval_columns(db: Session = Depends(get_db)) -> None:
+    """兜底补列：老库若没走到启动迁移，调拨单查询/提交审批会报缺列，这里幂等补齐。"""
+    try:
+        columns = {column["name"] for column in inspect(db.get_bind()).get_columns("transfer_orders")}
+    except Exception:  # noqa: BLE001 - 表不存在时交给建表流程，查询会给出明确错误
+        return
+    missing = [item for item in _TRANSFER_APPROVAL_COLUMNS if item[0] not in columns]
+    if not missing:
+        return
+    try:
+        for name, ddl in missing:
+            db.execute(text(f"ALTER TABLE transfer_orders ADD COLUMN {name} {ddl}"))
+        db.commit()
+    except Exception:  # noqa: BLE001 - 并发补列失败时回滚，交由正常查询/下次请求重试
+        db.rollback()
+
+
+router = APIRouter(
+    prefix="/api/transfers",
+    tags=["库存调拨"],
+    dependencies=[Depends(ensure_transfer_approval_columns)],
+)
+
+ACTION_LABELS = {
+    "submit": "提交调拨审批",
+    "approve": "审批通过调拨",
+    "reject": "驳回调拨审批",
+    "send": "发出调拨",
+    "complete": "确认到达",
+    "cancel": "取消调拨",
+}
 
 
 def _get_order(db: Session, order_id: int) -> TransferOrder:
@@ -47,6 +81,8 @@ def list_transfers(
     return {
         "total": total,
         "items": [transfer.serialize(row, locations) for row in rows],
+        # 前端据此决定草稿单显示「提交审批」还是「直接发出」
+        "transfer_approval_enabled": approval_flow.has_rules(db, "transfer"),
         **transfer.stats(db),
     }
 
@@ -129,20 +165,68 @@ def create_transfer(
     return transfer.serialize(order, transfer._location_names(db))
 
 
-@router.post("/{order_id}/status", summary="调拨单流转（发出/到达确认/取消）")
+@router.post("/{order_id}/status", summary="调拨单流转（提交审批/审批/驳回/发出/到达确认/取消）")
 def change_status(
     order_id: int,
     payload: TransferActionIn,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("transfer:manage")),
+    user: User = Depends(require_any_perm("transfer:manage", "transfer:approve")),
 ):
     order = _get_order(db, order_id)
     action = payload.action
     previous = order.status
     auto_alert = None
 
-    if action == "send":
+    # 制单类动作要求调拨管理权限；审批动作由审批规则按 transfer:approve 校验
+    if action in ("submit", "send", "complete", "cancel") and not access_control.has_permission(
+        db, user, "transfer:manage"
+    ):
+        raise HTTPException(status_code=403, detail="当前账号无此操作权限（transfer:manage）")
+
+    if action == "submit":
+        approvals.ensure_status(order, ("draft",), "提交审批")
+        order.approval_required = approval_flow.required_levels(
+            db, "transfer", 0, approval_flow.context_for(db, "transfer", order)
+        )
+        order.approval_approved = 0
+        order.status = "pending"
+        approvals.log_action(db, "transfer", order.id, "submit", user, payload.comment)
+        db.commit()
+        db.refresh(order)
+    elif action == "approve":
+        approvals.ensure_status(order, ("pending",), "审批通过")
+        result = approval_flow.perform_approval(db, "transfer", order, user, payload.comment)
+        if result["completed"]:
+            # 审批全部通过才真正发出（send 只接受草稿，先回退状态）
+            order.status = "draft"
+            affected = transfer.send(db, order, user.username)
+            auto_alert = alerts.check_and_notify(
+                db, affected, user.username, scene=f"调拨出库 {order.transfer_no}"
+            )
+        else:
+            db.commit()
+            db.refresh(order)
+            data = transfer.serialize(order, transfer._location_names(db))
+            data["pending_next_level"] = result["level_complete"]
+            return data
+    elif action == "reject":
+        approvals.ensure_status(order, ("pending",), "审批驳回")
+        level, _rule = approval_flow.ensure_level_permission(db, "transfer", order, user)
+        order.status = "draft"
+        order.approval_approved = 0
+        approvals.log_action(
+            db, "transfer", order.id, "reject", user, payload.comment or "驳回", level=level
+        )
+        db.commit()
+        db.refresh(order)
+    elif action == "send":
+        # 配了调拨审批规则就走审批，不允许绕过
+        if approval_flow.has_rules(db, "transfer"):
+            raise HTTPException(
+                status_code=400,
+                detail="已配置调拨审批规则，请先「提交审批」，审批通过后系统自动发出",
+            )
         affected = transfer.send(db, order, user.username)
         # 源仓库存减少，复用库存自动预警规则（未启用或未接入飞书时静默跳过）
         auto_alert = alerts.check_and_notify(

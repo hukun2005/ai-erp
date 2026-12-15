@@ -26,6 +26,7 @@ from ..models import (
     SalesReturn,
     StocktakeOrder,
     SupplierPayment,
+    TransferOrder,
 )
 from . import approval_flow
 
@@ -39,6 +40,7 @@ DOC_MODELS = {
     "supplier_payment": SupplierPayment,
     "requisition": PurchaseRequisition,
     "stocktake": StocktakeOrder,
+    "transfer": TransferOrder,
 }
 
 # 各单据的「关键字段」：变化后必须重新审批（金额、往来单位、价格类字段）
@@ -52,13 +54,14 @@ CRITICAL_FIELDS = {
     "supplier_payment": ("amount", "supplier_id", "method"),
     "requisition": ("total_amount",),
     "stocktake": ("warehouse_id",),
+    "transfer": ("from_warehouse_id", "to_warehouse_id"),
 }
 
 FINAL_STATUSES = {"confirmed", "completed", "ordered", "received", "shipped", "signed", "posted", "approved"}
 
 
 def _doc_no(order) -> str:
-    for field in ("order_no", "outbound_no", "return_no", "payment_no", "req_no", "stocktake_no"):
+    for field in ("order_no", "outbound_no", "return_no", "payment_no", "req_no", "stocktake_no", "transfer_no"):
         value = getattr(order, field, "")
         if value:
             return str(value)

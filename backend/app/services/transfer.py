@@ -19,6 +19,7 @@ from .stock import apply_stock_change
 
 STATUS_LABELS = {
     "draft": "草稿",
+    "pending": "待审批",
     "in_transit": "在途",
     "completed": "已完成",
     "cancelled": "已取消",
@@ -153,8 +154,8 @@ def complete(db: Session, order: TransferOrder, username: str) -> None:
 
 
 def cancel(db: Session, order: TransferOrder, username: str) -> None:
-    """取消调拨：草稿直接作废；在途需把已发出数量退回源库位。"""
-    if order.status not in ("draft", "in_transit"):
+    """取消调拨：草稿/待审批直接作废；在途需把已发出数量退回源库位。"""
+    if order.status not in ("draft", "pending", "in_transit"):
         raise HTTPException(status_code=400, detail="当前状态不支持取消")
     if order.status == "in_transit":
         for item in order.items:
@@ -222,6 +223,8 @@ def serialize(order: TransferOrder, locations: Optional[Dict[int, str]] = None) 
         "created_at": order.created_at,
         "sent_at": order.sent_at,
         "completed_at": order.completed_at,
+        "approval_required": int(order.approval_required or 0),
+        "approval_approved": int(order.approval_approved or 0),
         "total_qty": sum(item.quantity for item in order.items),
         "items": [
             {

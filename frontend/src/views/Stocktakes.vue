@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { stocktakeApi, templateApi, warehouseApi } from '../api'
+import { stocktakeApi, templateApi, warehouseApi, productApi } from '../api'
 import ScanInput from '../components/ScanInput.vue'
 import { printDocument } from '../utils/print'
 
@@ -16,6 +16,16 @@ const printTemplate = ref(null)
 const createVisible = ref(false)
 const submitting = ref(false)
 const form = reactive({ warehouse_id: null, remark: '' })
+
+// 按分类/库位圈定范围生成盘点任务
+const generateVisible = ref(false)
+const generating = ref(false)
+const categories = ref([])
+const genForm = reactive({ warehouse_id: null, categories: [], location_ids: [], remark: '' })
+const genLocations = computed(() => {
+  const warehouse = warehouses.value.find((wh) => wh.id === genForm.warehouse_id)
+  return (warehouse?.locations || []).filter((loc) => loc.is_active)
+})
 
 const detailVisible = ref(false)
 const detail = ref(null)
@@ -60,6 +70,33 @@ async function openCreate() {
   Object.assign(form, { warehouse_id: null, remark: '' })
   await loadWarehouses()
   createVisible.value = true
+}
+
+async function openGenerate() {
+  Object.assign(genForm, { warehouse_id: null, categories: [], location_ids: [], remark: '' })
+  await loadWarehouses()
+  if (!categories.value.length) {
+    categories.value = await productApi.categories().catch(() => [])
+  }
+  generateVisible.value = true
+}
+
+function onGenWarehouseChange() {
+  genForm.location_ids = []
+}
+
+async function generate() {
+  if (!genForm.warehouse_id) return ElMessage.warning('请选择仓库')
+  generating.value = true
+  try {
+    const result = await stocktakeApi.generate({ ...genForm })
+    ElMessage.success(`盘点单 ${result.stocktake_no} 已生成，共 ${result.items.length} 个库位商品`)
+    generateVisible.value = false
+    await load()
+    await openDetail(result)
+  } finally {
+    generating.value = false
+  }
 }
 
 async function create() {
@@ -275,9 +312,14 @@ onMounted(async () => {
         <h1 class="page-title">库存盘点</h1>
         <p class="page-subtitle">建单时冻结账面数量，录入实盘后自动计算盈亏并生成库存调整流水。</p>
       </div>
-      <el-button v-perm="'stocktake:manage'" type="primary" @click="openCreate">
-        <el-icon><Plus /></el-icon>&nbsp;新建盘点单
-      </el-button>
+      <div class="header-actions">
+        <el-button v-perm="'stocktake:manage'" plain @click="openGenerate">
+          <el-icon><Filter /></el-icon>&nbsp;按范围生成
+        </el-button>
+        <el-button v-perm="'stocktake:manage'" type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon>&nbsp;新建盘点单
+        </el-button>
+      </div>
     </div>
 
     <div class="card">
@@ -322,6 +364,63 @@ onMounted(async () => {
       </el-table>
       <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" class="pager" @current-change="load" />
     </div>
+
+    <el-dialog v-model="generateVisible" title="按范围生成盘点任务" width="520px">
+      <el-form label-width="90px">
+        <el-form-item label="盘点仓库" required>
+          <el-select
+            v-model="genForm.warehouse_id"
+            placeholder="选择仓库"
+            style="width: 100%"
+            @change="onGenWarehouseChange"
+          >
+            <el-option v-for="wh in warehouses" :key="wh.id" :label="`${wh.name}（${wh.code}）`" :value="wh.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="商品分类">
+          <el-select
+            v-model="genForm.categories"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            placeholder="不选表示全部分类"
+            style="width: 100%"
+          >
+            <el-option v-for="name in categories" :key="name" :label="name" :value="name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="盘点库位">
+          <el-select
+            v-model="genForm.location_ids"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            placeholder="不选表示该仓全部库位"
+            style="width: 100%"
+            :disabled="!genForm.warehouse_id"
+          >
+            <el-option
+              v-for="loc in genLocations"
+              :key="loc.id"
+              :label="`${loc.code} ${loc.name || ''}`"
+              :value="loc.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="genForm.remark" placeholder="选填，例如：A 区循环盘点" />
+        </el-form-item>
+      </el-form>
+      <div class="dialog-tip">
+        只为筛选范围内「当前有库存」的库位商品生成草稿，账面数量以生成时为准，不会预先调整库存。
+      </div>
+      <template #footer>
+        <el-button @click="generateVisible = false">取消</el-button>
+        <el-button type="primary" :loading="generating" @click="generate">生成盘点单</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="createVisible" title="新建盘点单" width="480px">
       <el-form label-width="80px">
@@ -443,6 +542,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.header-actions {
+  display: flex;
+  gap: 10px;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
