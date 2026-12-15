@@ -182,6 +182,22 @@ def warehouse_scope(db: Session, user: User) -> Optional[List[int]]:
     return rule.get("warehouse_ids") or []
 
 
+def customer_scope(db: Session, user: User) -> Optional[List[int]]:
+    """客户资源限制到指定客户时返回客户 ID 列表；None 表示不限制。"""
+    rule = load_rule(db, user, "customer")
+    if rule.get("scope_type") != "customer":
+        return None
+    return rule.get("customer_ids") or []
+
+
+def supplier_scope(db: Session, user: User) -> Optional[List[int]]:
+    """供应商资源限制到指定供应商时返回供应商 ID 列表；None 表示不限制。"""
+    rule = load_rule(db, user, "supplier")
+    if rule.get("scope_type") != "supplier":
+        return None
+    return rule.get("supplier_ids") or []
+
+
 def ensure(db: Session, user: User, resource: str, *, action: str = "访问",
            owner: Optional[str] = None, warehouse_id: Optional[int] = None,
            customer_id: Optional[int] = None, supplier_id: Optional[int] = None) -> None:

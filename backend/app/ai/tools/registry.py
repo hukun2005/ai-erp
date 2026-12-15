@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from ...audit import record
 from ...permissions import has_permission
+from ...services import ai_audit
 from .base import Tool, ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,16 @@ def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult
             result="denied",
             status_code=403,
         )
+        # 越权查询同时写入 ai_action_logs，AI 审计页可直接追溯
+        try:
+            ai_audit.log_denied(
+                ctx.db,
+                ctx.user,
+                name,
+                f"越权拒绝：缺少权限 {tool.required_perm}",
+            )
+        except Exception:  # noqa: BLE001 审计失败不影响拒绝结果
+            logger.exception("写入 AI 越权审计失败：%s", name)
         return ToolResult.failure("forbidden", "当前角色无权查询该数据，请联系管理员调整权限")
 
     try:

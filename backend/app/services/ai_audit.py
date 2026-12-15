@@ -161,6 +161,32 @@ def log_action(
     }
 
 
+def log_denied(db: Session, user: User, tool_name: str, reason: str, *, model: str = "") -> int:
+    """记录一次被拒绝的 AI 工具调用。
+
+    越权查询不执行业务逻辑，但必须留痕：谁、什么角色、调用了哪个工具、缺什么。
+    返回日志 ID；写日志失败不能影响拒绝本身，所以调用方需自行兜底。
+    """
+    log = AiActionLog(
+        username=user.username,
+        role=user.role,
+        model=model,
+        action_level="L1",
+        action_type="query",
+        tool_name=tool_name[:50],
+        data_scope=data_scope(user.role),
+        params={},
+        approval_required=False,
+        approval_status="not_required",
+        status="denied",
+        result=reason[:500],
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return log.id
+
+
 def decide(
     db: Session, log_id: int, user: User, approve: bool, comment: str = ""
 ) -> dict:
