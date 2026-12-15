@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adjustmentApi, productApi, warehouseApi } from '../api'
+import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -13,7 +14,7 @@ const warehouses = ref([])
 
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
-const current = ref(null)
+const detailId = ref(null)
 const form = reactive({
   adjust_type: 'gain',
   warehouse_id: null,
@@ -112,8 +113,8 @@ async function submit() {
   load()
 }
 
-async function viewDetail(row) {
-  current.value = await adjustmentApi.detail(row.id)
+function viewDetail(row) {
+  detailId.value = row.id
   detailVisible.value = true
 }
 
@@ -287,30 +288,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="调整单详情" size="520px">
-      <div v-if="current">
-        <div class="detail-head">
-          <div>
-            <h3>{{ current.adjust_no }}</h3>
-            <p>{{ current.warehouse_name }} · {{ current.created_by }}</p>
-          </div>
-          <el-tag :type="typeMap[current.adjust_type]?.type">{{ typeMap[current.adjust_type]?.text }}</el-tag>
-        </div>
-        <el-table :data="current.items" size="small">
-          <el-table-column prop="product_name" label="商品" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="quantity" label="数量" width="70" align="right" />
-          <el-table-column label="单位成本" width="100" align="right">
-            <template #default="{ row }">{{ money(row.unit_cost) }}</template>
-          </el-table-column>
-          <el-table-column label="金额" width="110" align="right">
-            <template #default="{ row }">{{ money(row.amount) }}</template>
-          </el-table-column>
-        </el-table>
-        <div class="detail-total">金额影响：<b>{{ money(current.total_amount) }}</b></div>
-        <p class="detail-remark">调整原因：{{ current.reason || '无' }}</p>
-        <p class="detail-remark">状态：{{ statusMap[current.status]?.text }}<span v-if="current.posted_at"> · 过账 {{ String(current.posted_at).replace('T', ' ').slice(0, 16) }}</span></p>
-      </div>
-    </el-drawer>
+    <DocDetailDrawer v-model="detailVisible" doc-type="stock_adjustment" :doc-id="detailId" />
   </div>
 </template>
 
@@ -325,10 +303,4 @@ onMounted(async () => {
 .col-op { width: 32px; }
 .total-line { text-align: right; color: var(--text-secondary); font-size: 14px; }
 .total-line b { color: #ef4444; font-size: 18px; }
-.detail-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
-.detail-head h3 { margin: 0 0 6px; font-size: 16px; }
-.detail-head p { margin: 0; color: var(--text-secondary); font-size: 13px; }
-.detail-total { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); text-align: right; }
-.detail-total b { color: #ef4444; font-size: 18px; }
-.detail-remark { margin-top: 12px; color: var(--text-secondary); font-size: 13px; }
 </style>

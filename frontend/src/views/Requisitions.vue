@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, requisitionApi, supplierApi } from '../api'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useUserStore } from '../stores/user'
+import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 
 const userStore = useUserStore()
 const loading = ref(false)
@@ -16,6 +17,7 @@ const suppliers = ref([])
 
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
+const detailId = ref(null)
 const convertVisible = ref(false)
 const current = ref(null)
 const editingId = ref(null)
@@ -113,8 +115,8 @@ async function submit() {
   load()
 }
 
-async function viewDetail(row) {
-  current.value = await requisitionApi.detail(row.id)
+function viewDetail(row) {
+  detailId.value = row.id
   detailVisible.value = true
 }
 
@@ -282,30 +284,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="采购申请详情" size="520px">
-      <div v-if="current">
-        <div class="detail-head">
-          <div>
-            <h3>{{ current.req_no }}</h3>
-            <p>申请人 {{ current.created_by }} · 需求日期 {{ current.needed_date ? String(current.needed_date).slice(0, 10) : '未设置' }}</p>
-          </div>
-          <el-tag :type="statusMap[current.status]?.type">{{ statusMap[current.status]?.text }}</el-tag>
-        </div>
-        <el-table :data="current.items" size="small">
-          <el-table-column prop="product_name" label="商品" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="quantity" label="数量" width="70" align="center" />
-          <el-table-column label="预计单价" width="95" align="right">
-            <template #default="{ row }">{{ money(row.est_price) }}</template>
-          </el-table-column>
-          <el-table-column label="小计" width="100" align="right">
-            <template #default="{ row }">{{ money(row.amount) }}</template>
-          </el-table-column>
-        </el-table>
-        <div class="detail-total">预计合计：<b>{{ money(current.total_amount) }}</b></div>
-        <p class="detail-remark">备注：{{ current.remark || '无' }}</p>
-        <p v-if="current.approved_by" class="detail-remark">审批人：{{ current.approved_by }}</p>
-      </div>
-    </el-drawer>
+    <DocDetailDrawer v-model="detailVisible" doc-type="purchase_requisition" :doc-id="detailId" />
   </div>
 </template>
 
@@ -319,10 +298,4 @@ onMounted(async () => {
 .col-amount { width: 110px; text-align: right; }
 .col-op { width: 32px; }
 .convert-tip { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
-.detail-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
-.detail-head h3 { margin: 0 0 6px; font-size: 16px; }
-.detail-head p { margin: 0; color: var(--text-secondary); font-size: 13px; }
-.detail-total { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); text-align: right; }
-.detail-total b { color: #ef4444; font-size: 18px; }
-.detail-remark { margin-top: 12px; color: var(--text-secondary); font-size: 13px; }
 </style>

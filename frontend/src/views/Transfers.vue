@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { transferApi, warehouseApi } from '../api'
+import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -16,7 +17,7 @@ const warehouses = ref([])
 const sourceStock = ref([])
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
-const current = ref(null)
+const detailId = ref(null)
 const submitting = ref(false)
 
 const statusMap = {
@@ -159,8 +160,8 @@ async function submit() {
   }
 }
 
-async function viewDetail(row) {
-  current.value = await transferApi.detail(row.id)
+function viewDetail(row) {
+  detailId.value = row.id
   detailVisible.value = true
 }
 
@@ -404,33 +405,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="调拨单详情" size="540px">
-      <div v-if="current">
-        <div class="detail-head">
-          <div>
-            <h3>{{ current.transfer_no }}</h3>
-            <p>{{ current.from_warehouse_name }} → {{ current.to_warehouse_name }} · {{ fmtTime(current.created_at) }}</p>
-          </div>
-          <el-tag :type="statusMap[current.status]?.type" effect="light">{{ current.status_label }}</el-tag>
-        </div>
-        <el-table :data="current.items" size="small">
-          <el-table-column prop="product_name" label="商品" min-width="130" show-overflow-tooltip />
-          <el-table-column prop="from_location_code" label="源库位" width="80" align="center" />
-          <el-table-column prop="to_location_code" label="目标库位" width="90" align="center" />
-          <el-table-column label="数量" width="80" align="right">
-            <template #default="{ row }">{{ row.quantity }} {{ row.unit }}</template>
-          </el-table-column>
-        </el-table>
-        <div class="detail-total"><span>合计数量：<b>{{ current.total_qty }}</b></span></div>
-        <p class="detail-remark">申请人：{{ current.created_by || '-' }}</p>
-        <p class="detail-remark">发出时间：{{ fmtTime(current.sent_at) || '未发出' }}</p>
-        <p class="detail-remark">到达时间：{{ fmtTime(current.completed_at) || '未到达' }}</p>
-        <p class="detail-remark" v-if="current.approval_required">
-          审批进度：{{ current.approval_approved }} / {{ current.approval_required }} 级
-        </p>
-        <p class="detail-remark">备注：{{ current.remark || '无' }}</p>
-      </div>
-    </el-drawer>
+    <DocDetailDrawer v-model="detailVisible" doc-type="transfer" :doc-id="detailId" />
   </div>
 </template>
 
@@ -482,39 +457,5 @@ onMounted(async () => {
 
 .col-op {
   width: 32px;
-}
-
-.detail-head {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.detail-head h3 {
-  margin: 0 0 6px;
-}
-
-.detail-head p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.detail-total {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  text-align: right;
-}
-
-.detail-total b {
-  color: #f59e0b;
-  font-size: 18px;
-}
-
-.detail-remark {
-  margin-top: 10px;
-  color: var(--text-secondary);
-  font-size: 13px;
 }
 </style>
