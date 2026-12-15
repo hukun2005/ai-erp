@@ -20,7 +20,7 @@ from ..models import (
     User,
     Warehouse,
 )
-from ..schemas import StocktakeAction, StocktakeCreate, StocktakeSave
+from ..schemas import StocktakeAction, StocktakeCreate, StocktakeGenerateIn, StocktakeSave
 from ..services import approval_flow, approval_sla, approvals, stocktake_adjustment
 from ..services.stock import apply_stock_change
 from ..utils import gen_order_no
@@ -135,6 +135,37 @@ def _get(db: Session, stocktake_id: int) -> StocktakeOrder:
     return stocktake
 
 
+def _build_stocktake(
+    db: Session,
+    warehouse: Warehouse,
+    balances: list,
+    remark: str,
+    user: User,
+) -> StocktakeOrder:
+    """按库存行生成草稿盘点单：只冻结账面数量，不动库存。"""
+    stocktake = StocktakeOrder(
+        stocktake_no=gen_order_no(db, StocktakeOrder, "ST", field="stocktake_no"),
+        warehouse_id=warehouse.id,
+        status="draft",
+        remark=remark or "",
+        created_by=user.username,
+    )
+    for balance, location in balances:
+        stocktake.items.append(
+            StocktakeItem(
+                product_id=balance.product_id,
+                location_id=location.id,
+                book_qty=int(balance.quantity),
+                actual_qty=None,
+                diff_qty=0,
+            )
+        )
+    db.add(stocktake)
+    db.commit()
+    db.refresh(stocktake)
+    return stocktake
+
+
 @router.get("", summary="盘点单列表")
 def list_stocktakes(
     warehouse_id: Optional[int] = Query(None),
@@ -241,32 +272,87 @@ def create_stocktake(
     if not balances:
         raise HTTPException(status_code=400, detail="该仓库暂无库存，无需盘点")
 
-    stocktake = StocktakeOrder(
-        stocktake_no=gen_order_no(db, StocktakeOrder, "ST", field="stocktake_no"),
-        warehouse_id=warehouse.id,
-        status="draft",
-        remark=payload.remark or "",
-        created_by=user.username,
-    )
-    for balance, location in balances:
-        stocktake.items.append(
-            StocktakeItem(
-                product_id=balance.product_id,
-                location_id=location.id,
-                book_qty=int(balance.quantity),
-                actual_qty=None,
-                diff_qty=0,
-            )
-        )
-    db.add(stocktake)
-    db.commit()
-    db.refresh(stocktake)
+    stocktake = _build_stocktake(db, warehouse, balances, payload.remark, user)
     record(
         username=user.username,
         role=user.role,
         action="创建盘点单",
         resource=f"盘点单 {stocktake.stocktake_no}",
         detail=f"仓库 {warehouse.name}，共 {len(stocktake.items)} 个库位商品",
+        request=request,
+    )
+    return serialize_stocktake(stocktake, with_items=True)
+
+
+@router.post("/generate", summary="按分类/库位生成盘点任务")
+def generate_stocktake(
+    payload: StocktakeGenerateIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("stocktake:manage")),
+):
+    """按商品分类与库位圈定范围生成草稿盘点单。
+
+    只冻结筛选范围内当前有库存的账面数量，不预先改库存；
+    范围外或数量为 0 的库存行不进入本次盘点。
+    """
+    warehouse = db.get(Warehouse, payload.warehouse_id)
+    if not warehouse:
+        raise HTTPException(status_code=404, detail="仓库不存在")
+    if not warehouse.is_active:
+        raise HTTPException(status_code=400, detail=f"仓库「{warehouse.name}」已停用")
+
+    categories = sorted({c.strip() for c in payload.categories if (c or "").strip()})
+    location_ids = sorted({int(v) for v in payload.location_ids})
+    location_codes: list = []
+    if location_ids:
+        locations = db.scalars(
+            select(StorageLocation).where(StorageLocation.id.in_(location_ids))
+        ).all()
+        found = {loc.id: loc for loc in locations}
+        missing = [str(v) for v in location_ids if v not in found]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"库位不存在：{'、'.join(missing)}")
+        foreign = [loc.code for loc in locations if loc.warehouse_id != warehouse.id]
+        if foreign:
+            raise HTTPException(
+                status_code=400,
+                detail=f"库位 {'、'.join(foreign)} 不属于仓库「{warehouse.name}」",
+            )
+        location_codes = [loc.code for loc in locations]
+
+    stmt = (
+        select(StockBalance, StorageLocation)
+        .join(StorageLocation, StorageLocation.id == StockBalance.location_id)
+        .where(StockBalance.warehouse_id == warehouse.id)
+        .where(StockBalance.quantity > 0)
+    )
+    if location_ids:
+        stmt = stmt.where(StockBalance.location_id.in_(location_ids))
+    if categories:
+        stmt = stmt.join(Product, Product.id == StockBalance.product_id).where(
+            Product.category.in_(categories)
+        )
+    balances = db.execute(stmt.order_by(StockBalance.location_id, StockBalance.product_id)).all()
+    if not balances:
+        raise HTTPException(
+            status_code=400, detail="筛选范围内没有可盘点的库存，请调整分类或库位后重试"
+        )
+
+    scope = []
+    if categories:
+        scope.append("分类：" + "、".join(categories))
+    if location_codes:
+        scope.append("库位：" + "、".join(sorted(location_codes)))
+    scope_text = "；".join(scope) or "全部有库存库位"
+    remark = payload.remark or f"按范围生成（{scope_text}）"
+    stocktake = _build_stocktake(db, warehouse, balances, remark, user)
+    record(
+        username=user.username,
+        role=user.role,
+        action="按范围生成盘点单",
+        resource=f"盘点单 {stocktake.stocktake_no}",
+        detail=f"仓库 {warehouse.name}，{scope_text}，共 {len(stocktake.items)} 个库位商品",
         request=request,
     )
     return serialize_stocktake(stocktake, with_items=True)

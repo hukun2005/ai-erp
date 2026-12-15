@@ -192,7 +192,8 @@ class TransferIn(BaseModel):
 
 
 class TransferActionIn(BaseModel):
-    action: Literal["send", "complete", "cancel"]
+    action: Literal["submit", "approve", "reject", "send", "complete", "cancel"]
+    comment: str = ""
 
 
 
@@ -652,6 +653,15 @@ class PendingApprovalOut(BaseModel):
 # ---------- 库存盘点 ----------
 class StocktakeCreate(BaseModel):
     warehouse_id: int
+    remark: str = ""
+
+
+class StocktakeGenerateIn(BaseModel):
+    """按范围生成盘点任务：分类/库位为空表示不限制，只生成草稿，不预先调整库存。"""
+
+    warehouse_id: int
+    categories: List[str] = Field(default_factory=list, description="按商品分类筛选，空=全部")
+    location_ids: List[int] = Field(default_factory=list, description="按库位筛选，空=该仓全部库位")
     remark: str = ""
 
 

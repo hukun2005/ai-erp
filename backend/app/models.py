@@ -577,12 +577,16 @@ class TransferOrder(Base):
     transfer_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     from_warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
     to_warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
-    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft/in_transit/completed/cancelled
+    # draft/pending（待审批）/in_transit/completed/cancelled
+    status: Mapped[str] = mapped_column(String(20), default="draft")
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    # 调拨审批：配置了调拨审批规则时，发出前必须逐级审批通过
+    approval_required: Mapped[int] = mapped_column(Integer, default=0)
+    approval_approved: Mapped[int] = mapped_column(Integer, default=0)
 
     from_warehouse: Mapped[Warehouse] = relationship(foreign_keys=[from_warehouse_id])
     to_warehouse: Mapped[Warehouse] = relationship(foreign_keys=[to_warehouse_id])

@@ -9,6 +9,8 @@ const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
 const stats = ref({ in_transit_orders: 0, in_transit_qty: 0 })
+// 后端配置了调拨审批规则时，草稿单必须走「提交审批」，不能直接发出
+const approvalEnabled = ref(false)
 
 const warehouses = ref([])
 const sourceStock = ref([])
@@ -19,6 +21,7 @@ const submitting = ref(false)
 
 const statusMap = {
   draft: { text: '草稿', type: 'info' },
+  pending: { text: '待审批', type: 'primary' },
   in_transit: { text: '在途', type: 'warning' },
   completed: { text: '已完成', type: 'success' },
   cancelled: { text: '已取消', type: 'danger' },
@@ -48,6 +51,7 @@ async function load() {
       in_transit_orders: data.in_transit_orders || 0,
       in_transit_qty: data.in_transit_qty || 0,
     }
+    approvalEnabled.value = !!data.transfer_approval_enabled
   } finally {
     loading.value = false
   }
@@ -160,9 +164,11 @@ async function viewDetail(row) {
   detailVisible.value = true
 }
 
-async function changeStatus(row, action, label) {
-  await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
-  const data = await transferApi.changeStatus(row.id, action)
+async function changeStatus(row, action, label, comment = '') {
+  if (!comment) {
+    await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
+  }
+  const data = await transferApi.changeStatus(row.id, action, comment)
   const alert = data?.auto_alert
   if (alert?.sent) {
     ElMessage.success(`操作成功，${alert.message}`)
@@ -170,6 +176,27 @@ async function changeStatus(row, action, label) {
     ElMessage.success('操作成功')
   }
   load()
+}
+
+async function approveTransfer(row) {
+  const { value } = await ElMessageBox.prompt('可填写审批意见（选填）', '审批通过并发出调拨', {
+    inputPlaceholder: '同意',
+    confirmButtonText: '通过',
+    cancelButtonText: '取消',
+  }).catch(() => ({ value: null }))
+  if (value === null) return
+  await changeStatus(row, 'approve', '审批通过并发出调拨', value || '同意')
+}
+
+async function rejectTransfer(row) {
+  const { value } = await ElMessageBox.prompt('请填写驳回原因', '驳回调拨审批', {
+    inputPlaceholder: '例如：调拨数量与需求不符',
+    confirmButtonText: '驳回',
+    cancelButtonText: '取消',
+  }).catch(() => ({ value: null }))
+  if (value === null) return
+  if (!value.trim()) return ElMessage.warning('请填写驳回原因')
+  await changeStatus(row, 'reject', '驳回调拨审批', value.trim())
 }
 
 async function remove(row) {
@@ -241,16 +268,37 @@ onMounted(async () => {
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
             <el-button
-              v-if="row.status === 'draft'"
+              v-if="row.status === 'draft' && !approvalEnabled"
               v-perm="'transfer:manage'"
               link
               type="warning"
               @click="changeStatus(row, 'send', '发出调拨（源仓扣减）')"
             >发出</el-button>
+            <el-button
+              v-if="row.status === 'draft' && approvalEnabled"
+              v-perm="'transfer:manage'"
+              link
+              type="warning"
+              @click="changeStatus(row, 'submit', '提交调拨审批')"
+            >提交审批</el-button>
+            <el-button
+              v-if="row.status === 'pending'"
+              v-perm="'transfer:approve'"
+              link
+              type="success"
+              @click="approveTransfer(row)"
+            >通过</el-button>
+            <el-button
+              v-if="row.status === 'pending'"
+              v-perm="'transfer:approve'"
+              link
+              type="danger"
+              @click="rejectTransfer(row)"
+            >驳回</el-button>
             <el-button
               v-if="row.status === 'in_transit'"
               v-perm="'transfer:manage'"
@@ -259,7 +307,7 @@ onMounted(async () => {
               @click="changeStatus(row, 'complete', '确认到达（目标仓入库）')"
             >确认到达</el-button>
             <el-button
-              v-if="row.status === 'draft' || row.status === 'in_transit'"
+              v-if="row.status === 'draft' || row.status === 'pending' || row.status === 'in_transit'"
               v-perm="'transfer:manage'"
               link
               type="info"
@@ -373,6 +421,9 @@ onMounted(async () => {
         <p class="detail-remark">申请人：{{ current.created_by || '-' }}</p>
         <p class="detail-remark">发出时间：{{ fmtTime(current.sent_at) || '未发出' }}</p>
         <p class="detail-remark">到达时间：{{ fmtTime(current.completed_at) || '未到达' }}</p>
+        <p class="detail-remark" v-if="current.approval_required">
+          审批进度：{{ current.approval_approved }} / {{ current.approval_required }} 级
+        </p>
         <p class="detail-remark">备注：{{ current.remark || '无' }}</p>
       </div>
     </el-drawer>

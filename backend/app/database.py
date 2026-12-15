@@ -622,6 +622,7 @@ def ensure_schema(target_engine=None) -> None:
             "payments",
             "supplier_payments",
             "stocktake_orders",
+            "transfer_orders",
         ):
             order_columns = _columns(conn, tables, table)
             if not order_columns:
