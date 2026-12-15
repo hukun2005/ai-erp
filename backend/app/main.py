@@ -16,6 +16,7 @@ from .seed import seed
 from .services import gl as gl_service
 from .services.field_registry import service as field_registry_service
 from .routers import (
+    access,
     adjustments,
     ai,
     ai_models,
@@ -141,6 +142,7 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(access.router)
 app.include_router(data_scope.router)
 app.include_router(products.router)
 app.include_router(units.router)

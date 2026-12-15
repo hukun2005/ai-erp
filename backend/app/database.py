@@ -509,6 +509,9 @@ def ensure_schema(target_engine=None) -> None:
         columns = _columns(conn, tables, "users")
         if "phone" not in columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN phone VARCHAR(30)"))
+        # 权限版本：老库补列，默认 1；权限变更时自增，前端据此刷新菜单缓存
+        if "perm_version" not in columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN perm_version INTEGER DEFAULT 1"))
         # 商品新增物料类型：老库升级后默认全部视为成品
         product_columns = _columns(conn, tables, "products")
         if "product_type" not in product_columns:

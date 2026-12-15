@@ -8,42 +8,47 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import User
-from ..permissions import ROLE_DEFINITIONS, role_meta
+from ..permissions import role_meta
 from ..schemas import PasswordReset, RegisterCodeRequest, StaffCreate, UserCreate, UserDetail, UserUpdate
 from ..security import hash_password
-from ..services import phone_verify
+from ..services import access_control, phone_verify
 
 router = APIRouter(prefix="/api/users", tags=["用户与角色"], dependencies=[Depends(require_perm("user:manage"))])
 
 
-def _detail(user: User) -> UserDetail:
+def _role_name(db: Session, role_key: str) -> str:
+    row = access_control.role_row(db, role_key)
+    return row.name if row else role_meta(role_key)["name"]
+
+
+def _ensure_role(db: Session, role_key: str) -> None:
+    """角色必须存在于可编辑模板表（首次调用会自动初始化 15 类初始角色）。"""
+    access_control.ensure_templates(db)
+    if not access_control.role_row(db, role_key):
+        raise HTTPException(status_code=400, detail="角色不存在")
+
+
+def _detail(db: Session, user: User) -> UserDetail:
+    row = access_control.role_row(db, user.role)
     return UserDetail(
         id=user.id,
         username=user.username,
         full_name=user.full_name,
         phone=user.phone or "",
         role=user.role,
-        role_name=role_meta(user.role)["name"],
+        role_name=row.name if row else role_meta(user.role)["name"],
+        department=user.department or "",
+        position=user.position or "",
         is_active=user.is_active,
+        perm_version=int(user.perm_version or 1),
         created_at=user.created_at,
     )
 
 
-@router.get("/roles", summary="角色及权限说明")
-def list_roles():
-    return [
-        {
-            "role": key,
-            "name": value["name"],
-            "color": value["color"],
-            "description": value["description"],
-            "permissions": role_meta(key)["permissions"],
-            "data_scope": role_meta(key)["data_scope"],
-            "data_scope_name": role_meta(key)["data_scope_name"],
-            "ai_prompts": value["ai_prompts"],
-        }
-        for key, value in ROLE_DEFINITIONS.items()
-    ]
+@router.get("/roles", summary="角色模板及权限")
+def list_roles(db: Session = Depends(get_db)):
+    rows = access_control.ensure_templates(db)
+    return [access_control.role_payload(db, row) for row in rows]
 
 
 @router.get("", summary="用户列表")
@@ -64,7 +69,7 @@ def list_users(
     rows = db.scalars(
         stmt.order_by(User.id).offset((page - 1) * page_size).limit(page_size)
     ).all()
-    return {"total": total, "items": [_detail(u) for u in rows]}
+    return {"total": total, "items": [_detail(db, u) for u in rows]}
 
 
 @router.post("/send-code", summary="手机号开户-发送验证码")
@@ -97,8 +102,7 @@ def staff_register(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    if payload.role not in ROLE_DEFINITIONS:
-        raise HTTPException(status_code=400, detail="角色不存在")
+    _ensure_role(db, payload.role)
     try:
         phone = phone_verify.normalize_phone(payload.phone)
         username = phone_verify.normalize_username(payload.username, phone)
@@ -131,10 +135,10 @@ def staff_register(
         role=current.role,
         action="手机号开户",
         resource=f"用户 {user.username}",
-        detail=f"为 {phone_verify.mask_phone(phone)} 注册账号，角色：{role_meta(user.role)['name']}",
+        detail=f"为 {phone_verify.mask_phone(phone)} 注册账号，角色：{_role_name(db, user.role)}",
         request=request,
     )
-    return _detail(user)
+    return _detail(db, user)
 
 
 @router.post("", response_model=UserDetail, summary="新建用户")
@@ -144,8 +148,7 @@ def create_user(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    if payload.role not in ROLE_DEFINITIONS:
-        raise HTTPException(status_code=400, detail="角色不存在")
+    _ensure_role(db, payload.role)
     if db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(status_code=400, detail="用户名已存在")
     user = User(
@@ -162,10 +165,10 @@ def create_user(
         role=current.role,
         action="新建用户",
         resource=f"用户 {user.username}",
-        detail=f"分配角色：{role_meta(user.role)['name']}",
+        detail=f"分配角色：{_role_name(db, user.role)}",
         request=request,
     )
-    return _detail(user)
+    return _detail(db, user)
 
 
 @router.put("/{user_id}", response_model=UserDetail, summary="更新用户角色/状态")
@@ -182,19 +185,31 @@ def update_user(
     data = payload.model_dump(exclude_unset=True)
     old_role, old_active = user.role, user.is_active
     if "role" in data:
-        if data["role"] not in ROLE_DEFINITIONS:
-            raise HTTPException(status_code=400, detail="角色不存在")
+        _ensure_role(db, data["role"])
         if user.id == current.id and data["role"] != "admin":
             raise HTTPException(status_code=400, detail="不能修改自己的管理员角色")
     if "is_active" in data and user.id == current.id and not data["is_active"]:
         raise HTTPException(status_code=400, detail="不能禁用当前登录账号")
+    role_changed = "role" in data and data["role"] != old_role
     for key, value in data.items():
         setattr(user, key, value)
+    if role_changed or "department" in data or "position" in data:
+        # 角色/部门变化会影响有效权限与数据范围，递增版本让前端刷新菜单
+        access_control.bump_versions(db, [user])
+        access_control.log_change(
+            db,
+            actor=current.username,
+            target_type="user",
+            target=user.username,
+            change="调整账号角色/部门",
+            before=f"{old_role}/{user.department or ''}",
+            after=f"{user.role}/{user.department or ''}",
+        )
     db.commit()
     db.refresh(user)
     changes = []
     if user.role != old_role:
-        changes.append(f"角色 {role_meta(old_role)['name']} → {role_meta(user.role)['name']}")
+        changes.append(f"角色 {_role_name(db, old_role)} → {_role_name(db, user.role)}")
     if user.is_active != old_active:
         changes.append("状态 启用 → 禁用" if not user.is_active else "状态 禁用 → 启用")
     record(
@@ -205,7 +220,7 @@ def update_user(
         detail="；".join(changes) or "更新用户资料",
         request=request,
     )
-    return _detail(user)
+    return _detail(db, user)
 
 
 @router.post("/{user_id}/reset-password", summary="重置密码")
@@ -256,3 +271,4 @@ def delete_user(
         request=request,
     )
     return {"ok": True}
+

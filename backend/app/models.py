@@ -29,7 +29,80 @@ class User(Base):
         String(30), unique=True, index=True, nullable=True, default=None
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 权限版本：任何角色/授权变更都会 +1，前端据此判断是否需要重新拉取有效菜单
+    perm_version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class RoleTemplate(Base):
+    """可编辑的角色模板：初始值来自代码内置角色，企业管理员可调整或新增。
+
+    代码里的 ROLE_DEFINITIONS 只作为初始化来源与兜底，运行时的有效权限以本表为准，
+    因此权限变更不需要改代码、也不需要用户退出重新登录。
+    """
+
+    __tablename__ = "role_templates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role_key: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(60), default="")
+    color: Mapped[str] = mapped_column(String(20), default="#6366f1")
+    description: Mapped[str] = mapped_column(String(200), default="")
+    permissions: Mapped[list] = mapped_column(JSON, default=list)
+    data_scope: Mapped[str] = mapped_column(String(20), default="own")
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class UserRoleBinding(Base):
+    """用户的附加角色：主角色仍存 users.role，多角色授权叠加到这里。"""
+
+    __tablename__ = "user_role_bindings"
+    __table_args__ = (UniqueConstraint("user_id", "role_key", name="uq_user_role_binding"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    role_key: Mapped[str] = mapped_column(String(40), index=True)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class UserPermissionGrant(Base):
+    """用户级授权/回收：用户级覆盖角色权限，可设置有效期（临时授权）。
+
+    effect=allow 追加权限，effect=deny 强制收回权限（包括角色自带权限）；
+    过期记录自动失效，不需要定时清理任务。
+    """
+
+    __tablename__ = "user_permission_grants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    permission: Mapped[str] = mapped_column(String(60), index=True)
+    effect: Mapped[str] = mapped_column(String(10), default="allow")  # allow / deny
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    granted_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class PermissionChangeLog(Base):
+    """权限变更记录：角色模板、多角色与用户级授权的每次变更都留痕。"""
+
+    __tablename__ = "permission_change_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor: Mapped[str] = mapped_column(String(50), default="", index=True)
+    target_type: Mapped[str] = mapped_column(String(20), default="user")  # user / role
+    target: Mapped[str] = mapped_column(String(60), default="", index=True)
+    change: Mapped[str] = mapped_column(String(200), default="")
+    before_json: Mapped[str] = mapped_column(Text, default="")
+    after_json: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
 class Product(Base):

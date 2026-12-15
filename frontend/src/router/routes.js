@@ -680,6 +680,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'access-control',
+    name: 'access-control',
+    component: () => import('../views/AccessControl.vue'),
+    meta: {
+      title: '账号与标签权限',
+      icon: 'Key',
+      perm: 'user:manage',
+      group: '系统设置',
+      desc: '按角色、账号和标签细粒度授权，菜单与操作权限独立配置',
+    },
+  },
+  {
     path: 'data-scope',
     name: 'data-scope',
     component: () => import('../views/DataScope.vue'),

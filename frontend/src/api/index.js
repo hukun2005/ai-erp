@@ -20,8 +20,22 @@ function uploadBlob(path, file) {
 export const authApi = {
   login: (data) => http.post('/auth/login', data),
   me: () => http.get('/auth/me'),
+  menus: () => http.get('/auth/menus'),
   sendRegisterCode: (phone) => http.post('/auth/register/send-code', { phone }),
   register: (data) => http.post('/auth/register', data),
+}
+
+// 账号角色与标签权限（后端按有效权限返回菜单/操作权限树）
+export const accessApi = {
+  catalog: () => http.get('/access/catalog'),
+  roles: () => http.get('/access/roles'),
+  createRole: (data) => http.post('/access/roles', data),
+  updateRole: (roleKey, data) => http.put(`/access/roles/${roleKey}`, data),
+  deleteRole: (roleKey) => http.delete(`/access/roles/${roleKey}`),
+  userAccess: (userId) => http.get(`/access/users/${userId}`),
+  setUserRoles: (userId, roleKeys) => http.put(`/access/users/${userId}/roles`, { role_keys: roleKeys }),
+  setUserGrants: (userId, grants) => http.put(`/access/users/${userId}/grants`, { grants }),
+  changeLogs: (params) => http.get('/access/change-logs', { params }),
 }
 
 export const productApi = {

@@ -104,6 +104,28 @@ ALL_PERMISSIONS = [
     "quality:approve",
 ]
 
+# 运行时可编辑的角色模板覆盖：由 services/access_control 在登录/权限变更时刷新。
+# 未出现在这里的角色继续使用代码内置定义，保证老库与测试行为不变。
+_ROLE_PERMISSION_OVERRIDES: Dict[str, List[str]] = {}
+_ROLE_SCOPE_OVERRIDES: Dict[str, str] = {}
+
+
+def apply_role_override(role: str, permissions: List[str], scope: str) -> None:
+    _ROLE_PERMISSION_OVERRIDES[role] = list(permissions)
+    _ROLE_SCOPE_OVERRIDES[role] = scope
+
+
+def clear_role_override(role: str) -> None:
+    _ROLE_PERMISSION_OVERRIDES.pop(role, None)
+    _ROLE_SCOPE_OVERRIDES.pop(role, None)
+
+
+def reset_role_overrides() -> None:
+    """清空运行时覆盖，回落到代码内置角色；用于数据库重建或模板重新加载。"""
+    _ROLE_PERMISSION_OVERRIDES.clear()
+    _ROLE_SCOPE_OVERRIDES.clear()
+
+
 ROLE_DEFINITIONS: Dict[str, dict] = {
     "admin": {
         "name": "管理员",
@@ -379,6 +401,9 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
 
 
 def permissions_for(role: str) -> List[str]:
+    if role in _ROLE_PERMISSION_OVERRIDES:
+        perms = _ROLE_PERMISSION_OVERRIDES[role]
+        return ALL_PERMISSIONS.copy() if "*" in perms else list(perms)
     definition = ROLE_DEFINITIONS.get(role)
     if not definition:
         return []
@@ -387,6 +412,9 @@ def permissions_for(role: str) -> List[str]:
 
 
 def has_permission(role: str, permission: str) -> bool:
+    if role in _ROLE_PERMISSION_OVERRIDES:
+        perms = _ROLE_PERMISSION_OVERRIDES[role]
+        return "*" in perms or permission in perms
     if role not in ROLE_DEFINITIONS:
         return False
     perms = ROLE_DEFINITIONS[role]["permissions"]
@@ -443,6 +471,8 @@ def data_scope(role: str) -> str:
     未知角色一律按 own 处理（失败关闭）：新增角色若忘记声明范围，
     宁可少看到数据，也不能让 `scope_owner` 返回 None 而放开全量查询。
     """
+    if role in _ROLE_SCOPE_OVERRIDES:
+        return _ROLE_SCOPE_OVERRIDES[role]
     return ROLE_DEFINITIONS.get(role, {}).get("data_scope", "own")
 
 
