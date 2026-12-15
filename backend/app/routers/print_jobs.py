@@ -25,6 +25,22 @@ DOC_PERMISSIONS = {
     "purchase_order": "purchase:view",
     "inbound": "inbound:view",
     "outbound": "outbound:view",
+    # 生产/仓储/质量单据沿用各模块的查看权限，打印权限与业务查看权限分离由前端按钮控制
+    "purchase_requisition": "requisition:view",
+    "purchase_return": "return:view",
+    "sales_return": "return:view",
+    "production_plan": "production:view",
+    "production_order": "production:view",
+    "material_issue": "production:view",
+    "production_return": "production:view",
+    "finished_receipt": "production:view",
+    "transfer": "transfer:view",
+    "stocktake": "stocktake:view",
+    "quality_inspection": "quality:view",
+    "ncr": "quality:view",
+    "statement": "finance:view",
+    "payment": "finance:view",
+    "supplier_payment": "payable:view",
 }
 # 单据类型 → 单据模板的 doc_type（出库单单独一类，没有模板时用内置版式）
 TEMPLATE_DOC_TYPE = {
@@ -33,6 +49,9 @@ TEMPLATE_DOC_TYPE = {
     "inbound": "inbound",
     "outbound": "sales_outbound",
 }
+# 未在模板表里单独命名的类型，默认沿用自身 doc_type 取默认模板
+for _doc_type in DOC_PERMISSIONS:
+    TEMPLATE_DOC_TYPE.setdefault(_doc_type, _doc_type)
 MAX_BATCH = 50
 
 

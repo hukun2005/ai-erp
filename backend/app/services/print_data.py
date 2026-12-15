@@ -8,12 +8,15 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from ..models import InboundOrder, OutboundOrder, Product, PurchaseOrder, SalesOrder
+from . import print_docs_extra as extra
 
+# 核心四类在本文件实现；生产/仓储/质量/财务单据由 print_docs_extra 注册，共用同一渲染器
 DOC_TYPES = {
     "sales_order": "销售订单",
     "purchase_order": "采购订单",
     "inbound": "入库单",
     "outbound": "出库单",
+    **extra.DOC_TYPES,
 }
 
 STATUS_TEXT = {
@@ -61,6 +64,9 @@ def build_spec(db: Session, doc_type: str, doc_id: int) -> dict:
     """按单据类型取数，返回渲染规格；不存在的单据返回空字典即可。"""
     if doc_type not in DOC_TYPES:
         return {}
+
+    if doc_type in extra.DOC_TYPES:
+        return extra.build_spec(db, doc_type, doc_id)
 
     if doc_type == "sales_order":
         order = db.get(SalesOrder, doc_id)
