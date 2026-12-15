@@ -9,6 +9,9 @@ const MODULES = [
   { key: 'production', label: '生产' },
   { key: 'finance', label: '财务' },
   { key: 'document', label: '单据关联' },
+  { key: 'quality', label: '质量冻结' },
+  { key: 'linkage', label: '财务钩稽' },
+  { key: 'idempotency', label: '重复过账' },
 ]
 
 const SEVERITIES = {
@@ -342,7 +345,7 @@ onBeforeUnmount(stopPolling)
       <div>
         <h1 class="page-title">数据一致性监控</h1>
         <p class="page-subtitle">
-          只读检测库存、采购、生产、财务与单据关联的口径差异，异常需人工确认处理，系统不会自动修改业务数据。
+          只读检测库存、采购、生产、财务、单据关联、质量冻结、财务钩稽与重复过账 8 类口径差异，异常需人工确认处理，系统不会自动修改业务数据。
         </p>
       </div>
       <div class="head-actions">
