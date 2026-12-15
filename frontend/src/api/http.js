@@ -34,9 +34,15 @@ http.interceptors.response.use(
     if (status === 401) {
       localStorage.removeItem('erp_token')
       localStorage.removeItem('erp_user')
+      localStorage.removeItem('erp_menu')
+      localStorage.removeItem('erp_perm_version')
       if (!location.hash.includes('/login')) {
         location.hash = '#/login'
       }
+    }
+    if (status === 403) {
+      // 权限可能刚被管理员撤销：通知外壳立即刷新有效菜单并复查当前页面
+      window.dispatchEvent(new CustomEvent('erp-perm-changed'))
     }
     ElMessage.error(typeof detail === 'string' ? detail : '请求失败')
     return Promise.reject(error)

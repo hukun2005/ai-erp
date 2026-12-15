@@ -11,23 +11,31 @@ from ..models import User
 from ..permissions import role_meta
 from ..schemas import LoginRequest, RegisterCodeRequest, RegisterRequest, Token, UserOut
 from ..security import create_access_token, hash_password, verify_password
-from ..services import phone_verify
+from ..services import access_control, phone_verify
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
 
 
-def user_out(user: User) -> UserOut:
+def user_out(db: Session, user: User) -> UserOut:
+    """按数据库有效权限返回当前账号：角色模板 + 多角色 + 用户级授权。"""
     meta = role_meta(user.role)
+    row = access_control.role_row(db, user.role)
+    permissions = access_control.effective_permissions(db, user)
+    scope = access_control.effective_data_scope(db, user)
     return UserOut(
         id=user.id,
         username=user.username,
         full_name=user.full_name,
         role=user.role,
-        role_name=meta["name"],
-        permissions=meta["permissions"],
-        data_scope=meta["data_scope"],
-        data_scope_name=meta["data_scope_name"],
+        role_name=row.name if row else meta["name"],
+        permissions=permissions,
+        data_scope=scope,
+        data_scope_name="全部数据" if scope == "all" else "仅本人数据",
         ai_prompts=meta["ai_prompts"],
+        perm_version=int(user.perm_version or 1),
+        department=user.department or "",
+        role_keys=access_control.role_keys_for_user(db, user),
+        menu=access_control.menu_for_user(db, user),
     )
 
 
@@ -65,15 +73,31 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         detail=f"{role_meta(user.role)['name']} 登录系统",
         request=request,
     )
+    # 登录时加载可编辑角色模板，保证后续请求使用数据库中的最新权限
+    access_control.ensure_templates(db)
+    access_control.refresh_overrides(db)
     return Token(
         access_token=create_access_token(user.id, user.username),
-        user=user_out(user),
+        user=user_out(db, user),
     )
 
 
-@router.get("/me", response_model=UserOut, summary="获取当前登录用户及权限")
-def me(user: User = Depends(get_current_user)):
-    return user_out(user)
+@router.get("/me", response_model=UserOut, summary="获取当前登录用户及有效权限")
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    access_control.ensure_templates(db)
+    access_control.refresh_overrides(db)
+    return user_out(db, user)
+
+
+@router.get("/menus", summary="当前账号可访问的菜单与操作权限")
+def menus(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """后端按有效权限返回菜单；没有授权的标签与页面不会下发到前端。"""
+    access_control.ensure_templates(db)
+    return {
+        "perm_version": int(user.perm_version or 1),
+        "menu": access_control.menu_for_user(db, user),
+        "permissions": access_control.effective_permissions(db, user),
+    }
 
 
 @router.post("/register/send-code", summary="注册-发送手机验证码")

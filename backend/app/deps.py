@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import User
-from .permissions import has_permission
 from .security import decode_token
+from .services import access_control
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -29,13 +29,20 @@ def get_current_user(
 
 
 def require_perm(permission: str):
-    """生成权限校验依赖：require_perm("product:manage")。"""
+    """生成权限校验依赖：require_perm("product:manage")。
 
-    def checker(user: User = Depends(get_current_user)) -> User:
-        if not has_permission(user.role, permission):
+    每次都从数据库解析当前用户的有效权限（角色 + 多角色 + 用户级授权），
+    因此管理员撤销权限后，下一次请求立即被拒绝，不依赖重新登录。
+    """
+
+    def checker(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        if not access_control.has_permission(db, user, permission):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"当前角色无此操作权限（{permission}）",
+                detail=f"当前账号无此操作权限（{permission}）",
             )
         return user
 
@@ -45,11 +52,14 @@ def require_perm(permission: str):
 def require_any_perm(*permissions: str):
     """生成「满足任一权限即可」的校验依赖：require_any_perm("inventory:view", "transfer:view")。"""
 
-    def checker(user: User = Depends(get_current_user)) -> User:
-        if not any(has_permission(user.role, perm) for perm in permissions):
+    def checker(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        if not any(access_control.has_permission(db, user, perm) for perm in permissions):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"当前角色无此操作权限（{' / '.join(permissions)}）",
+                detail=f"当前账号无此操作权限（{' / '.join(permissions)}）",
             )
         return user
 

@@ -45,7 +45,13 @@ async function loadUnread() {
   }
 }
 
-const routes = computed(() => visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm))
+const routes = computed(() => {
+  const base = visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm)
+  // 后端菜单是权威来源：只渲染当前账号被授权的页面，防止前端缓存旧权限
+  const allowed = userStore.menuPageNames
+  if (!allowed.length) return base
+  return base.filter((item) => allowed.includes(item.name))
+})
 const groups = computed(() => buildNavGroups(routes.value))
 const tabs = computed(() => tabsStore.tabs)
 const recent = computed(() => {
@@ -136,18 +142,50 @@ function refreshCurrent() {
   tabsStore.refresh(route.fullPath)
 }
 
+let permTimer = null
+
+async function refreshPermissions() {
+  if (!userStore.token) return
+  try {
+    await userStore.refresh()
+    // 已打开的无权限页面立即重新检查授权
+    if (route.name && routes.value.length && !routes.value.some((item) => item.name === route.name)) {
+      await router.replace('/dashboard')
+    }
+  } catch {
+    // 网络异常时保留当前界面，下一个周期继续尝试
+  }
+}
+
+function onPermChanged() {
+  refreshPermissions()
+}
+
+function onVisibilityChange() {
+  if (!document.hidden) refreshPermissions()
+}
+
 onMounted(() => {
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('erp-perm-changed', onPermChanged)
+  window.addEventListener('focus', onPermChanged)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   if (userStore.token) userStore.refresh().catch(() => {})
   loadUnread()
   unreadTimer = setInterval(loadUnread, 30000)
+  // 权限变更即时生效：定时拉取权限版本，撤销后无需退出重登
+  permTimer = setInterval(refreshPermissions, 60000)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('erp-perm-changed', onPermChanged)
+  window.removeEventListener('focus', onPermChanged)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (unreadTimer) clearInterval(unreadTimer)
+  if (permTimer) clearInterval(permTimer)
 })
 
 async function handleLogout() {

@@ -39,6 +39,11 @@ class UserOut(ORMBase):
     data_scope: str = "all"
     data_scope_name: str = "全部数据"
     ai_prompts: List[str] = []
+    # 动态导航与权限版本：前端据此刷新菜单缓存、判断权限是否已变更
+    perm_version: int = 1
+    department: str = ""
+    role_keys: List[str] = []
+    menu: List[dict] = []
 
 
 class UserCreate(BaseModel):
@@ -52,6 +57,8 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = None
     role: Optional[str] = None
     is_active: Optional[bool] = None
+    department: Optional[str] = None
+    position: Optional[str] = None
 
 
 class PasswordReset(BaseModel):
@@ -90,7 +97,10 @@ class UserDetail(ORMBase):
     phone: str = ""
     role: str
     role_name: str = ""
+    department: str = ""
+    position: str = ""
     is_active: bool
+    perm_version: int = 1
     created_at: datetime
 
 
