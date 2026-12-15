@@ -301,6 +301,8 @@ class SystemSettingIn(BaseModel):
     cost_method: Literal["moving_average", "fifo"] = "moving_average"
     # 不传则保持现有出库策略，避免旧客户端保存成本方式时把 OQC 策略重置
     oqc_enforce_mode: Optional[Literal["off", "inspected", "passed"]] = None
+    # 不传则保持现有超收策略；warn 只提示，block 拒绝超过订单未入数量的入库
+    over_receipt_policy: Optional[Literal["warn", "block"]] = None
 
 
 class SystemSettingOut(BaseModel):
@@ -787,7 +789,9 @@ class InboundItemIn(BaseModel):
     quantity: float = Field(gt=0)
     unit_price: float = Field(ge=0)
     unit: str = ""  # 交易单位；为空按商品基本单位
+    tax_rate: float = Field(default=0, ge=0, le=100)  # 进项税率百分数，0 表示未填
     batch_no: str = ""
+    production_date: Optional[datetime] = None
     expiry_date: Optional[datetime] = None
     remark: str = ""
     # 单据原文，用于记住「识别名 → 商品」的对应关系；只参与别名学习，不落明细表
@@ -823,7 +827,10 @@ class InboundItemOut(ORMBase):
     quantity: int
     unit_price: float
     amount: float
+    tax_rate: float = 0
     batch_no: str = ""
+    production_date: Optional[datetime] = None
+    expiry_date: Optional[datetime] = None
     remark: str = ""
 
 

@@ -340,6 +340,9 @@ def _ensure_unit_columns(conn, tables: Set[str]) -> None:
             ("transaction_qty", "FLOAT DEFAULT 0"),
             ("unit", "VARCHAR(20) DEFAULT ''"),
             ("unit_factor", "FLOAT DEFAULT 1"),
+            # 进项税率与生产日期：老库补列，历史行按 0 / 空值处理，不改变既有金额
+            ("tax_rate", "FLOAT DEFAULT 0"),
+            ("production_date", "DATETIME"),
         ):
             if name not in item_columns:
                 conn.execute(text(f"ALTER TABLE inbound_items ADD COLUMN {name} {ddl}"))
@@ -373,6 +376,14 @@ def _ensure_system_setting_columns(conn, tables: Set[str]) -> None:
     if "oqc_enforce_mode" not in columns:
         conn.execute(
             text("ALTER TABLE system_settings ADD COLUMN oqc_enforce_mode VARCHAR(20) DEFAULT 'off'")
+        )
+    # 超收策略：老库默认 warn，保持「只提示不拦截」的旧行为
+    if "over_receipt_policy" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE system_settings ADD COLUMN over_receipt_policy "
+                "VARCHAR(20) DEFAULT 'warn'"
+            )
         )
 
 

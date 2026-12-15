@@ -191,6 +191,8 @@ class SystemSetting(Base):
     cost_method: Mapped[str] = mapped_column(String(20), default="moving_average")  # moving_average / fifo
     # OQC 出库质量控制策略：off（默认兼容旧行为）/ inspected（须已检验且非不合格）/ passed（须合格或授权放行）
     oqc_enforce_mode: Mapped[str] = mapped_column(String(20), default="off")
+    # 采购超收策略：warn（默认，仅提示，兼容旧行为）/ block（超过订单未入数量直接拒绝）
+    over_receipt_policy: Mapped[str] = mapped_column(String(20), default="warn")
     updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -1258,7 +1260,10 @@ class InboundItem(Base):
     unit_factor: Mapped[float] = mapped_column(Float, default=1.0)
     unit_price: Mapped[float] = mapped_column(Float, default=0.0)
     amount: Mapped[float] = mapped_column(Float, default=0.0)
+    # 进项税率（百分数，例如 13 表示 13%）；0 表示未填，不影响金额与应付口径
+    tax_rate: Mapped[float] = mapped_column(Float, default=0.0)
     batch_no: Mapped[str] = mapped_column(String(60), default="")
+    production_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     remark: Mapped[str] = mapped_column(String(200), default="")
 

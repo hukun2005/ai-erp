@@ -241,3 +241,67 @@ def refresh_receipt_status(db: Session, order: PurchaseOrder) -> dict:
     elif summary["remaining_qty"] > 0 and order.status == "received":
         order.status = "ordered"
     return summary
+
+
+def received_qty_by_product(
+    db: Session, order_id: int, exclude_inbound_id: Optional[int] = None
+) -> Dict[int, int]:
+    """订单已确认入库数量（按商品聚合），可排除某张入库单，用于校验本次超收。"""
+    stmt = (
+        select(InboundItem.product_id, func.sum(InboundItem.quantity))
+        .join(InboundOrder, InboundOrder.id == InboundItem.inbound_id)
+        .where(InboundOrder.purchase_order_id == order_id)
+        .where(InboundOrder.status == "confirmed")
+        .group_by(InboundItem.product_id)
+    )
+    if exclude_inbound_id:
+        stmt = stmt.where(InboundOrder.id != exclude_inbound_id)
+    return {int(pid): int(qty or 0) for pid, qty in db.execute(stmt).all()}
+
+
+def over_receipt_detail(
+    db: Session, order: PurchaseOrder, quantities: Dict[int, int], exclude_inbound_id: Optional[int] = None
+) -> List[str]:
+    """返回本次入库相对订单未入数量的超收明细；空列表表示未超收。
+
+    quantities 是「本次入库的基本单位数量」，按商品聚合后再比较，避免同商品多行漏检。
+    """
+    if not quantities:
+        return []
+    already = received_qty_by_product(db, order.id, exclude_inbound_id=exclude_inbound_id)
+    ordered = {int(item.product_id): int(item.quantity or 0) for item in order.items}
+    details: List[str] = []
+    for product_id, qty in quantities.items():
+        allowed = max(ordered.get(int(product_id), 0) - already.get(int(product_id), 0), 0)
+        if qty > allowed:
+            product = db.get(Product, product_id)
+            name = product.name if product else str(product_id)
+            details.append(
+                f"{name} 本次 {qty} 超过未入数量 {allowed}"
+                f"（订购 {ordered.get(int(product_id), 0)}，已入 {already.get(int(product_id), 0)}）"
+            )
+    return details
+
+
+def received_amount_by_order(
+    db: Session, supplier_id: Optional[int] = None
+) -> Dict[int, float]:
+    """已确认入库金额（按采购订单聚合），应付入账口径的唯一取数入口。
+
+    与 receipt_summary 一样只统计 confirmed 入库单；草稿/取消的入库单不计入，
+    保证「未过账不计应付」与「未过账不计库存」口径一致。
+    """
+    stmt = (
+        select(InboundOrder.purchase_order_id, func.sum(InboundOrder.total_amount))
+        .join(PurchaseOrder, PurchaseOrder.id == InboundOrder.purchase_order_id)
+        .where(InboundOrder.status == "confirmed")
+        .where(PurchaseOrder.status != "cancelled")
+        .group_by(InboundOrder.purchase_order_id)
+    )
+    if supplier_id:
+        stmt = stmt.where(PurchaseOrder.supplier_id == supplier_id)
+    return {
+        int(order_id): round(float(amount or 0), 2)
+        for order_id, amount in db.execute(stmt).all()
+        if order_id is not None
+    }

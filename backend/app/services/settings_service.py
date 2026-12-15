@@ -19,6 +19,13 @@ OQC_MODE_LABELS = {
     "passed": "必须 OQC 合格或质量授权放行",
 }
 
+# 采购超收策略：warn 兼容旧行为，只提示；block 在确认入库时拒绝超过订单未入数量
+OVER_RECEIPT_POLICIES = ("warn", "block")
+OVER_RECEIPT_LABELS = {
+    "warn": "仅提示超收（兼容旧行为）",
+    "block": "拒绝超过订单未入数量的入库",
+}
+
 
 def get(db: Session) -> SystemSetting:
     """读取系统设置单行，不存在则按 env 默认创建。"""
@@ -65,6 +72,28 @@ def update_oqc_mode(db: Session, mode: str, username: str) -> SystemSetting:
         mode = "off"
     row = get(db)
     row.oqc_enforce_mode = mode
+    row.updated_by = username
+    row.updated_at = datetime.now()
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def effective_over_receipt_policy(db: Session) -> str:
+    """采购超收策略：warn（默认，仅提示）/ block（拒绝超收）。未配置按 warn，旧行为不变。"""
+    row = db.scalars(select(SystemSetting).limit(1)).first()
+    if row is None:
+        return "warn"
+    policy = (row.over_receipt_policy or "warn").strip()
+    return policy if policy in OVER_RECEIPT_POLICIES else "warn"
+
+
+def update_over_receipt_policy(db: Session, policy: str, username: str) -> SystemSetting:
+    """单独更新超收策略，避免与其他设置互相覆盖。"""
+    if policy not in OVER_RECEIPT_POLICIES:
+        policy = "warn"
+    row = get(db)
+    row.over_receipt_policy = policy
     row.updated_by = username
     row.updated_at = datetime.now()
     db.commit()
