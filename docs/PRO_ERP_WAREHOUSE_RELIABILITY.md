@@ -19,6 +19,7 @@
 - 盘点任务生成不预先调整库存，差异仍必须走「实盘 → 提交 → 审批」原链路。
 - 冻结不伪造出入库流水，解冻（`quantity=0`）必须填写原因。
 - 老库升级只补列，不重建表：`transfer_orders` 新增 `approval_required` / `approval_approved`，默认 0，`ensure_schema` 幂等补列。
+- 调拨路由另做一层幂等兜底补列（`ensure_transfer_approval_columns`）：即使进程没走到启动迁移（或老库刚替换代码），调拨列表/提交审批也不会因缺列返回 500。
 
 ## 二、复用点（未另造系统）
 
@@ -86,7 +87,7 @@
 
 ```
 .\.venv\Scripts\python.exe -m pytest -q tests/test_pr04_warehouse_closure.py
-5 passed
+6 passed
 ```
 
 覆盖用例：
@@ -96,6 +97,7 @@
 3. `test_transfer_reject_and_cancel_pending`：驳回回到草稿且库存不变；待审批单可直接取消。
 4. `test_generate_stocktake_by_category_and_location`：按分类+库位生成 1 行草稿（账面 5），库存不变；无匹配分类返回 400；跨仓库库位返回 400。
 5. `test_batch_freeze_requires_inventory_adjust`：销售角色冻结 403；仓管冻结 2 件后可用量 3、冻结不写流水；解冻后恢复可用 5。
+6. `test_transfer_schema_guard_adds_missing_columns`：老库缺 `approval_required/approved` 时兜底补列生效且可重复执行。
 
 相关回归（审批、盘点、库存、迁移、功能对齐）：
 

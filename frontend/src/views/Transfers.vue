@@ -166,7 +166,11 @@ async function viewDetail(row) {
 
 async function changeStatus(row, action, label, comment = '') {
   if (!comment) {
-    await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
+    try {
+      await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
+    } catch {
+      return
+    }
   }
   const data = await transferApi.changeStatus(row.id, action, comment)
   const alert = data?.auto_alert

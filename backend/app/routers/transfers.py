@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
@@ -12,7 +12,34 @@ from ..models import Product, StockBalance, StorageLocation, TransferItem, Trans
 from ..schemas import TransferActionIn, TransferIn
 from ..services import access_control, alerts, approval_flow, approvals, transfer
 
-router = APIRouter(prefix="/api/transfers", tags=["库存调拨"])
+_TRANSFER_APPROVAL_COLUMNS = (
+    ("approval_required", "INTEGER DEFAULT 0"),
+    ("approval_approved", "INTEGER DEFAULT 0"),
+)
+
+
+def ensure_transfer_approval_columns(db: Session = Depends(get_db)) -> None:
+    """兜底补列：老库若没走到启动迁移，调拨单查询/提交审批会报缺列，这里幂等补齐。"""
+    try:
+        columns = {column["name"] for column in inspect(db.get_bind()).get_columns("transfer_orders")}
+    except Exception:  # noqa: BLE001 - 表不存在时交给建表流程，查询会给出明确错误
+        return
+    missing = [item for item in _TRANSFER_APPROVAL_COLUMNS if item[0] not in columns]
+    if not missing:
+        return
+    try:
+        for name, ddl in missing:
+            db.execute(text(f"ALTER TABLE transfer_orders ADD COLUMN {name} {ddl}"))
+        db.commit()
+    except Exception:  # noqa: BLE001 - 并发补列失败时回滚，交由正常查询/下次请求重试
+        db.rollback()
+
+
+router = APIRouter(
+    prefix="/api/transfers",
+    tags=["库存调拨"],
+    dependencies=[Depends(ensure_transfer_approval_columns)],
+)
 
 ACTION_LABELS = {
     "submit": "提交调拨审批",

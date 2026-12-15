@@ -5,7 +5,13 @@
 """
 from __future__ import annotations
 
+import sqlite3
+
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import sessionmaker
+
 from app.models import StorageLocation, User, Warehouse
+from app.routers.transfers import ensure_transfer_approval_columns
 from app.security import create_access_token
 
 
@@ -234,6 +240,46 @@ def test_generate_stocktake_by_category_and_location(api):
     )
     assert foreign.status_code == 400, foreign.text
     assert "不属于仓库" in foreign.text
+
+
+def test_transfer_schema_guard_adds_missing_columns(tmp_path):
+    """老库没走到启动迁移时，调拨接口的兜底补列要能自愈且可重复执行。"""
+    path = tmp_path / "legacy_transfer.db"
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE transfer_orders (
+                id INTEGER PRIMARY KEY,
+                transfer_no VARCHAR(40),
+                from_warehouse_id INTEGER,
+                to_warehouse_id INTEGER,
+                status VARCHAR(20),
+                remark TEXT,
+                created_by VARCHAR(50),
+                created_at DATETIME,
+                sent_at DATETIME,
+                completed_at DATETIME
+            );
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    engine = create_engine(f"sqlite:///{path}")
+    session = sessionmaker(bind=engine)()
+    try:
+        assert "approval_required" not in {
+            column["name"] for column in inspect(engine).get_columns("transfer_orders")
+        }
+        ensure_transfer_approval_columns(session)
+        columns = {column["name"] for column in inspect(engine).get_columns("transfer_orders")}
+        assert {"approval_required", "approval_approved"} <= columns
+        # 幂等：再次调用不报错、不重复加列
+        ensure_transfer_approval_columns(session)
+    finally:
+        session.close()
 
 
 def test_batch_freeze_requires_inventory_adjust(api):
