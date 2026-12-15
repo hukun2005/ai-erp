@@ -32,6 +32,7 @@ from ..models import (
     User,
 )
 from ..schemas import BomAuditIn, BomCostIn, BomIn
+from ..services import bom_stock as bom_stock_service
 from ..services.field_registry import service as field_service
 from ..services.product_type import ensure_product_type
 from ..utils import gen_order_no
@@ -762,6 +763,56 @@ def bom_impact(
             else []
         ),
     }
+
+
+@router.get("/{bom_id}/stock", summary="BOM 成品与子件实时库存（可筛选仓库）")
+def bom_stock_view(
+    bom_id: int,
+    planned_qty: float = Query(1.0, gt=0),
+    warehouse_id: Optional[int] = Query(None),
+    include_batches: bool = Query(True),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("bom:view")),
+):
+    """批量聚合库存，禁止逐子件查询；查看 BOM 不会修改任何库存。"""
+    bom = _get(db, bom_id)
+    return bom_stock_service.bom_stock_payload(
+        db,
+        bom,
+        planned_qty=planned_qty,
+        warehouse_id=warehouse_id,
+        include_batches=include_batches,
+    )
+
+
+@router.get("/{bom_id}/stock-tree", summary="多级 BOM 逐层库存展开")
+def bom_stock_tree(
+    bom_id: int,
+    planned_qty: float = Query(1.0, gt=0),
+    warehouse_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("bom:view")),
+):
+    """每一层单独计算需求、可用与缺料，禁止把不同层级的需求合并。"""
+    bom = _get(db, bom_id)
+    return bom_stock_service.bom_stock_tree_payload(
+        db, bom, planned_qty=planned_qty, warehouse_id=warehouse_id
+    )
+
+
+@router.get("/{bom_id}/requirements", summary="BOM 生产需求与缺料清单")
+def bom_requirements(
+    bom_id: int,
+    planned_qty: float = Query(1.0, gt=0),
+    warehouse_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("bom:view")),
+):
+    """复用 MRP 展开引擎计算叶级物料需求，不另写一套物料需求算法。"""
+    bom = _get(db, bom_id)
+    return bom_stock_service.bom_requirement_payload(
+        db, bom, planned_qty=planned_qty, warehouse_id=warehouse_id
+    )
 
 
 # ---------------- 写操作 ----------------

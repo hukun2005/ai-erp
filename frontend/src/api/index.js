@@ -531,6 +531,10 @@ export const bomApi = {
   tree: (id, params) => http.get(`/boms/${id}/tree`, { params }),
   cost: (id, data) => http.post(`/boms/${id}/cost`, data),
   impact: (id) => http.get(`/boms/${id}/impact`),
+  // BOM 实时库存联动：成品/子件库存、多级逐层库存、需求与缺料
+  stock: (id, params) => http.get(`/boms/${id}/stock`, { params }),
+  stockTree: (id, params) => http.get(`/boms/${id}/stock-tree`, { params }),
+  requirements: (id, params) => http.get(`/boms/${id}/requirements`, { params }),
 }
 
 export const productionApi = {
@@ -540,6 +544,7 @@ export const productionApi = {
   changeStatus: (id, action, remark = '') =>
     http.post(`/production-orders/${id}/status`, { action, remark }),
   issue: (id, data) => http.post(`/production-orders/${id}/issue`, data),
+  issuePreview: (id, params) => http.get(`/production-orders/${id}/issue-preview`, { params }),
   scanProcess: (id, processId, operator = '') =>
     http.post(`/production-orders/${id}/processes/${processId}/scan`, { operator }),
   addExpense: (id, data) => http.post(`/production-orders/${id}/expenses`, data),

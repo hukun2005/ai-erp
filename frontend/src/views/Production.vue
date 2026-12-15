@@ -34,6 +34,13 @@ const form = reactive({
 })
 const bomPreview = ref(null)
 const expenseForm = reactive({ category: '制造费用', amount: 0, remark: '' })
+// 领料联动：选择工单后自动加载 BOM 需求、可用库存与批次库位，支持部分/多次领料
+const issueVisible = ref(false)
+const issueLoading = ref(false)
+const issueSaving = ref(false)
+const issueData = ref(null)
+const issueWarehouse = ref(null)
+const issueQty = reactive({})
 
 const statusMap = {
   draft: { text: '草稿', type: 'info' },
@@ -111,16 +118,54 @@ async function act(row, action, label) {
 }
 
 async function issue(row) {
-  const wh = row.warehouse_id || warehouses.value.find((w) => w.is_default)?.id
-  await ElMessageBox.confirm('将按未领数量整单领料并扣减库存，确定继续吗？', '生产领料', { type: 'warning' })
+  issueVisible.value = true
+  issueWarehouse.value = row.warehouse_id || null
+  issueData.value = null
+  Object.keys(issueQty).forEach((key) => delete issueQty[key])
+  await loadIssuePreview(row.id)
+}
+
+async function loadIssuePreview(orderId = issueData.value?.order_id) {
+  if (!orderId) return
+  issueLoading.value = true
   try {
-    await productionApi.issue(row.id, { items: [], warehouse_id: wh })
-    ElMessage.success('领料完成')
+    issueData.value = await productionApi.issuePreview(orderId, {
+      warehouse_id: issueWarehouse.value || undefined,
+    })
+    for (const row of issueData.value.materials) {
+      issueQty[row.product_id] = Number(issueQty[row.product_id] ?? row.remaining_qty)
+    }
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+async function submitIssue() {
+  const items = issueData.value.materials
+    .map((row) => ({ product_id: row.product_id, quantity: Number(issueQty[row.product_id] || 0) }))
+    .filter((row) => row.quantity > 0)
+  if (!items.length) return ElMessage.warning('请填写本次领料数量')
+  issueSaving.value = true
+  try {
+    await productionApi.issue(issueData.value.order_id, {
+      items,
+      warehouse_id: issueWarehouse.value || undefined,
+    })
+    ElMessage.success('领料已过账，库存流水同步生成')
+    issueVisible.value = false
     await refreshCurrent()
     load()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '领料失败')
+  } finally {
+    issueSaving.value = false
   }
+}
+
+function issueStockTag(row) {
+  if (row.stock_status === 'shortage') return { type: 'danger', text: '缺料' }
+  if (row.stock_status === 'no_stock') return { type: 'warning', text: '无库存' }
+  return { type: 'success', text: '充足' }
 }
 
 async function scan(step) {
@@ -325,7 +370,7 @@ onMounted(async () => {
               <el-table-column prop="stock_qty" label="库存" width="80" align="right" />
             </el-table>
             <div class="drawer-actions" v-if="['released', 'in_progress'].includes(current.status)">
-              <el-button v-perm="'production:manage'" type="warning" size="small" @click="issue(current)">整单领料</el-button>
+              <el-button v-perm="'production:manage'" type="warning" size="small" @click="issue(current)">领料（含库存与批次）</el-button>
             </div>
           </el-tab-pane>
 
@@ -372,6 +417,80 @@ onMounted(async () => {
         </el-tabs>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="issueVisible" title="生产领料（BOM 需求 + 实时库存）" width="960px" top="5vh">
+      <div v-if="issueData" v-loading="issueLoading">
+        <div class="issue-toolbar">
+          <span>{{ issueData.order_no }} · {{ issueData.product_name }} × {{ issueData.quantity }}</span>
+          <el-select
+            v-model="issueWarehouse"
+            placeholder="全部仓库"
+            clearable
+            style="width: 150px"
+            @change="loadIssuePreview()"
+          >
+            <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
+          </el-select>
+          <el-button size="small" @click="loadIssuePreview()">刷新库存</el-button>
+        </div>
+        <el-alert
+          v-if="issueData.summary.shortage_count"
+          :title="`${issueData.summary.shortage_count} 项物料库存不足；库存不足时后端会阻止出库，超领需走超领审批`"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 10px"
+        />
+        <el-table :data="issueData.materials" size="small" max-height="420">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div class="batch-box">
+                <p class="batch-title">批次 / 库位（先到期先出）</p>
+                <el-table :data="row.batches" size="small" empty-text="暂无批次库存">
+                  <el-table-column prop="warehouse_name" label="仓库" width="130" />
+                  <el-table-column label="库位" width="150">
+                    <template #default="scope">{{ scope.row.location_code }} {{ scope.row.location_name }}</template>
+                  </el-table-column>
+                  <el-table-column label="批次" width="130">
+                    <template #default="scope">{{ scope.row.batch_no || '不启用批次' }}</template>
+                  </el-table-column>
+                  <el-table-column label="效期" width="110">
+                    <template #default="scope">{{ scope.row.expiry_date ? String(scope.row.expiry_date).slice(0, 10) : '-' }}</template>
+                  </el-table-column>
+                  <el-table-column prop="quantity" label="库存" width="80" align="right" />
+                  <el-table-column prop="frozen_qty" label="冻结" width="80" align="right" />
+                  <el-table-column prop="available_qty" label="可用" width="80" align="right" />
+                </el-table>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="product_name" label="物料" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="required_qty" label="需求" width="80" align="right" />
+          <el-table-column prop="issued_qty" label="已领" width="80" align="right" />
+          <el-table-column prop="remaining_qty" label="待领" width="80" align="right" />
+          <el-table-column prop="available_qty" label="可用" width="80" align="right" />
+          <el-table-column prop="frozen_qty" label="冻结" width="70" align="right" />
+          <el-table-column label="缺料" width="75" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: row.shortage_qty > 0 }">{{ row.shortage_qty }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag :type="issueStockTag(row).type" size="small">{{ issueStockTag(row).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="本次领料" width="120" align="right">
+            <template #default="{ row }">
+              <el-input-number v-model="issueQty[row.product_id]" :min="0" :precision="0" size="small" style="width: 100px" />
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="issueVisible = false">取消</el-button>
+        <el-button type="primary" :loading="issueSaving" @click="submitIssue">确认领料过账</el-button>
+      </template>
+    </el-dialog>
   </div>
   </div>
 </template>
@@ -390,4 +509,9 @@ onMounted(async () => {
 .expense-form { display: flex; gap: 8px; margin-top: 14px; }
 .bom-preview { display: flex; flex-wrap: wrap; gap: 6px; }
 .bom-chip { padding: 2px 8px; background: var(--fill-2, #f2f4f7); border-radius: 4px; font-size: 12px; }
+.issue-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; }
+.issue-toolbar span { flex: 1; }
+.batch-box { padding: 4px 12px 10px 48px; }
+.batch-title { margin: 0 0 6px; font-size: 12px; color: var(--text-secondary); }
+.danger { color: #ef4444; font-weight: 600; }
 </style>
