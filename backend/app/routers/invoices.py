@@ -21,6 +21,7 @@ from ..deps import get_current_user, get_db, require_perm
 from ..models import Invoice, User
 from ..schemas import InvoiceAction, InvoiceCreate, InvoiceOut, InvoiceUpdate
 from ..services import importer
+from ..services import finance_calc
 from ..services import invoice_matching
 from ..services import document_link as link_service
 from ..services.docx_render import doc_to_bytes, docx_response, money
@@ -358,8 +359,15 @@ def batch_update_invoices(payload: dict, db: Session = Depends(get_db)):
         for key, value in fields.items():
             setattr(inv, key, value)
         if "tax_rate" in fields:
-            inv.tax_amount = round(inv.amount * inv.tax_rate / 100, 2)
-            inv.total_amount = round(inv.amount + inv.tax_amount, 2)
+            # 税额与价税合计统一走 Decimal 舍入，避免 float 乘法产生分位尾差
+            inv.tax_amount = finance_calc.money(
+                finance_calc.to_decimal(inv.amount)
+                * finance_calc.to_decimal(inv.tax_rate)
+                / 100
+            )
+            inv.total_amount = finance_calc.money(
+                finance_calc.to_decimal(inv.amount) + finance_calc.to_decimal(inv.tax_amount)
+            )
         updated += 1
     db.commit()
     return {"updated": updated}

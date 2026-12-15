@@ -24,6 +24,7 @@ from ..models import (
     SupplierPaymentAllocation,
     SupplierStatement,
 )
+from .finance_calc import allocate_amounts, quantize
 
 AP_STATUS = ("received",)  # 形成应付的采购单状态
 
@@ -264,35 +265,44 @@ def open_orders(db: Session, supplier_id: int) -> List[dict]:
     return items
 
 
+def _cents(value) -> int:
+    """转成分的整数，核销校验与分摊统一用整数，避免 float 减法漂移。"""
+    return int((quantize(value) * 100).to_integral_value())
+
+
 def allocate(db: Session, payment: SupplierPayment, allocations: Optional[List[dict]]) -> None:
-    """把付款核销到入库单；未指定时按先进先出自动分摊。"""
+    """把付款核销到入库单；未指定时按先进先出自动分摊。
+
+    金额以「分」为整数参与比较与分摊，保证核销合计与付款金额严格一致。
+    """
     open_rows = {row["order_id"]: row["balance"] for row in open_orders(db, payment.supplier_id)}
-    remaining = round(float(payment.amount), 2)
+    payment_cents = _cents(payment.amount)
 
     if allocations:
+        allocated_cents = 0
         for item in allocations:
             order_id = int(item["order_id"])
-            amount = round(float(item["amount"]), 2)
+            amount_cents = _cents(item["amount"])
             if order_id not in open_rows:
                 raise ValueError(f"采购单 {order_id} 不属于该供应商或已结清")
-            if amount > open_rows[order_id] + 0.005:
+            if amount_cents <= 0:
+                raise ValueError("核销金额必须大于 0")
+            if amount_cents > _cents(open_rows[order_id]):
                 raise ValueError(f"核销金额超过采购单 {order_id} 的未结余额 {open_rows[order_id]}")
-            if amount > remaining + 0.005:
+            if allocated_cents + amount_cents > payment_cents:
                 raise ValueError("核销金额合计超过付款金额")
             payment.allocations.append(
-                SupplierPaymentAllocation(order_id=order_id, amount=amount)
+                SupplierPaymentAllocation(order_id=order_id, amount=amount_cents / 100)
             )
-            remaining = round(remaining - amount, 2)
+            allocated_cents += amount_cents
         return
 
-    for order_id, balance in open_rows.items():
-        if remaining <= 0.005:
-            break
-        take = min(balance, remaining)
-        payment.allocations.append(
-            SupplierPaymentAllocation(order_id=order_id, amount=round(take, 2))
-        )
-        remaining = round(remaining - take, 2)
+    order_ids = list(open_rows)
+    amounts = allocate_amounts(payment.amount, [open_rows[oid] for oid in order_ids])
+    for order_id, amount in zip(order_ids, amounts):
+        if amount <= 0:
+            continue
+        payment.allocations.append(SupplierPaymentAllocation(order_id=order_id, amount=amount))
 
 
 # ---------------- 对账单 ----------------

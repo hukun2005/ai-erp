@@ -43,6 +43,34 @@ def line_amount(quantity, unit_price) -> float:
     return money(to_decimal(quantity) * to_decimal(unit_price))
 
 
+def sum_amounts(values) -> float:
+    """金额求和：先用 Decimal 累加再舍入，避免逐笔 float 相加产生分位漂移。"""
+    total = Decimal("0")
+    for value in values:
+        total += to_decimal(value)
+    return money(total)
+
+
+def allocate_amounts(total, caps: list) -> list:
+    """按「分」为最小单位分摊金额，返回与 caps 等长的金额列表。
+
+    规则（最大余数法的简化版）：
+    - 结果每一笔都精确到分，且合计恰好等于 min(total, Σcaps)，不会出现
+      0.005 级别的尾差被静默丢弃；
+    - 按 caps 顺序占用额度（核销场景即先进先出），每笔不超过对应额度；
+    - 金额与额度都先转成分，彻底避开 float 减法漂移。
+    """
+    total_cents = max(int((quantize(total) * 100).to_integral_value()), 0)
+    caps_cents = [max(int((quantize(cap) * 100).to_integral_value()), 0) for cap in caps]
+    result = []
+    remaining = total_cents
+    for cap_cents in caps_cents:
+        take = min(cap_cents, remaining)
+        result.append(take / 100)
+        remaining -= take
+    return result
+
+
 def split_tax(gross, tax_rate) -> tuple[float, float]:
     """价税分离：返回 (不含税金额, 税额)。
 
