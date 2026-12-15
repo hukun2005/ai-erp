@@ -271,6 +271,8 @@ export const aiApi = {
   forecast: (params) => http.get('/ai/forecast', { params }),
   chat: (data) => http.post('/ai/chat', data),
   createPurchase: (productIds) => http.post('/ai/replenishment/create-purchase', { product_ids: productIds || null }),
+  createProduction: (productIds) =>
+    http.post('/ai/replenishment/create-production', { product_ids: productIds || null }),
   actionLevels: () => http.get('/ai/actions/levels'),
   runAction: (data) => http.post('/ai/actions', data),
   actionLogs: (params) => http.get('/ai/actions', { params }),

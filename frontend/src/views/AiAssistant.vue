@@ -18,6 +18,7 @@ const activeTab = ref(tabs.value[0]?.key || 'chat')
 const aiStatus = ref({})
 const loading = ref(false)
 const canCreatePurchase = computed(() => userStore.hasPerm('purchase:manage'))
+const canCreateProduction = computed(() => userStore.hasPerm('production:manage'))
 
 /* ---------------- 问答 ---------------- */
 // 推荐提问由角色决定（后端 role_meta.ai_prompts）
@@ -152,6 +153,25 @@ async function createPurchase() {
   )
   const res = await aiApi.createPurchase(ids.length ? ids : null)
   ElMessage.success(`已生成 ${res.count} 张采购单，可在采购订单页面查看`)
+  loadReplenishment()
+}
+
+async function createProduction() {
+  const ids = selectedRows.value.map((r) => r.product_id)
+  await ElMessageBox.confirm(
+    '仅「成品 + 启用 BOM」的补货建议会生成生产订单草稿，不会下达、不会动库存。是否继续？',
+    '生成生产订单草稿',
+    { type: 'info' }
+  )
+  const res = await aiApi.createProduction(ids.length ? ids : null)
+  if (!res.count) {
+    ElMessage.warning(res.message || '没有可转生产的补货建议')
+  } else {
+    const skipped = (res.skipped || []).length
+    ElMessage.success(
+      `已生成 ${res.count} 张生产订单草稿${skipped ? `，另有 ${skipped} 项跳过（非成品或无启用 BOM）` : ''}`,
+    )
+  }
   loadReplenishment()
 }
 
@@ -447,6 +467,9 @@ const levelMap = {
           <el-button v-if="canCreatePurchase" type="primary" @click="createPurchase">
             <el-icon><DocumentAdd /></el-icon>&nbsp;一键生成采购单
             <span v-if="selectedRows.length">（选中 {{ selectedRows.length }} 项 / {{ money(selectedCost) }}）</span>
+          </el-button>
+          <el-button v-if="canCreateProduction" type="warning" plain @click="createProduction">
+            <el-icon><DocumentAdd /></el-icon>&nbsp;生成生产草稿
           </el-button>
         </div>
       </div>

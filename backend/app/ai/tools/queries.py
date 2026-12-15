@@ -22,6 +22,7 @@ from ...models import (
     SalesOrder,
     SalesOrderItem,
     SalesReturn,
+    StockBalance,
     StocktakeOrder,
     Supplier,
     Warehouse,
@@ -29,6 +30,7 @@ from ...models import (
 from ...permissions import has_permission
 from ...scoping import apply_owner_scope
 from ...services import analytics, field_guard
+from ...services import data_scope as data_scope_service
 from ...services import approvals as approval_service, payables as payable_service
 from .base import Tool, ToolContext
 from .registry import register
@@ -227,14 +229,41 @@ def _in_transit(db) -> Dict[int, int]:
 
 
 def _get_stock(ctx: ToolContext, params: GetStockParams) -> dict:
+    """库存查询：配置了仓库数据范围时，只按授权仓库的余额汇总。
+
+    Product.stock_qty 是全仓汇总值，直接使用会绕开仓库级数据范围，
+    因此有仓库范围时必须改从 stock_balances 按仓库过滤后汇总。
+    """
     stmt = select(Product).where(Product.is_active == True)  # noqa: E712
     if params.keyword:
         like = f"%{params.keyword}%"
         stmt = stmt.where(or_(Product.sku.like(like), Product.name.like(like)))
-    if params.only_shortage:
-        stmt = stmt.where(Product.stock_qty <= Product.safety_stock)
-    stmt = stmt.order_by((Product.stock_qty - Product.safety_stock)).limit(params.limit)
-    products = ctx.db.scalars(stmt).all()
+
+    scope_ids = data_scope_service.warehouse_scope(ctx.db, ctx.user)
+    scoped_qty = None
+    if scope_ids is not None:
+        rows = ctx.db.execute(
+            select(StockBalance.product_id, func.sum(StockBalance.quantity))
+            .where(StockBalance.warehouse_id.in_(scope_ids or [-1]))
+            .group_by(StockBalance.product_id)
+        ).all()
+        scoped_qty = {int(pid): int(qty or 0) for pid, qty in rows}
+
+    if scoped_qty is None:
+        if params.only_shortage:
+            stmt = stmt.where(Product.stock_qty <= Product.safety_stock)
+        stmt = stmt.order_by((Product.stock_qty - Product.safety_stock)).limit(params.limit)
+        products = ctx.db.scalars(stmt).all()
+    else:
+        # 有仓库范围：先在授权仓库内汇总，再在内存里排序/过滤，最后分页
+        candidates = ctx.db.scalars(stmt.limit(500)).all()
+        enriched = [(p, scoped_qty.get(p.id, 0)) for p in candidates]
+        if params.only_shortage:
+            enriched = [(p, qty) for p, qty in enriched if qty <= p.safety_stock]
+        else:
+            enriched = [(p, qty) for p, qty in enriched if qty > 0]
+        enriched.sort(key=lambda pair: pair[1] - pair[0].safety_stock)
+        products = [pair[0] for pair in enriched[: params.limit]]
 
     sold = {row["id"]: row["qty"] for row in analytics.product_sales(ctx.db, 30, ctx.owner)}
     transit = _in_transit(ctx.db)
@@ -243,25 +272,26 @@ def _get_stock(ctx: ToolContext, params: GetStockParams) -> dict:
 
     rows = []
     for product in products:
+        stock_qty = scoped_qty.get(product.id, 0) if scoped_qty is not None else product.stock_qty
         sold_qty = sold.get(product.id, 0)
         daily = sold_qty / 30 if sold_qty else 0
         row = {
             "sku": product.sku,
             "name": product.name,
             "unit": product.unit,
-            "stock_qty": product.stock_qty,
+            "stock_qty": stock_qty,
             "safety_stock": product.safety_stock,
             "in_transit": transit.get(product.id, 0),
-            "days_of_cover": int(product.stock_qty / daily) if daily > 0 else None,
+            "days_of_cover": int(stock_qty / daily) if daily > 0 else None,
             "status": (
-                "缺货" if product.stock_qty <= 0 else ("预警" if product.stock_qty <= product.safety_stock else "正常")
+                "缺货" if stock_qty <= 0 else ("预警" if stock_qty <= product.safety_stock else "正常")
             ),
         }
         if show_cost:
             row["cost_price"] = round(float(product.cost_price), 2)
-            row["stock_value"] = round(product.stock_qty * float(product.cost_price), 2)
+            row["stock_value"] = round(stock_qty * float(product.cost_price), 2)
         rows.append(row)
-    return {"rows": rows, "count": len(rows)}
+    return {"rows": rows, "count": len(rows), "warehouse_scoped": scope_ids is not None}
 
 
 register(
@@ -417,7 +447,7 @@ def _customer_profile(ctx: ToolContext, params: CustomerProfileParams) -> dict:
         return {"found": False, "rows": [], "note": f"没有找到名称包含「{params.keyword}」的客户"}
 
     start = (datetime.now() - timedelta(days=params.days - 1)).date().isoformat()
-    agg = ctx.db.execute(
+    agg_stmt = (
         select(
             func.sum(SalesOrder.total_amount).label("amount"),
             func.count(SalesOrder.id).label("orders"),
@@ -426,19 +456,24 @@ def _customer_profile(ctx: ToolContext, params: CustomerProfileParams) -> dict:
         .where(SalesOrder.customer_id == customer.id)
         .where(SalesOrder.status.in_(analytics.VALID_SALES_STATUS))
         .where(func.date(SalesOrder.order_date) >= start)
-    ).one()
+    )
+    agg = ctx.db.execute(apply_owner_scope(agg_stmt, SalesOrder.created_by, ctx.user)).one()
 
-    recent = ctx.db.scalars(
+    recent_stmt = (
         select(SalesOrder)
         .where(SalesOrder.customer_id == customer.id)
         .order_by(SalesOrder.id.desc())
         .limit(5)
-    ).all()
+    )
+    recent = ctx.db.scalars(apply_owner_scope(recent_stmt, SalesOrder.created_by, ctx.user)).all()
 
-    outstanding = ctx.db.scalar(
+    outstanding_stmt = (
         select(func.coalesce(func.sum(SalesOrder.total_amount), 0))
         .where(SalesOrder.customer_id == customer.id)
         .where(SalesOrder.status == "confirmed")
+    )
+    outstanding = ctx.db.scalar(
+        apply_owner_scope(outstanding_stmt, SalesOrder.created_by, ctx.user)
     ) or 0
 
     last_order = agg.last_order
@@ -699,6 +734,11 @@ class PayablesParams(BaseModel):
 
 def _payables(ctx: ToolContext, params: PayablesParams) -> dict:
     items = payable_service.supplier_payables(ctx.db)
+    # 配置了「指定供应商」数据范围时，AI 也只能看到范围内供应商的应付
+    supplier_ids = data_scope_service.supplier_scope(ctx.db, ctx.user)
+    if supplier_ids is not None:
+        allowed = set(supplier_ids)
+        items = [item for item in items if int(item.get("supplier_id", 0)) in allowed]
     if params.supplier:
         items = [item for item in items if params.supplier in item["supplier"]]
     if params.min_days:
