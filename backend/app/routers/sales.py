@@ -20,6 +20,7 @@ from ..scoping import ensure_owner, own_scope
 from ..services import alerts, approvals
 from ..services import approval_flow, credit_policy
 from ..services import data_scope as data_scope_service
+from ..services import finance_calc
 from ..services import outbound as outbound_service
 from ..services import reservation
 from ..services import sales_orders as sales_service
@@ -493,7 +494,7 @@ def update_order(
                     product_id=item["product_id"],
                     quantity=item["quantity"],
                     unit_price=item["unit_price"],
-                    amount=round(item["quantity"] * item["unit_price"], 2),
+                    amount=finance_calc.line_amount(item["quantity"], item["unit_price"]),
                 )
             )
 
@@ -501,7 +502,10 @@ def update_order(
         db, data.get("items") or [], data.get("raw_customer_name") or "", customer
     )
     db.flush()
-    order.total_amount = round(sum(item.amount for item in order.items) - order.discount_amount, 2)
+    order.total_amount = finance_calc.money(
+        finance_calc.to_decimal(finance_calc.sum_amounts(item.amount for item in order.items))
+        - finance_calc.to_decimal(order.discount_amount)
+    )
     db.commit()
     db.refresh(order)
     record(

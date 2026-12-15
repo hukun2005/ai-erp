@@ -24,7 +24,7 @@ from ..models import (
     SalesOrder,
     SalesOrderItem,
 )
-from . import document_link, reservation, settings_service
+from . import document_link, finance_calc, reservation, settings_service
 from .stock import apply_stock_change, compute_cogs, deduct_stock, resolve_target
 
 STATUS_TEXT = {
@@ -185,11 +185,9 @@ def create_outbound(
         created_at=datetime.now(),
     )
     total_quantity = 0
-    total_amount = 0.0
     for item, quantity in plan:
-        amount = round(quantity * float(item.unit_price or 0), 2)
+        amount = finance_calc.line_amount(quantity, item.unit_price)
         total_quantity += quantity
-        total_amount += amount
         outbound.items.append(
             OutboundItem(
                 order_item_id=item.id,
@@ -200,7 +198,8 @@ def create_outbound(
             )
         )
     outbound.total_quantity = total_quantity
-    outbound.total_amount = round(total_amount, 2)
+    # 合计用 Decimal 累加，避免多行金额相加出现分位尾差
+    outbound.total_amount = finance_calc.sum_amounts(item.amount for item in outbound.items)
     db.add(outbound)
     db.flush()
     return outbound

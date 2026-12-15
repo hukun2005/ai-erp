@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
 from ..utils import gen_order_no
-from . import credit as credit_service, credit_policy, matching, reservation
+from . import credit as credit_service, credit_policy, finance_calc, matching, reservation
 from .product_type import ensure_product_type
 from .stock import deduct_stock
 
@@ -137,7 +137,7 @@ def build_order(
         if not product.is_active:
             raise HTTPException(status_code=400, detail=f"商品「{product.name}」已停用，不能下单")
         ensure_product_type(product, "finished_good", "销售订单")
-        amount = round(float(row["quantity"]) * float(row["unit_price"]), 2)
+        amount = finance_calc.line_amount(row["quantity"], row["unit_price"])
         total += amount
         order.items.append(
             SalesOrderItem(
@@ -147,7 +147,9 @@ def build_order(
                 amount=amount,
             )
         )
-    order.total_amount = round(total - order.discount_amount, 2)
+    order.total_amount = finance_calc.money(
+        finance_calc.to_decimal(total) - finance_calc.to_decimal(order.discount_amount)
+    )
     learn_aliases(db, rows, raw_customer_name, customer)
     db.add(order)
     db.flush()
