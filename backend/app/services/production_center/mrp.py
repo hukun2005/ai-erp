@@ -156,7 +156,14 @@ def explode(
             from .. import units as unit_service
 
             unit_factor, _ = unit_service.factor_to_base(db, child, item.unit)
-        need = round_qty(quantity * float(item.quantity or 0) * unit_factor / base)
+        # 理论需求 = 计划数量 × 单位用量 ÷ 标准产出 × 单位换算 × (1 + 损耗率)
+        need = round_qty(
+            quantity
+            * float(item.quantity or 0)
+            * unit_factor
+            / base
+            * (1 + float(item.loss_rate or 0))
+        )
         if need <= 0:
             continue
         child_bom = active_bom(db, item.product_id)

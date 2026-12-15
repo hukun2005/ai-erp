@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { bomApi, productApi } from '../api'
+import { bomApi, productApi, warehouseApi } from '../api'
 import DynamicTableView from '../components/DynamicTableView.vue'
+import StockDetailPanel from '../components/StockDetailPanel.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -28,6 +29,19 @@ const versionsData = ref(null)
 const costSource = ref('moving_average')
 const treeQty = ref(1)
 const treeBomId = ref(null)
+// 实时库存联动：成品/子件库存、按仓库筛选、批次库位下钻、需求缺料
+const warehouses = ref([])
+const stockLoading = ref(false)
+const stockData = ref(null)
+const stockQty = ref(1)
+const stockWarehouse = ref(null)
+const stockDetailVisible = ref(false)
+const stockDetailProduct = ref(null)
+const reqVisible = ref(false)
+const reqLoading = ref(false)
+const reqData = ref(null)
+const reqQty = ref(1)
+const reqWarehouse = ref(null)
 // 后端会按字段权限裁剪成本字段，无权时页面不展示成本列
 const canSeeCost = computed(() => current.value?.items?.some((item) => item.cost_price !== undefined))
 const dialogTitle = computed(() => (editingId.value ? '编辑 BOM（已审核将自动生成新版本）' : '新建 BOM（草稿，需审核后生效）'))
@@ -125,7 +139,80 @@ function openEdit(row) {
 async function viewDetail(row) {
   current.value = await bomApi.detail(row.id)
   costResult.value = null
+  stockQty.value = 1
+  stockWarehouse.value = null
+  stockData.value = null
   detailVisible.value = true
+  await loadStock(row.id)
+}
+
+async function loadStock(bomId = current.value?.id) {
+  if (!bomId) return
+  stockLoading.value = true
+  try {
+    stockData.value = await bomApi.stock(bomId, {
+      planned_qty: stockQty.value,
+      warehouse_id: stockWarehouse.value || undefined,
+    })
+  } finally {
+    stockLoading.value = false
+  }
+}
+
+function reloadStock() {
+  loadStock()
+}
+
+function openStockDetail(productId) {
+  if (!productId) return
+  stockDetailProduct.value = productId
+  stockDetailVisible.value = true
+}
+
+async function openRequirements(row) {
+  reqQty.value = stockQty.value || 1
+  reqWarehouse.value = stockWarehouse.value || null
+  reqVisible.value = true
+  await loadRequirements(row.id)
+}
+
+async function loadRequirements(bomId = current.value?.id) {
+  if (!bomId) return
+  reqLoading.value = true
+  try {
+    reqData.value = await bomApi.requirements(bomId, {
+      planned_qty: reqQty.value,
+      warehouse_id: reqWarehouse.value || undefined,
+    })
+  } finally {
+    reqLoading.value = false
+  }
+}
+
+function exportShortage() {
+  const rows = reqData.value?.shortage_list || []
+  if (!rows.length) return ElMessage.warning('当前没有缺料，无需导出')
+  const header = ['物料编码', '物料名称', '规格', '单位', '层级', '理论需求', '可用库存', '缺口', '建议采购']
+  const lines = rows.map((row) =>
+    [row.product_sku, row.product_name, row.product_spec, row.unit, row.level, row.required_qty, row.available_qty, row.shortage_qty, row.suggested_purchase_qty]
+      .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
+      .join(','),
+  )
+  const blob = new Blob(['\ufeff' + [header.join(','), ...lines].join('\n')], {
+    type: 'text/csv;charset=utf-8',
+  })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `缺料清单_${reqData.value?.bom_no || ''}_${reqQty.value}.csv`
+  link.click()
+  URL.revokeObjectURL(link.href)
+  ElMessage.success('缺料清单已导出')
+}
+
+function stockTag(row) {
+  if (row.stock_status === 'shortage') return { type: 'danger', text: '缺料' }
+  if (row.stock_status === 'no_stock') return { type: 'warning', text: '无库存' }
+  return { type: 'success', text: '充足' }
 }
 
 function onProductChange() {
@@ -213,13 +300,19 @@ async function calcCost(row) {
 
 async function openTree(row) {
   treeBomId.value = row.id
-  treeData.value = await bomApi.tree(row.id, { quantity: treeQty.value })
+  treeData.value = await bomApi.stockTree(row.id, {
+    planned_qty: treeQty.value,
+    warehouse_id: stockWarehouse.value || undefined,
+  })
   treeVisible.value = true
 }
 
 async function reopenTree() {
   if (!treeBomId.value) return
-  treeData.value = await bomApi.tree(treeBomId.value, { quantity: treeQty.value })
+  treeData.value = await bomApi.stockTree(treeBomId.value, {
+    planned_qty: treeQty.value,
+    warehouse_id: stockWarehouse.value || undefined,
+  })
 }
 
 async function openImpact(row) {
@@ -272,12 +365,14 @@ function money(value) {
 
 onMounted(async () => {
   load()
-  const [finished, raw] = await Promise.all([
+  const [finished, raw, wh] = await Promise.all([
     productApi.list({ page_size: 200, product_type: 'finished_good' }),
     productApi.list({ page_size: 200, product_type: 'raw_material' }),
+    warehouseApi.options(),
   ])
   finishedProducts.value = finished.items
   rawMaterials.value = raw.items
+  warehouses.value = wh
 })
 </script>
 
@@ -537,6 +632,48 @@ onMounted(async () => {
         </div>
         <p v-if="current.change_reason" class="detail-remark">版本变更原因：{{ current.change_reason }}</p>
 
+        <div class="stock-head">
+          <h4>实时库存</h4>
+          <div class="stock-controls">
+            <span>计划数量</span>
+            <el-input-number v-model="stockQty" :min="1" size="small" style="width: 110px" @change="reloadStock" />
+            <el-select
+              v-model="stockWarehouse"
+              placeholder="全部仓库"
+              clearable
+              size="small"
+              style="width: 140px"
+              @change="reloadStock"
+            >
+              <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
+            </el-select>
+            <el-button size="small" plain type="primary" @click="openRequirements(current)">需求与缺料</el-button>
+            <el-button size="small" plain @click="openTree(current)">多级库存展开</el-button>
+          </div>
+        </div>
+        <div v-if="stockData" v-loading="stockLoading" class="stock-kpis">
+          <div class="kpi"><span>成品实际</span><strong>{{ stockData.product.stock.actual_qty }}</strong></div>
+          <div class="kpi"><span>可用</span><strong class="ok">{{ stockData.product.stock.available_qty }}</strong></div>
+          <div class="kpi"><span>预留</span><strong>{{ stockData.product.stock.reserved_qty }}</strong></div>
+          <div class="kpi"><span>冻结</span><strong class="warn">{{ stockData.product.stock.frozen_qty }}</strong></div>
+          <div class="kpi"><span>待入 / 在途</span><strong>{{ stockData.product.stock.pending_in_qty }} / {{ stockData.product.stock.in_transit_qty }}</strong></div>
+          <div class="kpi wide">
+            <span>仓库分布</span>
+            <strong v-if="stockData.product.stock.warehouses.length">
+              {{ stockData.product.stock.warehouses.map((w) => `${w.warehouse_name} ${w.actual_qty}`).join(' · ') }}
+            </strong>
+            <strong v-else class="muted">暂无库存</strong>
+          </div>
+          <div class="kpi"><span>更新时间</span><strong class="muted">{{ String(stockData.product.stock.updated_at || '-').replace('T', ' ').slice(0, 16) }}</strong></div>
+        </div>
+        <el-alert
+          v-if="stockData && stockData.summary.shortage_count"
+          :title="`按计划数量 ${stockQty} 测算：${stockData.summary.shortage_count} 项子件缺料，合计缺口 ${stockData.summary.total_shortage_qty}`"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 10px"
+        />
+
         <div class="cost-bar">
           <el-select v-model="costSource" style="width: 160px">
             <el-option label="移动加权均价" value="moving_average" />
@@ -556,28 +693,121 @@ onMounted(async () => {
           </p>
         </div>
 
-        <el-table :data="current.items" size="small">
+        <el-table :data="stockData ? stockData.items : current.items" size="small" v-loading="stockLoading">
           <el-table-column prop="seq" label="#" width="44" align="center" />
-          <el-table-column prop="product_name" label="物料" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="unit" label="单位" width="60" align="center" />
-          <el-table-column prop="quantity" label="用量" width="80" align="right" />
-          <el-table-column label="损耗率" width="80" align="right">
+          <el-table-column prop="product_sku" label="子件编码" width="110" show-overflow-tooltip />
+          <el-table-column prop="product_name" label="物料名称" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="product_spec" label="规格" width="100" show-overflow-tooltip />
+          <el-table-column prop="unit" label="单位" width="55" align="center" />
+          <el-table-column prop="quantity" label="BOM 用量" width="85" align="right" />
+          <el-table-column label="损耗率" width="70" align="right">
             <template #default="{ row }">{{ (Number(row.loss_rate || 0) * 100).toFixed(1) }}%</template>
           </el-table-column>
-          <el-table-column prop="stock_qty" label="库存" width="70" align="right" />
+          <el-table-column label="理论需求" width="90" align="right">
+            <template #default="{ row }">{{ row.theoretical_qty ?? '-' }}</template>
+          </el-table-column>
+          <el-table-column label="当前库存" width="90" align="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openStockDetail(row.product_id)">
+                {{ row.actual_qty ?? row.stock_qty ?? 0 }}
+              </el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="可用" width="75" align="right">
+            <template #default="{ row }">{{ row.available_qty ?? '-' }}</template>
+          </el-table-column>
+          <el-table-column label="已预留" width="80" align="right">
+            <template #default="{ row }">{{ row.reserved_qty ?? '-' }}</template>
+          </el-table-column>
+          <el-table-column label="冻结" width="70" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: (row.frozen_qty || 0) > 0 }">{{ row.frozen_qty ?? '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="缺料" width="75" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: (row.shortage_qty || 0) > 0 }">{{ row.shortage_qty ?? '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="82" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.stock_status" :type="stockTag(row).type" size="small">{{ stockTag(row).text }}</el-tag>
+              <span v-else class="muted">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="库存仓库" min-width="130" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.warehouses && row.warehouses.length">
+                {{ row.warehouses.map((w) => `${w.warehouse_name}:${w.actual_qty}`).join('、') }}
+              </span>
+              <span v-else class="muted">{{ row.default_warehouse_name || '-' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column v-if="canSeeCost" label="单价" width="90" align="right">
             <template #default="{ row }">{{ money(row.unit_price) }}</template>
           </el-table-column>
           <el-table-column v-if="canSeeCost" label="金额" width="100" align="right">
             <template #default="{ row }">{{ money(row.amount) }}</template>
           </el-table-column>
-          <el-table-column prop="process_name" label="工序" width="90" />
         </el-table>
         <p class="detail-remark">备注：{{ current.remark || '无' }}</p>
       </div>
     </el-drawer>
 
-    <el-dialog v-model="treeVisible" title="多级 BOM 展开" width="720px">
+    <el-dialog v-model="stockDetailVisible" title="库存明细（批次 / 库位 / 流水）" width="880px" top="4vh">
+      <StockDetailPanel v-if="stockDetailProduct" :product-id="stockDetailProduct" @changed="reloadStock" />
+    </el-dialog>
+
+    <el-dialog v-model="reqVisible" title="生产需求与缺料清单" width="980px" top="4vh">
+      <div class="tree-toolbar">
+        <span>计划生产数量</span>
+        <el-input-number v-model="reqQty" :min="1" :max="999999" @change="loadRequirements()" />
+        <el-select v-model="reqWarehouse" placeholder="全部仓库" clearable style="width: 150px" @change="loadRequirements()">
+          <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
+        </el-select>
+        <el-button size="small" @click="loadRequirements()">重新计算</el-button>
+        <el-button size="small" type="primary" plain @click="exportShortage">导出缺料清单</el-button>
+      </div>
+      <div v-if="reqData" v-loading="reqLoading">
+        <el-alert
+          v-if="reqData.warnings.length"
+          :title="reqData.warnings.join('；')"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 8px"
+        />
+        <p class="detail-remark">
+          计划 {{ reqData.planned_qty }} · 物料 {{ reqData.summary.item_count }} 项 ·
+          缺料 {{ reqData.summary.shortage_count }} 项 · 缺口合计 {{ reqData.summary.total_shortage_qty }} ·
+          建议采购合计 {{ reqData.summary.total_suggested_purchase_qty }}
+        </p>
+        <el-table :data="reqData.items" size="small" max-height="440">
+          <el-table-column prop="level" label="层级" width="60" align="center" />
+          <el-table-column prop="product_sku" label="物料编码" width="110" show-overflow-tooltip />
+          <el-table-column prop="product_name" label="物料名称" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="product_spec" label="规格" width="100" show-overflow-tooltip />
+          <el-table-column prop="unit" label="单位" width="55" align="center" />
+          <el-table-column prop="required_qty" label="理论需求" width="90" align="right" />
+          <el-table-column prop="actual_qty" label="实际库存" width="90" align="right" />
+          <el-table-column prop="available_qty" label="可用" width="80" align="right" />
+          <el-table-column prop="pending_in_qty" label="待入" width="70" align="right" />
+          <el-table-column label="缺口" width="80" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: row.shortage_qty > 0 }">{{ row.shortage_qty }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="suggested_purchase_qty" label="建议采购" width="90" align="right" />
+          <el-table-column label="状态" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag :type="stockTag(row).type" size="small">{{ stockTag(row).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="explain" label="计算口径" min-width="220" show-overflow-tooltip />
+        </el-table>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="treeVisible" title="多级 BOM 逐层库存展开" width="980px" top="4vh">
       <div class="tree-toolbar">
         <span>展开数量</span>
         <el-input-number v-model="treeQty" :min="1" :max="999999" />
@@ -585,20 +815,51 @@ onMounted(async () => {
       </div>
       <div v-if="treeData">
         <el-alert v-for="warning in treeData.warnings" :key="warning" :title="warning" type="warning" :closable="false" style="margin-bottom: 8px" />
-        <div class="tree-node" :style="{ paddingLeft: '0px' }">
-          <strong>{{ treeData.tree.product_name }}</strong> × {{ treeData.tree.quantity }} {{ treeData.tree.unit }}
-          <span class="muted" v-if="treeData.tree.bom_no">（{{ treeData.tree.bom_no }} {{ treeData.tree.bom_version }}）</span>
-        </div>
-        <template v-for="child in treeData.tree.children" :key="child.product_id">
-          <div class="tree-node" :style="{ paddingLeft: '24px' }">
-            {{ child.product_name }} × {{ child.quantity }} {{ child.unit }}
-            <span class="muted">L{{ child.level }} {{ child.bom_no }}</span>
-          </div>
-          <div v-for="grand in child.children" :key="`${child.product_id}-${grand.product_id}`" class="tree-node" :style="{ paddingLeft: '48px' }">
-            {{ grand.product_name }} × {{ grand.quantity }} {{ grand.unit }}
-            <span class="muted">L{{ grand.level }}</span>
-          </div>
-        </template>
+        <el-table :data="treeData.rows" size="small" max-height="420">
+          <el-table-column label="层级" width="60" align="center">
+            <template #default="{ row }">{{ row.level === 0 ? '成品' : `L${row.level}` }}</template>
+          </el-table-column>
+          <el-table-column label="物料" min-width="200">
+            <template #default="{ row }">
+              <span :style="{ paddingLeft: `${row.level * 16}px` }">
+                {{ row.product_sku }} {{ row.product_name }}
+                <span v-if="row.product_spec" class="muted">（{{ row.product_spec }}）</span>
+                <span v-if="row.has_bom" class="muted"> · {{ row.bom_no }}</span>
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="unit" label="单位" width="55" align="center" />
+          <el-table-column prop="required_qty" label="本层需求" width="100" align="right" />
+          <el-table-column prop="actual_qty" label="实际库存" width="90" align="right" />
+          <el-table-column prop="available_qty" label="可用库存" width="90" align="right" />
+          <el-table-column prop="frozen_qty" label="冻结" width="75" align="right" />
+          <el-table-column label="缺料" width="80" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: row.shortage_qty > 0 }">{{ row.shortage_qty }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag :type="stockTag(row).type" size="small">{{ stockTag(row).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="仓库分布" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.warehouses.length ? row.warehouses.map((w) => `${w.warehouse_name}:${w.actual_qty}`).join('、') : '-' }}
+            </template>
+          </el-table-column>
+        </el-table>
+        <h4 class="section-title">逐层汇总（不同层级不合并）</h4>
+        <el-table :data="treeData.level_summary" size="small">
+          <el-table-column label="层级" width="80">
+            <template #default="{ row }">{{ row.level === 0 ? '成品' : `L${row.level}` }}</template>
+          </el-table-column>
+          <el-table-column prop="item_count" label="物料数" width="90" align="right" />
+          <el-table-column prop="required_qty" label="本层需求" width="110" align="right" />
+          <el-table-column prop="available_qty" label="本层可用" width="110" align="right" />
+          <el-table-column prop="shortage_qty" label="本层缺料" width="110" align="right" />
+          <el-table-column prop="shortage_count" label="缺料项" width="90" align="right" />
+        </el-table>
       </div>
     </el-dialog>
 
@@ -679,5 +940,16 @@ onMounted(async () => {
 .tree-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; }
 .tree-node { padding: 6px 0; font-size: 13px; border-bottom: 1px dashed var(--el-border-color-lighter); }
 .muted { color: var(--text-secondary); font-size: 12px; }
+.danger { color: var(--danger); font-weight: 600; }
+.ok { color: var(--success); }
+.warn { color: var(--el-color-warning); }
+.stock-head { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 8px; }
+.stock-head h4 { margin: 0; font-size: 14px; }
+.stock-controls { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.stock-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.stock-kpis .kpi { background: var(--el-fill-color-light); border-radius: 6px; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+.stock-kpis .kpi.wide { grid-column: span 2; }
+.stock-kpis .kpi span { font-size: 11px; color: var(--text-secondary); }
+.stock-kpis .kpi strong { font-size: 14px; }
 .section-title { margin: 12px 0 8px; font-size: 13px; }
 </style>

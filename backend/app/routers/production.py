@@ -30,6 +30,7 @@ from ..schemas import (
     ProductionExpenseIn,
 )
 from ..services import document_link as link_service
+from ..services import bom_stock as bom_stock_service
 from ..services.product_type import ensure_product_type
 from ..services import quality as quality_service
 from ..services.stock import apply_stock_change, default_warehouse
@@ -448,6 +449,73 @@ def issue_materials(
         request=request,
     )
     return serialize_order(order)
+
+
+@router.get("/{order_id}/issue-preview", summary="生产领料需求与实时库存（批次/库位）")
+def issue_preview(
+    order_id: int,
+    warehouse_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    """按工单 BOM 用料返回需求、已领、待领、可用库存与批次库位；只读，不扣库存。"""
+    order = _get(db, order_id)
+    warehouse = db.get(Warehouse, warehouse_id) if warehouse_id else None
+    if warehouse_id and not warehouse:
+        raise HTTPException(status_code=404, detail="仓库不存在")
+    product_ids = [material.product_id for material in order.materials]
+    snapshot = bom_stock_service.stock_snapshot(db, product_ids, warehouse_id)
+    batches = bom_stock_service.batch_rows(db, product_ids, warehouse_id)
+    suggested_wh = default_warehouse(db) if product_ids else None
+
+    rows = []
+    for material in order.materials:
+        product = material.product
+        stock = snapshot.get(material.product_id, {})
+        available = int(stock.get("available_qty", 0))
+        remaining = max(round(float(material.required_qty or 0) - float(material.issued_qty or 0), 4), 0)
+        shortage = round(max(remaining - max(available, 0), 0), 4)
+        rows.append(
+            {
+                "material_id": material.id,
+                "product_id": material.product_id,
+                "product_sku": product.sku if product else "",
+                "product_name": product.name if product else "",
+                "product_spec": product.spec if product else "",
+                "unit": product.unit if product else "",
+                "required_qty": round(float(material.required_qty or 0), 4),
+                "issued_qty": round(float(material.issued_qty or 0), 4),
+                "remaining_qty": remaining,
+                "actual_qty": int(stock.get("actual_qty", 0)),
+                "available_qty": available,
+                "reserved_qty": int(stock.get("reserved_qty", 0)),
+                "frozen_qty": int(stock.get("frozen_qty", 0)),
+                "shortage_qty": shortage,
+                "stock_status": "shortage" if shortage > 0 else ("ok" if available > 0 else "no_stock"),
+                "warehouse_id": material.warehouse_id,
+                "batches": batches.get(material.product_id, []),
+            }
+        )
+
+    return {
+        "order_id": order.id,
+        "order_no": order.order_no,
+        "status": order.status,
+        "product_name": order.product.name if order.product else "",
+        "quantity": order.quantity,
+        "warehouse_id": warehouse.id if warehouse else None,
+        "warehouse_name": warehouse.name if warehouse else "全部仓库",
+        "suggested_warehouse_id": (suggested_wh.id if suggested_wh else None),
+        "suggested_warehouse_name": (suggested_wh.name if suggested_wh else ""),
+        "materials": rows,
+        "summary": {
+            "material_count": len(rows),
+            "shortage_count": sum(1 for row in rows if row["shortage_qty"] > 0),
+            "total_required_qty": round(sum(row["required_qty"] for row in rows), 4),
+            "total_remaining_qty": round(sum(row["remaining_qty"] for row in rows), 4),
+        },
+        "generated_at": datetime.now(),
+    }
 
 
 @router.post("/{order_id}/processes/{process_id}/scan", summary="工序扫码报工")
