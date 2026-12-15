@@ -9,6 +9,7 @@ const form = reactive({
   cost_method: 'moving_average',
   oqc_enforce_mode: 'off',
   oqc_modes: [],
+  over_receipt_policy: 'warn',
   updated_by: '',
   updated_at: '',
 })
@@ -24,6 +25,7 @@ async function load() {
     form.cost_method = r.cost_method || 'moving_average'
     form.oqc_enforce_mode = r.oqc_enforce_mode || 'off'
     form.oqc_modes = r.oqc_modes || []
+    form.over_receipt_policy = r.over_receipt_policy || 'warn'
     form.updated_by = r.updated_by || ''
     form.updated_at = r.updated_at || ''
   } finally {
@@ -37,6 +39,7 @@ async function save() {
     const r = await systemSettingsApi.save({
       cost_method: form.cost_method,
       oqc_enforce_mode: form.oqc_enforce_mode,
+      over_receipt_policy: form.over_receipt_policy,
     })
     ElMessage.success('已保存')
     form.updated_by = r.updated_by || ''
@@ -76,10 +79,17 @@ onMounted(load)
             <el-radio value="passed">必须 OQC 合格或质量授权放行</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item label="采购超收策略">
+          <el-radio-group v-model="form.over_receipt_policy">
+            <el-radio value="warn">仅提示超收（兼容旧行为）</el-radio>
+            <el-radio value="block">拒绝超过订单未入数量的入库</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="策略说明">
           <span class="muted">
             开启后服务端在确认发货时强制拦截未检验/不合格商品；前端禁用按钮不能替代后端校验。
             特殊情况由具备质量审批权限的角色在质量中心执行「质量放行」并填写原因。
+            采购超收设为「拒绝」时，确认入库会校验订单未入数量，超收在扣减库存前即被拦截。
           </span>
         </el-form-item>
         <el-form-item v-if="form.updated_at" label="上次修改">

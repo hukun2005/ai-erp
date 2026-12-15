@@ -69,7 +69,10 @@ BOM_UNSUPPORTED_FIELDS = {
     "substitute_material": "BOM 子件没有替代料分组表，暂不展示替代料",
     "organization": "BOM 没有公司/组织字段，按单组织部署处理",
 }
-SETTLEMENT_SCOPE_NOTE = "应付/已付/未付为采购订单级口径，同单多行入库重复展示，不按行分摊"
+SETTLEMENT_SCOPE_NOTE = (
+    "应付＝该订单已确认入库金额（非订单金额），已付/未付为采购订单级口径，"
+    "同单多行入库重复展示，不按行分摊"
+)
 
 
 # ---------------- 通用 ----------------
@@ -450,9 +453,17 @@ def inventory_export_rows(
 
 # ---------------- 采购入库及结算明细 ----------------
 def _order_maps(db: Session, order_ids: List[int]) -> dict:
-    """批量取订单级口径：订购量、累计到货、发票、退货、付款核销。"""
+    """批量取订单级口径：订购量、累计到货、入库金额、发票、退货、付款核销。"""
     if not order_ids:
-        return {"ordered": {}, "received": {}, "invoiced": {}, "returned": {}, "paid": {}, "orders": {}}
+        return {
+            "ordered": {},
+            "received": {},
+            "received_amount": {},
+            "invoiced": {},
+            "returned": {},
+            "paid": {},
+            "orders": {},
+        }
     ordered: Dict[Tuple[int, int], dict] = {}
     for order_id, product_id, quantity, unit_price in db.execute(
         select(
@@ -504,9 +515,17 @@ def _order_maps(db: Session, order_ids: List[int]) -> dict:
         .group_by(PurchaseReturn.order_id)
     ).all():
         returned[int(order_id)] = _money(amount)
+    basis = {
+        oid: item
+        for oid, item in payables.payable_basis(db).items()
+        if oid in set(order_ids)
+    }
     return {
         "ordered": ordered,
         "received": received,
+        # 应付入账基数：已确认入库金额（旧库无入库单的历史订单回退订单金额）
+        "received_amount": {oid: item["amount"] for oid, item in basis.items()},
+        "received_date": {oid: item["date"] for oid, item in basis.items()},
         "invoiced": invoiced,
         "returned": returned,
         "paid": payables.allocated_by_order(db),
@@ -664,7 +683,9 @@ def purchase_settlement(
         invoiced = 0.0
         if order is not None:
             payable = max(
-                _money(order.total_amount) - _money(maps["returned"].get(order_id)), 0.0
+                _money(maps["received_amount"].get(order_id, 0.0))
+                - _money(maps["returned"].get(order_id)),
+                0.0,
             )
             paid = _money(maps["paid"].get(order_id, 0))
             invoiced = _money(maps["invoiced"].get(order.order_no, 0))
@@ -709,7 +730,9 @@ def purchase_settlement(
                 "payable_amount": payment_or_none(payable),
                 "paid_amount": payment_or_none(paid),
                 "unpaid_amount": payment_or_none(max(payable - paid, 0.0)),
-                "payable_date": order.order_date if order is not None else None,
+                "payable_date": (
+                    maps["received_date"].get(order_id) if order is not None else None
+                ),
                 "settlement_status": _settlement_status(payable, paid),
                 "invoice_status": _invoice_status(invoiced, payable) if can_view_invoice else "",
                 "cost_masked": not can_view_amount,
@@ -760,7 +783,11 @@ def purchase_settlement(
         order = summary_maps["orders"].get(order_id)
         if order is None:
             continue
-        payable_total += max(_money(order.total_amount) - _money(summary_maps["returned"].get(order_id)), 0.0)
+        payable_total += max(
+            _money(summary_maps["received_amount"].get(order_id, 0.0))
+            - _money(summary_maps["returned"].get(order_id)),
+            0.0,
+        )
         paid_total += _money(summary_maps["paid"].get(order_id, 0))
         invoiced_total += _money(summary_maps["invoiced"].get(order.order_no, 0))
     row_sum = db.execute(
@@ -794,7 +821,7 @@ def purchase_settlement(
             "scope_note": SETTLEMENT_SCOPE_NOTE,
         },
         "field_notes": {
-            "payable_date": "采购订单没有账期字段，应付日期取订单日期",
+            "payable_date": "应付日期取该订单首张已确认入库单的入库日期",
             "paid_amount": "来自 posted 付款单的采购订单核销记录，不用订单金额倒推",
             "price_diff": "本次入库单价 − 采购订单单价",
         },

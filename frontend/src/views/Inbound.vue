@@ -173,7 +173,7 @@ async function openEdit(row) {
 }
 
 function addItem() {
-  form.items.push({ product_id: null, quantity: 1, unit_price: 0, amount: 0, batch_no: '', expiry_date: null, remark: '' })
+  form.items.push({ product_id: null, quantity: 1, unit_price: 0, amount: 0, tax_rate: 0, batch_no: '', production_date: null, expiry_date: null, remark: '' })
 }
 
 /** 扫码录单：同一商品重复扫就累加数量，否则按成本价新增一行。 */
@@ -198,7 +198,9 @@ function applyScanned(product, count = 1) {
     quantity: count,
     unit_price: price,
     amount: round(price * count),
+    tax_rate: 0,
     batch_no: '',
+    production_date: null,
     expiry_date: null,
     remark: '',
     matched: true,
@@ -239,7 +241,9 @@ function onRecognized(result) {
   if (result.receipt_date) form.receipt_date = result.receipt_date
   form.items = mapRecognizedItems(result.items, (item) => ({
     amount: round(item.quantity * item.unit_price),
+    tax_rate: 0,
     batch_no: '',
+    production_date: null,
     expiry_date: null,
   }))
   recognizeWarnings.value = result.warnings || []
@@ -314,7 +318,9 @@ async function save() {
       raw_supplier_name: form.raw_supplier_name,
       items: form.items.map((item) => ({
         ...itemPayload(item),
+        tax_rate: item.tax_rate || 0,
         batch_no: item.batch_no || '',
+        production_date: item.production_date || null,
         expiry_date: item.expiry_date || null,
         remark: item.remark || '',
       })),
@@ -563,6 +569,23 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="批次号" width="120">
           <template #default="{ row }"><el-input v-model="row.batch_no" size="small" /></template>
+        </el-table-column>
+        <el-table-column label="生产日期" width="150">
+          <template #default="{ row }">
+            <el-date-picker
+              v-model="row.production_date"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="选填"
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="税率%" width="100">
+          <template #default="{ row }">
+            <el-input-number v-model="row.tax_rate" :min="0" :max="100" :precision="2" :controls="false" size="small" style="width: 100%" />
+          </template>
         </el-table-column>
         <el-table-column label="效期" width="150">
           <template #default="{ row }">

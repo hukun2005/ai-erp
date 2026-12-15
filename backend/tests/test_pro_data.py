@@ -165,18 +165,19 @@ def test_purchase_settlement_uses_real_allocation(api):
     assert first["this_qty"] == 3
     assert first["remaining_qty"] == 3
     assert second["this_qty"] == 4
-    assert first["payable_amount"] == 385
+    # 应付按「已确认入库金额」入账：4×38.5 + 3×39 = 271，而不是订单金额 385
+    assert first["payable_amount"] == round(4 * 38.5 + 3 * 39.0, 2)
     assert first["paid_amount"] == 100
-    assert first["unpaid_amount"] == 285
+    assert first["unpaid_amount"] == round(4 * 38.5 + 3 * 39.0 - 100, 2)
     assert first["invoiced_amount"] == 100
     assert first["settlement_status"] == "部分付款"
     assert first["invoice_status"] == "部分开票"
     assert first["purchase_order_no"] == order["order_no"]
     # 订单级金额不能按行加总（两行重复展示同一订单）
     assert payload["summary"]["order_count"] == 1
-    assert payload["summary"]["payable_total"] == 385
+    assert payload["summary"]["payable_total"] == round(4 * 38.5 + 3 * 39.0, 2)
     assert payload["summary"]["paid_total"] == 100
-    assert payload["summary"]["unpaid_total"] == 285
+    assert payload["summary"]["unpaid_total"] == round(4 * 38.5 + 3 * 39.0 - 100, 2)
     assert payload["summary"]["this_amount"] == round(4 * 38.5 + 3 * 39.0, 2)
 
     filtered = client.get(

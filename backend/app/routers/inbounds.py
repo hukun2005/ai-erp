@@ -17,6 +17,7 @@ from ..scoping import apply_owner_scope, ensure_owner
 from ..services import matching, purchasing
 from ..services import document_link as link_service
 from ..services import quality as quality_service
+from ..services import settings_service
 from ..services.docx_render import build_docx_download, build_inbound_document, money
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change
@@ -56,7 +57,9 @@ def _serialize(row: InboundOrder) -> dict:
                 "unit_factor": item.unit_factor or 1,
                 "unit_price": item.unit_price,
                 "amount": item.amount,
+                "tax_rate": item.tax_rate or 0,
                 "batch_no": item.batch_no,
+                "production_date": item.production_date,
                 "expiry_date": item.expiry_date,
                 "remark": item.remark,
             }
@@ -126,7 +129,9 @@ def _build_items(db: Session, items) -> Tuple[List[InboundItem], float]:
                 unit_factor=factor,
                 unit_price=item.unit_price,
                 amount=amount,
+                tax_rate=item.tax_rate or 0,
                 batch_no=item.batch_no,
+                production_date=item.production_date,
                 expiry_date=item.expiry_date,
                 remark=item.remark,
             )
@@ -389,6 +394,23 @@ def change_status(
     if payload.action == "confirm":
         if row.status != "draft":
             raise HTTPException(status_code=400, detail="只有草稿状态的入库单可以确认入库")
+        # 超收策略：block 时在动库存前拦截，避免先入库再回滚；warn 时保持旧行为只提示
+        if row.purchase_order_id:
+            order = db.get(PurchaseOrder, row.purchase_order_id)
+            if order and settings_service.effective_over_receipt_policy(db) == "block":
+                quantities: dict = {}
+                for item in row.items:
+                    quantities[item.product_id] = quantities.get(item.product_id, 0) + int(
+                        item.quantity or 0
+                    )
+                details = purchasing.over_receipt_detail(
+                    db, order, quantities, exclude_inbound_id=row.id
+                )
+                if details:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="超收被拒绝（系统设置：拒绝超收）：" + "；".join(details),
+                    )
         for item in row.items:
             product = db.get(Product, item.product_id)
             if not product:

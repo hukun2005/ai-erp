@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/settings", tags=["系统设置"])
 def _payload(db: Session) -> dict:
     row = settings_service.get(db)
     mode = settings_service.effective_oqc_mode(db)
+    policy = settings_service.effective_over_receipt_policy(db)
     return {
         "cost_method": row.cost_method,
         "cost_method_label": settings_service.COST_METHOD_LABELS.get(row.cost_method, row.cost_method),
@@ -24,6 +25,12 @@ def _payload(db: Session) -> dict:
         "oqc_modes": [
             {"value": value, "label": settings_service.OQC_MODE_LABELS[value]}
             for value in settings_service.OQC_MODES
+        ],
+        "over_receipt_policy": policy,
+        "over_receipt_label": settings_service.OVER_RECEIPT_LABELS.get(policy, policy),
+        "over_receipt_policies": [
+            {"value": value, "label": settings_service.OVER_RECEIPT_LABELS[value]}
+            for value in settings_service.OVER_RECEIPT_POLICIES
         ],
         "updated_by": row.updated_by,
         "updated_at": row.updated_at,
@@ -51,6 +58,12 @@ def update_settings(
         detail += (
             "；OQC 出库策略调整为 "
             f"{settings_service.OQC_MODE_LABELS.get(payload.oqc_enforce_mode, payload.oqc_enforce_mode)}"
+        )
+    if payload.over_receipt_policy is not None:
+        settings_service.update_over_receipt_policy(db, payload.over_receipt_policy, user.username)
+        detail += (
+            "；采购超收策略调整为 "
+            f"{settings_service.OVER_RECEIPT_LABELS.get(payload.over_receipt_policy, payload.over_receipt_policy)}"
         )
     record(
         username=user.username,

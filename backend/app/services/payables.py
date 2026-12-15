@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (
+    InboundOrder,
     OpeningBalance,
     PurchaseOrder,
     PurchaseReturn,
@@ -61,23 +62,68 @@ def _returned_amount(db: Session) -> Dict[int, float]:
     return {int(sid): round(float(amount or 0), 2) for sid, amount in rows}
 
 
+def payable_basis(db: Session) -> Dict[int, dict]:
+    """采购订单的应付入账基数：只认「已确认入库金额」。
+
+    与库存、到货汇总保持同一口径：草稿/取消的入库单不计入应付，部分入库只按
+    实际入库金额入账。旧库兼容：历史订单若状态已是已入库但没有任何入库单
+    （旧版直接改订单状态），退回按订单金额入账，避免升级后应付凭空消失。
+    """
+    stmt = (
+        select(
+            InboundOrder.purchase_order_id,
+            PurchaseOrder.order_no,
+            PurchaseOrder.supplier_id,
+            PurchaseOrder.order_date,
+            func.sum(InboundOrder.total_amount),
+            func.min(InboundOrder.receipt_date),
+        )
+        .join(PurchaseOrder, PurchaseOrder.id == InboundOrder.purchase_order_id)
+        .where(InboundOrder.status == "confirmed")
+        .where(PurchaseOrder.status != "cancelled")
+        .group_by(
+            InboundOrder.purchase_order_id,
+            PurchaseOrder.order_no,
+            PurchaseOrder.supplier_id,
+            PurchaseOrder.order_date,
+        )
+    )
+    basis: Dict[int, dict] = {}
+    for order_id, order_no, supplier_id, order_date, amount, first_date in db.execute(stmt).all():
+        if order_id is None:
+            continue
+        basis[int(order_id)] = {
+            "order_id": int(order_id),
+            "order_no": str(order_no or ""),
+            "supplier_id": int(supplier_id),
+            "amount": round(float(amount or 0), 2),
+            "date": first_date or order_date,
+        }
+
+    legacy_stmt = (
+        select(PurchaseOrder)
+        .outerjoin(
+            InboundOrder,
+            (InboundOrder.purchase_order_id == PurchaseOrder.id)
+            & (InboundOrder.status == "confirmed"),
+        )
+        .where(PurchaseOrder.status.in_(AP_STATUS))
+        .where(InboundOrder.id.is_(None))
+    )
+    for order in db.scalars(legacy_stmt).all():
+        basis[int(order.id)] = {
+            "order_id": int(order.id),
+            "order_no": order.order_no,
+            "supplier_id": int(order.supplier_id),
+            "amount": round(float(order.total_amount or 0), 2),
+            "date": order.order_date,
+        }
+    return basis
+
+
 def supplier_payables(db: Session) -> List[dict]:
     """供应商维度应付账龄：只返回还有余额的供应商。"""
-    rows = db.execute(
-        select(
-            Supplier.id,
-            Supplier.name,
-            Supplier.supply_category,
-            func.sum(PurchaseOrder.total_amount).label("total"),
-            func.count(PurchaseOrder.id).label("orders"),
-            func.min(PurchaseOrder.order_date).label("oldest"),
-        )
-        .join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id)
-        .where(PurchaseOrder.status.in_(AP_STATUS))
-        .group_by(Supplier.id)
-        .order_by(func.sum(PurchaseOrder.total_amount).desc())
-    ).all()
-
+    basis = payable_basis(db)
     allocated = allocated_by_supplier(db)
     returned = _returned_amount(db)
     opening_rows = db.scalars(
@@ -85,14 +131,34 @@ def supplier_payables(db: Session) -> List[dict]:
     ).all()
     opening_map = {int(row.partner_id): row for row in opening_rows}
     today = datetime.now().date()
+
+    grouped: Dict[int, dict] = {}
+    for item in basis.values():
+        bucket = grouped.setdefault(
+            item["supplier_id"], {"total": 0.0, "orders": 0, "oldest": None}
+        )
+        bucket["total"] = round(bucket["total"] + item["amount"], 2)
+        bucket["orders"] += 1
+        when = item["date"]
+        if when is not None and (bucket["oldest"] is None or when < bucket["oldest"]):
+            bucket["oldest"] = when
+
+    suppliers = {
+        row.id: row
+        for row in db.scalars(select(Supplier).where(Supplier.id.in_(list(grouped)))).all()
+    } if grouped else {}
+
     items = []
-    for row in rows:
-        total = round(float(row.total or 0), 2)
-        returned_amount = returned.get(int(row.id), 0.0)
-        paid = allocated.get(int(row.id), 0.0)
+    for supplier_id, bucket in grouped.items():
+        supplier = suppliers.get(supplier_id)
+        if supplier is None:
+            continue
+        total = bucket["total"]
+        returned_amount = returned.get(supplier_id, 0.0)
+        paid = allocated.get(supplier_id, 0.0)
         balance = round(total - returned_amount - paid, 2)
-        opening = opening_map.pop(int(row.id), None)
-        oldest = row.oldest.date() if row.oldest else today
+        opening = opening_map.pop(supplier_id, None)
+        oldest = bucket["oldest"].date() if bucket["oldest"] else today
         if opening and opening.amount > 0:
             balance = round(balance + float(opening.amount), 2)
             oldest = min(oldest, opening.balance_date.date())
@@ -101,15 +167,15 @@ def supplier_payables(db: Session) -> List[dict]:
         age = (today - oldest).days
         items.append(
             {
-                "supplier_id": int(row.id),
-                "supplier": row.name,
-                "category": row.supply_category,
+                "supplier_id": supplier_id,
+                "supplier": supplier.name,
+                "category": supplier.supply_category,
                 "total": total,
                 "returned": returned_amount,
                 "paid": paid,
                 "balance": balance,
                 "opening": round(float(opening.amount), 2) if opening else 0.0,
-                "orders": int(row.orders or 0),
+                "orders": bucket["orders"],
                 "age_days": age,
                 "bucket": "0-30天" if age <= 30 else ("31-60天" if age <= 60 else "60天以上"),
             }
@@ -143,11 +209,7 @@ def supplier_payables(db: Session) -> List[dict]:
 
 
 def payable_total(db: Session) -> float:
-    total = db.scalar(
-        select(func.coalesce(func.sum(PurchaseOrder.total_amount), 0)).where(
-            PurchaseOrder.status.in_(AP_STATUS)
-        )
-    ) or 0
+    total = sum(item["amount"] for item in payable_basis(db).values())
     returned = sum(_returned_amount(db).values())
     paid = db.scalar(
         select(func.coalesce(func.sum(SupplierPayment.amount), 0)).where(
@@ -163,7 +225,7 @@ def payable_total(db: Session) -> float:
 
 
 def open_orders(db: Session, supplier_id: int) -> List[dict]:
-    """供应商未结清入库单，按时间正序，供付款核销。"""
+    """供应商未结清入库单，按时间正序，供付款核销。金额取已确认入库金额。"""
     allocated = allocated_by_order(db, supplier_id)
     returned = {
         int(oid): round(float(amount or 0), 2)
@@ -174,25 +236,26 @@ def open_orders(db: Session, supplier_id: int) -> List[dict]:
             .group_by(PurchaseReturn.order_id)
         ).all()
     }
-    rows = db.scalars(
-        select(PurchaseOrder)
-        .where(PurchaseOrder.supplier_id == supplier_id)
-        .where(PurchaseOrder.status.in_(AP_STATUS))
-        .order_by(PurchaseOrder.order_date, PurchaseOrder.id)
-    ).all()
+    basis = {
+        oid: item
+        for oid, item in payable_basis(db).items()
+        if item["supplier_id"] == supplier_id
+    }
     items = []
-    for order in rows:
-        paid = allocated.get(order.id, 0.0)
-        returned_amount = returned.get(order.id, 0.0)
-        balance = round(float(order.total_amount) - returned_amount - paid, 2)
+    for order_id in sorted(basis, key=lambda oid: (basis[oid]["date"] or datetime.min, oid)):
+        item = basis[order_id]
+        paid = allocated.get(order_id, 0.0)
+        returned_amount = returned.get(order_id, 0.0)
+        balance = round(item["amount"] - returned_amount - paid, 2)
         if balance <= 0.005:
             continue
+        when = item["date"]
         items.append(
             {
-                "order_id": order.id,
-                "order_no": order.order_no,
-                "order_date": order.order_date.strftime("%Y-%m-%d"),
-                "total_amount": round(float(order.total_amount), 2),
+                "order_id": order_id,
+                "order_no": item["order_no"],
+                "order_date": when.strftime("%Y-%m-%d") if when else "",
+                "total_amount": round(item["amount"], 2),
                 "returned": returned_amount,
                 "allocated": paid,
                 "balance": balance,
@@ -246,12 +309,16 @@ def build_statement(db: Session, supplier_id: int, period_start: str, period_end
     if end_exclusive <= start:
         raise ValueError("账期结束日期必须晚于开始日期")
 
-    orders_before = db.scalar(
-        select(func.coalesce(func.sum(PurchaseOrder.total_amount), 0))
-        .where(PurchaseOrder.supplier_id == supplier_id)
-        .where(PurchaseOrder.status.in_(AP_STATUS))
-        .where(PurchaseOrder.order_date < start)
-    ) or 0
+    basis = {
+        oid: item
+        for oid, item in payable_basis(db).items()
+        if item["supplier_id"] == supplier_id
+    }
+    orders_before = sum(
+        item["amount"]
+        for item in basis.values()
+        if item["date"] is not None and item["date"] < start
+    )
     returns_before = db.scalar(
         select(func.coalesce(func.sum(PurchaseReturn.total_amount), 0))
         .where(PurchaseReturn.supplier_id == supplier_id)
@@ -291,14 +358,14 @@ def build_statement(db: Session, supplier_id: int, period_start: str, period_end
         float(orders_before) - float(returns_before) - float(paid_before) + opening_extra, 2
     )
 
-    orders = db.scalars(
-        select(PurchaseOrder)
-        .where(PurchaseOrder.supplier_id == supplier_id)
-        .where(PurchaseOrder.status.in_(AP_STATUS))
-        .where(PurchaseOrder.order_date >= start)
-        .where(PurchaseOrder.order_date < end_exclusive)
-        .order_by(PurchaseOrder.order_date, PurchaseOrder.id)
-    ).all()
+    period_orders = sorted(
+        (
+            item
+            for item in basis.values()
+            if item["date"] is not None and start <= item["date"] < end_exclusive
+        ),
+        key=lambda item: (item["date"], item["order_id"]),
+    )
     returns = db.scalars(
         select(PurchaseReturn)
         .where(PurchaseReturn.supplier_id == supplier_id)
@@ -317,17 +384,17 @@ def build_statement(db: Session, supplier_id: int, period_start: str, period_end
     ).all()
 
     entries: List[dict] = []
-    for order in orders:
+    for item in period_orders:
         entries.append(
             {
-                "date": order.order_date.strftime("%Y-%m-%d"),
-                "sort": order.order_date,
+                "date": item["date"].strftime("%Y-%m-%d"),
+                "sort": item["date"],
                 "type": "order",
-                "no": order.order_no,
-                "summary": "采购入库",
-                "increase": round(float(order.total_amount), 2),
+                "no": item["order_no"],
+                "summary": "采购入库（按已确认入库金额）",
+                "increase": round(float(item["amount"]), 2),
                 "decrease": 0.0,
-                "ref_id": order.id,
+                "ref_id": item["order_id"],
             }
         )
     for ret in returns:
