@@ -13,11 +13,21 @@ from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
-from ..deps import get_current_user, require_perm
+from ..deps import get_current_user, require_any_perm, require_perm
 from ..models import User
 from ..services import document_link as link_service
 
 router = APIRouter(prefix="/api/doc-links", tags=["单据关联"])
+
+# 维护单据关联属于写操作：必须具备单据管理或对应业务的管理权限。
+# 用声明式依赖而不是函数内判断，权限矩阵审计脚本才能直接看到这条约束。
+MANAGE_DEPS = [
+    Depends(
+        require_any_perm(
+            "document:manage", "purchase:manage", "inventory:adjust", "production:manage"
+        )
+    )
+]
 
 
 class LinkIn(BaseModel):
@@ -85,14 +95,13 @@ def search(
     return {"items": link_service.search(db, keyword, limit=limit)}
 
 
-@router.post("", summary="建立单据关联")
+@router.post("", summary="建立单据关联", dependencies=MANAGE_DEPS)
 def create(
     payload: LinkIn,
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    link_service.ensure_manage(user)
     link = link_service.create_link(
         db,
         source_type=payload.source_type,
@@ -120,14 +129,13 @@ def create(
     return _serialize(link)
 
 
-@router.post("/sync", summary="按现有业务字段补齐缺失关联（幂等）")
+@router.post("/sync", summary="按现有业务字段补齐缺失关联（幂等）", dependencies=MANAGE_DEPS)
 def sync_links(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """升级老库或历史单据缺关联时一次性补齐；只依据已有外键/单号，不猜测业务。"""
-    link_service.ensure_manage(user)
     result = link_service.reconcile(db, username=user.username)
     record(
         username=user.username,
@@ -140,7 +148,7 @@ def sync_links(
     return result
 
 
-@router.post("/{link_id}/reverse", summary="撤销单据关联")
+@router.post("/{link_id}/reverse", summary="撤销单据关联", dependencies=MANAGE_DEPS)
 def reverse(
     link_id: int,
     payload: ReverseIn,
@@ -148,7 +156,6 @@ def reverse(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    link_service.ensure_manage(user)
     link = link_service.reverse_link(db, link_id, payload.reason, user.username)
     record(
         username=user.username,

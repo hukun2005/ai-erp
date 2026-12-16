@@ -21,6 +21,7 @@ from ..services import alerts, approvals
 from ..services import approval_flow, credit_policy
 from ..services import data_scope as data_scope_service
 from ..services import finance_calc
+from ..services import field_guard
 from ..services import outbound as outbound_service
 from ..services import reservation
 from ..services import sales_orders as sales_service
@@ -110,7 +111,7 @@ def list_orders(
         "total": total,
         "amount_sum": round(float(amount_sum), 2),
         "sort_options": list_filters.options_payload(),
-        "items": [serialize_sales_order(o) for o in rows],
+        "items": [field_guard.mask_order_prices(db, user, "sales", serialize_sales_order(o)) for o in rows],
     }
 
 
@@ -121,7 +122,7 @@ def get_order(
     user: User = Depends(require_perm("sales:view")),
 ):
     order = _get_order(db, order_id, user)
-    data = serialize_sales_order(order)
+    data = field_guard.mask_order_prices(db, user, "sales", serialize_sales_order(order))
     data["shipment"] = outbound_service.order_progress(db, order)
     data["outbounds"] = [
         outbound_service.serialize(row, with_items=False)

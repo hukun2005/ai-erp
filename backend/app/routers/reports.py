@@ -22,9 +22,39 @@ from ..models import (
     User,
 )
 from ..services import payables, receivables
+from ..services import data_scope as data_scope_service
+from ..scoping import scope_owner
 from .production import serialize_order
 
 router = APIRouter(prefix="/api/reports", tags=["报表中心"])
+
+
+def _scope_sales(db: Session, user: User, stmt):
+    """销售类统计统一按数据范围过滤：直接调报表接口也无法越权看到全量。"""
+    return data_scope_service.apply(
+        db,
+        user,
+        "sales",
+        stmt,
+        owner_col=SalesOrder.created_by,
+        customer_col=SalesOrder.customer_id,
+    )
+
+
+def _scope_purchase(db: Session, user: User, stmt):
+    return data_scope_service.apply(
+        db,
+        user,
+        "purchase",
+        stmt,
+        owner_col=PurchaseOrder.created_by,
+        supplier_col=PurchaseOrder.supplier_id,
+    )
+
+
+def _scoped_ids(db: Session, user: User, resource: str, stmt, **columns):
+    """把带数据范围的查询转成 ID 子查询，供 count / sum 复用同一口径。"""
+    return data_scope_service.apply(db, user, resource, stmt, **columns).subquery()
 
 
 def _range(start: str, end: str) -> Tuple[datetime, datetime, str, str]:
@@ -43,63 +73,79 @@ def overview(
     start: str = Query(""),
     end: str = Query(""),
     db: Session = Depends(get_db),
-    _: User = Depends(require_perm("report:view")),
+    user: User = Depends(require_perm("report:view")),
 ):
     start_dt, end_dt, start_s, end_s = _range(start, end)
 
-    sales_count = db.scalar(
-        select(func.count()).select_from(SalesOrder).where(
+    sales_scope = _scoped_ids(
+        db,
+        user,
+        "sales",
+        select(SalesOrder.id).where(
             SalesOrder.order_date >= start_dt,
             SalesOrder.order_date < end_dt,
             SalesOrder.status != "cancelled",
-        )
-    ) or 0
+        ),
+        owner_col=SalesOrder.created_by,
+        customer_col=SalesOrder.customer_id,
+    )
+    sales_count = db.scalar(select(func.count()).select_from(sales_scope)) or 0
     sales_amount = db.scalar(
         select(func.coalesce(func.sum(SalesOrder.total_amount), 0)).where(
-            SalesOrder.order_date >= start_dt,
-            SalesOrder.order_date < end_dt,
-            SalesOrder.status != "cancelled",
+            SalesOrder.id.in_(select(sales_scope.c.id))
         )
     ) or 0
 
-    purchase_count = db.scalar(
-        select(func.count()).select_from(PurchaseOrder).where(
+    purchase_scope = _scoped_ids(
+        db,
+        user,
+        "purchase",
+        select(PurchaseOrder.id).where(
             PurchaseOrder.order_date >= start_dt,
             PurchaseOrder.order_date < end_dt,
             PurchaseOrder.status != "cancelled",
-        )
-    ) or 0
+        ),
+        owner_col=PurchaseOrder.created_by,
+        supplier_col=PurchaseOrder.supplier_id,
+    )
+    purchase_count = db.scalar(select(func.count()).select_from(purchase_scope)) or 0
     purchase_amount = db.scalar(
         select(func.coalesce(func.sum(PurchaseOrder.total_amount), 0)).where(
-            PurchaseOrder.order_date >= start_dt,
-            PurchaseOrder.order_date < end_dt,
-            PurchaseOrder.status != "cancelled",
+            PurchaseOrder.id.in_(select(purchase_scope.c.id))
         )
     ) or 0
 
-    stock_in = db.scalar(
-        select(func.coalesce(func.sum(StockLog.change_qty), 0)).where(
-            StockLog.created_at >= start_dt,
-            StockLog.created_at < end_dt,
-            StockLog.change_qty > 0,
-        )
-    ) or 0
-    stock_out = db.scalar(
-        select(func.coalesce(func.sum(StockLog.change_qty), 0)).where(
-            StockLog.created_at >= start_dt,
-            StockLog.created_at < end_dt,
-            StockLog.change_qty < 0,
-        )
-    ) or 0
+    stock_in_stmt = select(func.coalesce(func.sum(StockLog.change_qty), 0)).where(
+        StockLog.created_at >= start_dt,
+        StockLog.created_at < end_dt,
+        StockLog.change_qty > 0,
+    )
+    stock_out_stmt = select(func.coalesce(func.sum(StockLog.change_qty), 0)).where(
+        StockLog.created_at >= start_dt,
+        StockLog.created_at < end_dt,
+        StockLog.change_qty < 0,
+    )
+    # 库存范围按「指定仓库」收紧；配置了范围但没给仓库时 warehouse_scope 返回空列表，
+    # 这里按「无数据」处理，避免配置失误导致看到全仓库存。
+    wh_ids = data_scope_service.warehouse_scope(db, user)
+    if wh_ids is not None:
+        stock_in_stmt = stock_in_stmt.where(StockLog.warehouse_id.in_(wh_ids))
+        stock_out_stmt = stock_out_stmt.where(StockLog.warehouse_id.in_(wh_ids))
+    stock_in = db.scalar(stock_in_stmt) or 0
+    stock_out = db.scalar(stock_out_stmt) or 0
 
-    prod_count = db.scalar(
-        select(func.count()).select_from(ProductionOrder).where(
-            ProductionOrder.created_at >= start_dt, ProductionOrder.created_at < end_dt
-        )
-    ) or 0
+    owner = scope_owner(user)
+    prod_stmt = select(ProductionOrder).where(
+        ProductionOrder.created_at >= start_dt, ProductionOrder.created_at < end_dt
+    )
+    if owner is not None:
+        prod_stmt = prod_stmt.where(ProductionOrder.created_by == owner)
+    prod_count = db.scalar(select(func.count()).select_from(prod_stmt.subquery())) or 0
     prod_qty = db.scalar(
         select(func.coalesce(func.sum(ProductionOrder.quantity), 0)).where(
-            ProductionOrder.created_at >= start_dt, ProductionOrder.created_at < end_dt
+            ProductionOrder.created_at >= start_dt,
+            ProductionOrder.created_at < end_dt,
+            *([] if owner is None else [ProductionOrder.created_by == owner]),
         )
     ) or 0
     completed_qty = db.scalar(
@@ -107,6 +153,7 @@ def overview(
             ProductionOrder.status == "completed",
             ProductionOrder.completed_at >= start_dt,
             ProductionOrder.completed_at < end_dt,
+            *([] if owner is None else [ProductionOrder.created_by == owner]),
         )
     ) or 0
 
@@ -137,43 +184,51 @@ def sales_report(
     start: str = Query(""),
     end: str = Query(""),
     db: Session = Depends(get_db),
-    _: User = Depends(require_perm("report:view")),
+    user: User = Depends(require_perm("report:view")),
 ):
     start_dt, end_dt, start_s, end_s = _range(start, end)
 
     by_customer = db.execute(
-        select(
-            Customer.id,
-            Customer.name,
-            func.count(SalesOrder.id),
-            func.coalesce(func.sum(SalesOrder.total_amount), 0),
-        )
-        .join(SalesOrder, SalesOrder.customer_id == Customer.id)
-        .where(
-            SalesOrder.order_date >= start_dt,
-            SalesOrder.order_date < end_dt,
-            SalesOrder.status != "cancelled",
+        _scope_sales(
+            db,
+            user,
+            select(
+                Customer.id,
+                Customer.name,
+                func.count(SalesOrder.id),
+                func.coalesce(func.sum(SalesOrder.total_amount), 0),
+            )
+            .join(SalesOrder, SalesOrder.customer_id == Customer.id)
+            .where(
+                SalesOrder.order_date >= start_dt,
+                SalesOrder.order_date < end_dt,
+                SalesOrder.status != "cancelled",
+            ),
         )
         .group_by(Customer.id, Customer.name)
         .order_by(func.sum(SalesOrder.total_amount).desc())
     ).all()
 
     by_product = db.execute(
-        select(
-            Product.id,
-            Product.name,
-            Product.sku,
-            Product.unit,
-            func.coalesce(func.sum(SalesOrderItem.quantity), 0),
-            func.coalesce(func.sum(SalesOrderItem.amount), 0),
-            func.coalesce(func.sum(SalesOrderItem.quantity * Product.cost_price), 0),
-        )
-        .join(SalesOrderItem, SalesOrderItem.product_id == Product.id)
-        .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
-        .where(
-            SalesOrder.order_date >= start_dt,
-            SalesOrder.order_date < end_dt,
-            SalesOrder.status != "cancelled",
+        _scope_sales(
+            db,
+            user,
+            select(
+                Product.id,
+                Product.name,
+                Product.sku,
+                Product.unit,
+                func.coalesce(func.sum(SalesOrderItem.quantity), 0),
+                func.coalesce(func.sum(SalesOrderItem.amount), 0),
+                func.coalesce(func.sum(SalesOrderItem.quantity * Product.cost_price), 0),
+            )
+            .join(SalesOrderItem, SalesOrderItem.product_id == Product.id)
+            .join(SalesOrder, SalesOrder.id == SalesOrderItem.order_id)
+            .where(
+                SalesOrder.order_date >= start_dt,
+                SalesOrder.order_date < end_dt,
+                SalesOrder.status != "cancelled",
+            ),
         )
         .group_by(Product.id, Product.name, Product.sku, Product.unit)
         .order_by(func.sum(SalesOrderItem.amount).desc())
@@ -206,42 +261,50 @@ def purchase_report(
     start: str = Query(""),
     end: str = Query(""),
     db: Session = Depends(get_db),
-    _: User = Depends(require_perm("report:view")),
+    user: User = Depends(require_perm("report:view")),
 ):
     start_dt, end_dt, start_s, end_s = _range(start, end)
 
     by_supplier = db.execute(
-        select(
-            Supplier.id,
-            Supplier.name,
-            func.count(PurchaseOrder.id),
-            func.coalesce(func.sum(PurchaseOrder.total_amount), 0),
-        )
-        .join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id)
-        .where(
-            PurchaseOrder.order_date >= start_dt,
-            PurchaseOrder.order_date < end_dt,
-            PurchaseOrder.status != "cancelled",
+        _scope_purchase(
+            db,
+            user,
+            select(
+                Supplier.id,
+                Supplier.name,
+                func.count(PurchaseOrder.id),
+                func.coalesce(func.sum(PurchaseOrder.total_amount), 0),
+            )
+            .join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id)
+            .where(
+                PurchaseOrder.order_date >= start_dt,
+                PurchaseOrder.order_date < end_dt,
+                PurchaseOrder.status != "cancelled",
+            ),
         )
         .group_by(Supplier.id, Supplier.name)
         .order_by(func.sum(PurchaseOrder.total_amount).desc())
     ).all()
 
     by_product = db.execute(
-        select(
-            Product.id,
-            Product.name,
-            Product.sku,
-            Product.unit,
-            func.coalesce(func.sum(PurchaseOrderItem.quantity), 0),
-            func.coalesce(func.sum(PurchaseOrderItem.amount), 0),
-        )
-        .join(PurchaseOrderItem, PurchaseOrderItem.product_id == Product.id)
-        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.order_id)
-        .where(
-            PurchaseOrder.order_date >= start_dt,
-            PurchaseOrder.order_date < end_dt,
-            PurchaseOrder.status != "cancelled",
+        _scope_purchase(
+            db,
+            user,
+            select(
+                Product.id,
+                Product.name,
+                Product.sku,
+                Product.unit,
+                func.coalesce(func.sum(PurchaseOrderItem.quantity), 0),
+                func.coalesce(func.sum(PurchaseOrderItem.amount), 0),
+            )
+            .join(PurchaseOrderItem, PurchaseOrderItem.product_id == Product.id)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.order_id)
+            .where(
+                PurchaseOrder.order_date >= start_dt,
+                PurchaseOrder.order_date < end_dt,
+                PurchaseOrder.status != "cancelled",
+            ),
         )
         .group_by(Product.id, Product.name, Product.sku, Product.unit)
         .order_by(func.sum(PurchaseOrderItem.amount).desc())
@@ -272,14 +335,16 @@ def production_report(
     start: str = Query(""),
     end: str = Query(""),
     db: Session = Depends(get_db),
-    _: User = Depends(require_perm("report:view")),
+    user: User = Depends(require_perm("report:view")),
 ):
     start_dt, end_dt, start_s, end_s = _range(start, end)
-    orders = db.scalars(
-        select(ProductionOrder)
-        .where(ProductionOrder.created_at >= start_dt, ProductionOrder.created_at < end_dt)
-        .order_by(ProductionOrder.id.desc())
-    ).all()
+    stmt = select(ProductionOrder).where(
+        ProductionOrder.created_at >= start_dt, ProductionOrder.created_at < end_dt
+    )
+    owner = scope_owner(user)
+    if owner is not None:
+        stmt = stmt.where(ProductionOrder.created_by == owner)
+    orders = db.scalars(stmt.order_by(ProductionOrder.id.desc())).all()
     rows = [serialize_order(order) for order in orders]
     return {
         "range": {"start": start_s, "end": end_s},
