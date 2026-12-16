@@ -14,6 +14,8 @@ from .database import SessionLocal, backup_before_upgrade, ensure_schema
 from .scheduler import scheduler
 from .seed import seed
 from .services import gl as gl_service
+# 导入即注册 Session.before_flush：金额语义列写入前统一按分舍入（PR-15）
+from .services import money_guard  # noqa: F401
 from .services.field_registry import service as field_registry_service
 from .routers import (
     access,
@@ -42,6 +44,7 @@ from .routers import (
     dynamic_view,
     field_registry,
     finance,
+    finance_precision,
     inbox,
     inbounds,    inquiries,
     inventory,
@@ -179,6 +182,7 @@ app.include_router(document_center.router)
 app.include_router(document_links.router)
 app.include_router(uploads.router)
 app.include_router(receivables.router)
+app.include_router(finance_precision.router)
 app.include_router(payables.router)
 app.include_router(reconciliation.router)
 app.include_router(invoices.router)
