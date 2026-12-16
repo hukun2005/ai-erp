@@ -368,6 +368,21 @@ def _ensure_consistency_columns(conn, tables: Set[str]) -> None:
         )
 
 
+def _ensure_open_api_columns(conn, tables: Set[str]) -> None:
+    """开放 API 管理中心扩展列：有效期、IP 白名单、调用统计；老库只补列。"""
+    columns = _columns(conn, tables, "api_clients")
+    if not columns:
+        return
+    for name, ddl in (
+        ("expires_at", "DATETIME"),
+        ("ip_allowlist", "VARCHAR(300) DEFAULT ''"),
+        ("call_count", "INTEGER DEFAULT 0"),
+        ("error_count", "INTEGER DEFAULT 0"),
+    ):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE api_clients ADD COLUMN {name} {ddl}"))
+
+
 def _ensure_system_setting_columns(conn, tables: Set[str]) -> None:
     """系统设置新增策略列：老库升级只补列，默认 off 保持与旧版本一致的出库行为。"""
     columns = _columns(conn, tables, "system_settings")
@@ -525,6 +540,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_consistency_columns(conn, tables)
         _ensure_quality_columns(conn, tables)
         _ensure_system_setting_columns(conn, tables)
+        _ensure_open_api_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

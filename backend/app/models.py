@@ -4534,3 +4534,62 @@ class ApiClient(Base):
     last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    # ---- 11.1 API 管理中心：有效期 / IP 白名单 / 调用统计（老库由 ensure_schema 补列）----
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    ip_allowlist: Mapped[str] = mapped_column(String(300), default="")  # 逗号分隔，空=不限制
+    call_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ApiIdempotencyKey(Base):
+    """开放 API 写入幂等：同一客户端 + 同一幂等键只执行一次，返回首次结果。"""
+
+    __tablename__ = "api_idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("client_id", "idempotency_key", name="uq_api_idempotency"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("api_clients.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120), index=True)
+    method: Mapped[str] = mapped_column(String(10), default="POST")
+    path: Mapped[str] = mapped_column(String(200), default="")
+    status_code: Mapped[int] = mapped_column(Integer, default=200)
+    response_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class WebhookEndpoint(Base):
+    """Webhook 订阅端：按事件订阅，密钥用于 HMAC 签名。"""
+
+    __tablename__ = "webhook_endpoints"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    url: Mapped[str] = mapped_column(String(300))
+    secret: Mapped[str] = mapped_column(String(120), default="")
+    events: Mapped[str] = mapped_column(String(500), default="")  # 逗号分隔，* 表示全部
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class WebhookDelivery(Base):
+    """Webhook 投递记录：失败按指数退避重试，超过上限进入死信（status=dead）。"""
+
+    __tablename__ = "webhook_deliveries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    endpoint_id: Mapped[int] = mapped_column(ForeignKey("webhook_endpoints.id"), index=True)
+    event: Mapped[str] = mapped_column(String(60), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(160), default="", index=True)
+    payload: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    response_code: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)

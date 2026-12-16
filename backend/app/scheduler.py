@@ -188,6 +188,20 @@ def _consistency_scan(db) -> None:
     )
 
 
+def _webhook_retry(db) -> None:
+    """Webhook 失败重试：按退避时间推进，超过上限进死信，避免无限重试。"""
+    from .services import webhooks
+
+    result = webhooks.deliver_pending(db, limit=20)
+    if result["checked"]:
+        logger.info(
+            "Webhook 重试：检查 %d 条，成功 %d，失败 %d",
+            result["checked"],
+            result["success"],
+            result["failed"],
+        )
+
+
 def build_scheduler() -> Scheduler:
     """装配默认任务；周期都来自配置，部署时可改 .env 调整。"""
     scheduler = Scheduler()
@@ -195,6 +209,7 @@ def build_scheduler() -> Scheduler:
     scheduler.every("效期定时巡检", settings.EXPIRY_SCAN_MINUTES, _expiry_alert_scan)
     scheduler.every("自动化规则求值", settings.AUTOMATION_INTERVAL_MINUTES, _automation_scan)
     scheduler.every("审批超时巡检", max(settings.APPROVAL_SLA_SCAN_MINUTES, 5), _approval_sla_scan)
+    scheduler.every("Webhook 投递重试", 1, _webhook_retry)
     if settings.AUTONOMOUS_ENABLED:
         # 引擎按分钟巡检；租约与退避都在引擎内部按秒计算
         scheduler.every(

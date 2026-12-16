@@ -22,6 +22,7 @@ from ..models import Customer, DocumentEvent, Payment, SalesOrder, StatementSnap
 from ..schemas import PaymentCreate, PaymentMatchRequest, StatementCreate
 from ..services import approval_flow, approvals, receivables, reconciliation
 from ..services import document_link as link_service
+from ..services import webhooks
 from ..services.importer import XLSX_MEDIA_TYPE
 
 router = APIRouter(prefix="/api", tags=["应收与对账"])
@@ -179,6 +180,18 @@ def create_payment(
         resource=f"收款单 {payment.payment_no}",
         detail=f"客户 {customer.name}，金额 {payment.amount:,.2f}，核销 {len(payment.allocations)} 单",
         request=request,
+    )
+    webhooks.emit(
+        db,
+        "payment.received",
+        {
+            "id": payment.id,
+            "payment_no": payment.payment_no,
+            "customer_name": customer.name,
+            "amount": payment.amount,
+            "status": payment.status,
+        },
+        dedupe_key=f"payment:{payment.id}:received",
     )
     return _payment_payload(payment)
 
