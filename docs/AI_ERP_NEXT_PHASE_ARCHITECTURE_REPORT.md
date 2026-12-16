@@ -11,7 +11,7 @@
 - 基线 `main`：`1168d2a`（Merge PR #80）。
 - PR #84/#85 仍为 OPEN、MERGEABLE，base 均为 `1168d2a`。
 - 原有开放 PR #81/#82/#83 未修改。
-- 本轮新增 PR #86–#91，全部基于 `main`，保持 OPEN。
+- 本轮新增 PR #86–#93，全部基于 `main`，保持 OPEN。
 - 本轮未执行任何生产数据迁移或数据库结构变更。
 
 ## 2. PR #84 / #85 审查结论
@@ -42,6 +42,8 @@
 | [#89](https://github.com/hukun2005/ai-erp/pull/89) | 财务金额字段审计 | OPEN | 全绿 |
 | [#90](https://github.com/hukun2005/ai-erp/pull/90) | AI 工具风险/审批元数据与自动执行保护 | OPEN | 全绿 |
 | [#91](https://github.com/hukun2005/ai-erp/pull/91) | 企业级规模并发基准、连接池、经营概览热点 | OPEN | 后端/E2E/构建通过；Python 3.8 关键路径本报告生成时仍待完成 |
+| [#92](https://github.com/hukun2005/ai-erp/pull/92) | 下一阶段架构与稳定性验收报告（阶段版） | OPEN | 后端/E2E 已通过；Python 3.8 待完成 |
+| [#93](https://github.com/hukun2005/ai-erp/pull/93) | 权限矩阵审计兼容 FastAPI 延迟包装路由 | OPEN | CI 运行中 |
 
 ## 4. 生产 API 统一情况
 
@@ -130,9 +132,10 @@
 
 已有权限矩阵测试、数据范围测试、AI 工具权限/数据隔离测试；本轮复跑：
 
-- `test_data_permission.py`、`test_permission_security.py`、`test_pr11_ai_scope.py` 等 33 项通过。
-- `test_pr09_permission_matrix.py` 本地复跑失败：本地 FastAPI 为 `0.165.0`，路由以 `_IncludedRouter` 懒加载，测试扫描 `app.routes` 时看不到内部路由，导致白名单误判为 stale；项目锁定依赖为 FastAPI `0.115.4`，CI 使用锁定版本通过。
-- 该失败不能据此认定为业务权限漏洞，但说明开发环境版本漂移会让审计脚本失效，需要后续独立 PR 做 FastAPI 版本兼容。
+- `test_data_permission.py`、`test_permission_security.py`、`test_pr11_ai_scope.py`、`test_pr09_permission_matrix.py` 合计 **34 passed**。
+- 本地 FastAPI `0.165.0` 下，路由以 `_IncludedRouter` 懒加载，原审计脚本扫描 `app.routes` 时看不到内部路由，白名单被误判为 stale；项目锁定依赖为 FastAPI `0.115.4`，CI 使用锁定版本通过。
+- PR #93 已让审计脚本递归遍历 `original_router.routes`，同时兼容 0.115.4 与 0.165.0；本地权限矩阵现已通过。
+- 该问题属于测试工具版本兼容，不是业务权限漏洞。
 
 未完成：
 
@@ -209,6 +212,8 @@
 - PR #89：https://github.com/hukun2005/ai-erp/pull/89
 - PR #90：https://github.com/hukun2005/ai-erp/pull/90
 - PR #91：https://github.com/hukun2005/ai-erp/pull/91
+- PR #92：https://github.com/hukun2005/ai-erp/pull/92
+- PR #93：https://github.com/hukun2005/ai-erp/pull/93
 
 ## 17. CI 结果
 
@@ -222,6 +227,8 @@
 | #89 | 49813960796 | 全绿 |
 | #90 | 49815505984 | 全绿 |
 | #91 | 49840515120 | 后端、E2E、构建通过；Python 3.8 关键路径待完成 |
+| #92 | 49846239124 | 后端/E2E 已通过；Python 3.8 待完成 |
+| #93 | 49847643920 | 运行中 |
 
 ## 18. 尚未解决的问题
 
