@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from app.models import User
+from app.nav import catalog, menu_for
 
 
 def _headers(token):
@@ -49,7 +50,7 @@ def test_role_templates_are_editable_and_revocation_is_immediate(api):
 
     menus = client.get("/api/auth/menus", headers=_headers(api.sales_token)).json()
     page_names = {page["name"] for group in menus["menu"] for page in group["pages"]}
-    assert "sales-orders" not in page_names
+    assert "sales-center" not in page_names
     assert "dashboard" in page_names
 
 
@@ -64,11 +65,72 @@ def test_menu_is_returned_by_backend_per_role(api):
     assert "财务管理" not in sales_groups
     assert "系统设置" not in sales_groups
     sales_pages = {page["name"] for group in sales["menu"] for page in group["pages"]}
-    assert "sales-orders" in sales_pages
+    assert "sales-center" in sales_pages
 
     # 未授权用户直接调用管理接口必须被服务端拒绝
     assert client.get("/api/access/roles", headers=_headers(api.sales_token)).status_code == 403
     assert client.get("/api/access/users/1", headers=_headers(api.sales_token)).status_code == 403
+
+
+def test_consolidated_centers_keep_single_nav_entry_and_actions():
+    """业务中心只保留一个入口；原页面行动权限仍挂在中心上。"""
+    centers = {
+        "sales-center",
+        "purchase-center",
+        "partner-center",
+        "inventory-center",
+        "warehouse-center",
+        "bom-center",
+        "production-center",
+        "finance-center",
+        "ai-hub",
+    }
+    perms = {
+        "quote:view", "sales:view", "outbound:view", "return:view",
+        "requisition:view", "purchase:view", "inbound:view",
+        "customer:view", "supplier:view", "inventory:view",
+        "transfer:view", "stocktake:view", "warehouse:manage",
+        "bom:view", "production:view", "finance:view",
+        "payable:view", "invoice:view", "ledger:view", "bank:view",
+        "ai:insight", "ai:assist", "autonomous:view",
+        "ai:model:view", "dashboard:view", "automation:view", "document:view",
+    }
+    groups = menu_for(lambda perm: perm in perms)
+    pages = {page["name"]: page for group in groups for page in group["pages"]}
+
+    assert centers <= set(pages)
+    for old in (
+        "quotations", "sales-orders", "returns", "customers", "suppliers",
+        "requisitions", "inquiries", "purchase-orders", "purchase-settlement",
+        "inventory", "pro-inventory", "alert-logs", "batch-trace",
+        "inbounds", "outbounds", "transfers", "stock-adjustments", "stocktakes",
+        "warehouses", "boms", "bom-workspace", "production",
+        "finance", "receivables", "payables", "reconciliation", "invoices",
+        "three-way-match", "ledger", "tax-report", "bank-reconciliation",
+        "document-import", "ai-center", "ai-models", "ai-work-center",
+        "ai", "risk-radar", "automations",
+    ):
+        assert old not in pages
+
+    assert "inventory:adjust" in {a["permission"] for a in pages["inventory-center"]["actions"]}
+    assert "bom:manage" in {a["permission"] for a in pages["bom-center"]["actions"]}
+    assert "production:issue" in {a["permission"] for a in pages["production-center"]["actions"]}
+    assert "sales:manage" in {a["permission"] for a in pages["sales-center"]["actions"]}
+    assert "purchase:receive" in {a["permission"] for a in pages["purchase-center"]["actions"]}
+    assert "finance:manage" in {a["permission"] for a in pages["finance-center"]["actions"]}
+    assert "customer:manage" in {a["permission"] for a in pages["partner-center"]["actions"]}
+    assert "warehouse:manage" in {a["permission"] for a in pages["warehouse-center"]["actions"]}
+
+    # 只有库存查看权限的角色仍看不到 BOM / 生产中心
+    inventory_only = menu_for(lambda perm: perm == "inventory:view")
+    inventory_pages = {page["name"] for group in inventory_only for page in group["pages"]}
+    assert "inventory-center" in inventory_pages
+    assert "bom-center" not in inventory_pages
+    assert "production-center" not in inventory_pages
+
+    catalog_pages = {page["name"] for group in catalog() for page in group["pages"]}
+    assert {"inventory-center", "bom-center", "finance-center", "ai-hub"} <= catalog_pages
+    assert "inventory" not in catalog_pages
 
 
 def test_user_level_grants_and_temporary_expiry(api):
@@ -112,9 +174,9 @@ def test_multi_role_binding_extends_navigation(api):
     assert "inbound:view" in data["permissions"]
     menus = client.get("/api/auth/menus", headers=_headers(api.sales_token)).json()
     pages = {page["name"] for group in menus["menu"] for page in group["pages"]}
-    assert "inbounds" in pages
+    assert "warehouse-center" in pages
     # 主角色仍保留销售职责
-    assert "sales-orders" in pages
+    assert "sales-center" in pages
 
 
 def test_admin_role_cannot_lock_itself_out(api):

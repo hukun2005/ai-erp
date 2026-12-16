@@ -34,7 +34,7 @@ test('登录后可以进入经营驾驶舱，现金流分层与情景可见', as
   await page.goto('/#/decision-center')
 
   await expect(page.getByRole('heading', { name: '经营驾驶舱' })).toBeVisible()
-  await expect(page.getByText('现金流预测')).toBeVisible()
+  await expect(page.locator('.card-title').filter({ hasText: '现金流预测' }).first()).toBeVisible()
   // A/B/C 三层资金必须显式区分
   await expect(page.getByText('确定性资金', { exact: true })).toBeVisible()
   await expect(page.getByText('概率性资金', { exact: true })).toBeVisible()
@@ -59,7 +59,7 @@ test('页面金额与接口真实数据一致，不同情景期末资金不同',
   const data = await cashflow.json()
 
   await page.goto('/#/decision-center')
-  await expect(page.getByText('现金流预测')).toBeVisible()
+  await expect(page.locator('.card-title').filter({ hasText: '现金流预测' }).first()).toBeVisible()
 
   // 当前资金 = A 类真实余额，页面必须与接口一致
   await expect(page.getByText(money(data.opening_balance)).first()).toBeVisible()
