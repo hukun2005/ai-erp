@@ -6,10 +6,10 @@ import math
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
@@ -34,12 +34,23 @@ from ..schemas import (
 )
 from ..services import document_link as link_service
 from ..services import bom_stock as bom_stock_service
+from ..services.production_center.queries import list_orders_page, load_order
 from ..services.product_type import ensure_product_type
 from ..services import quality as quality_service
 from ..services.stock import apply_stock_change, default_warehouse
 from ..utils import gen_order_no
 
-router = APIRouter(prefix="/api/production-orders", tags=["生产订单"])
+
+def _mark_legacy_api(response: Response) -> None:
+    """旧生产接口保留兼容，但响应明确指向统一生产协同中心。"""
+    response.headers["X-AI-ERP-Deprecated"] = "production-orders; use /api/production-center/orders"
+
+
+router = APIRouter(
+    prefix="/api/production-orders",
+    tags=["生产订单"],
+    dependencies=[Depends(_mark_legacy_api)],
+)
 
 DEFAULT_PROCESSES = ["备料", "加工", "装配", "检验", "包装"]
 
@@ -126,10 +137,7 @@ def serialize_order(order: ProductionOrder) -> dict:
 
 
 def _get(db: Session, order_id: int) -> ProductionOrder:
-    order = db.get(ProductionOrder, order_id)
-    if not order:
-        raise HTTPException(status_code=404, detail="生产订单不存在")
-    return order
+    return load_order(db, order_id, legacy=True)
 
 
 def _active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
@@ -159,29 +167,14 @@ def list_orders(
     db: Session = Depends(get_db),
     _: User = Depends(require_perm("production:view")),
 ):
-    stmt = (
-        select(ProductionOrder)
-        .options(
-            selectinload(ProductionOrder.product),
-            selectinload(ProductionOrder.bom),
-            selectinload(ProductionOrder.warehouse),
-            selectinload(ProductionOrder.materials).selectinload(ProductionMaterial.product),
-            selectinload(ProductionOrder.processes),
-            selectinload(ProductionOrder.expenses),
-        )
-        .join(Product, Product.id == ProductionOrder.product_id)
+    total, rows = list_orders_page(
+        db,
+        keyword=keyword,
+        status=status,
+        page=page,
+        page_size=page_size,
+        legacy=True,
     )
-    if keyword:
-        like = f"%{keyword}%"
-        stmt = stmt.where(or_(ProductionOrder.order_no.like(like), Product.name.like(like)))
-    if status:
-        stmt = stmt.where(ProductionOrder.status == status)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(
-        stmt.order_by(ProductionOrder.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
     return {"total": total, "items": [serialize_order(row) for row in rows]}
 
 

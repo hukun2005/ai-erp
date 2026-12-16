@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
@@ -73,6 +73,7 @@ from ..services.production_center.common import (
     get_settings,
     settings_payload,
 )
+from ..services.production_center.queries import list_orders_page, load_order
 from ..services.production_center.serializers import (
     serialize_damage,
     serialize_order,
@@ -84,21 +85,7 @@ router = APIRouter(prefix="/api/production-center", tags=["智能生产协同中
 
 
 def _order(db: Session, order_id: int) -> ProductionOrder:
-    order = db.scalar(
-        select(ProductionOrder)
-        .options(
-            selectinload(ProductionOrder.product),
-            selectinload(ProductionOrder.line),
-            selectinload(ProductionOrder.bom),
-            selectinload(ProductionOrder.warehouse),
-            selectinload(ProductionOrder.materials),
-            selectinload(ProductionOrder.expenses),
-        )
-        .where(ProductionOrder.id == order_id)
-    )
-    if not order:
-        raise HTTPException(status_code=404, detail="生产工单不存在")
-    return order
+    return load_order(db, order_id, legacy=False)
 
 
 def _audit(request: Optional[Request], user: User, action: str, resource: str, detail: str = "") -> None:
@@ -324,30 +311,15 @@ def list_orders(
     db: Session = Depends(get_db),
     _: User = Depends(require_perm("production:view")),
 ):
-    stmt = (
-        select(ProductionOrder)
-        .options(
-            selectinload(ProductionOrder.product),
-            selectinload(ProductionOrder.line),
-            selectinload(ProductionOrder.bom),
-            selectinload(ProductionOrder.warehouse),
-            selectinload(ProductionOrder.materials),
-        )
-        .join(Product, Product.id == ProductionOrder.product_id)
+    total, rows = list_orders_page(
+        db,
+        keyword=keyword,
+        status=status,
+        line_id=line_id,
+        page=page,
+        page_size=page_size,
+        legacy=False,
     )
-    if keyword:
-        like = f"%{keyword}%"
-        stmt = stmt.where(or_(ProductionOrder.order_no.like(like), Product.name.like(like)))
-    if status:
-        stmt = stmt.where(ProductionOrder.status == status)
-    if line_id:
-        stmt = stmt.where(ProductionOrder.line_id == line_id)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(
-        stmt.order_by(ProductionOrder.priority.desc(), ProductionOrder.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
     return {"total": total, "items": [serialize_order(row) for row in rows]}
 
 
