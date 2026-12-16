@@ -203,6 +203,11 @@ def mark_step(
         raise HTTPException(status_code=404, detail=f"不存在的初始化步骤：{key}")
     if status not in ("done", "skipped", "pending"):
         raise HTTPException(status_code=400, detail="状态只能是 done / skipped / pending")
+    if status == "skipped" and (key in ACTIVATION_REQUIRED or key == "activate"):
+        raise HTTPException(
+            status_code=400,
+            detail="期初库存、期初应收、期初应付和正式启用不能跳过，必须完成或人工确认",
+        )
     if key == "activate" and status == "done":
         payload = status_payload(db, tenant)
         if payload["activation_blockers"]:

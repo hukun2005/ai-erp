@@ -61,6 +61,18 @@ def test_activation_blocked_until_opening_confirmed(api):
     assert activated.json()["activation_blockers"] == []
 
 
+def test_activation_required_steps_cannot_be_skipped(api):
+    """期初数据与正式启用属于必填步骤，不能被“跳过”绕过启用门禁。"""
+    for key in ("opening_stock", "opening_receivable", "opening_payable", "activate"):
+        resp = _mark(api, key, "skipped")
+        assert resp.status_code == 400, resp.text
+        assert "不能跳过" in resp.json()["detail"]
+
+    # 非强制的可选步骤仍允许跳过和恢复
+    assert _mark(api, "currency", "skipped").status_code == 200
+    assert _mark(api, "currency", "pending").status_code == 200
+
+
 def test_write_requires_manage_permission(api):
     resp = _mark(api, "currency", "done", token=api.sales_token)
     assert resp.status_code == 403
