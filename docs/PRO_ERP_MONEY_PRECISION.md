@@ -12,9 +12,10 @@
 
 | 指标 | 实测 |
 |---|---|
-| 金额语义列 | **113**（58 张表） |
+| 金额语义列 | **110**（56 张表；另 3 列按 §2 例外规则不做分位舍入） |
 | 推导规则 | 列名命中 `amount/price/cost/debit/credit/profit/revenue/expense/value` |
 | 排除规则 | 命中 `rate/ratio/qty/quantity/percent/confidence/score/efficiency/factor/multiplier/hours/minutes/seconds/count/speed/capacity/batch/level/predicted/range/measure/timeout/aql/yield/usage` |
+| 例外列 | `ai_usage_records.cost`、`ai_model_configs.input_price_per_1k`、`ai_model_configs.output_price_per_1k`（AI 按 token 计费，单次成本常小于 1 分，按分舍入会归零） |
 | 实现 | `services/money_guard.money_columns()`（随模型自动更新，无需人工白名单） |
 
 覆盖的核心表：`sales_orders`、`purchase_orders`、`sales_order_items`、`purchase_order_items`、`inbound_orders/items`、`outbound_orders/items`、`payments`、`supplier_payments`、`payment_allocations`、`invoices`、`voucher_lines`、`vouchers`、`opening_balances`、`statement_snapshots`、`supplier_statements`、`production_cost_*`、`boms`、`products`、`stock_balances`。
@@ -47,7 +48,7 @@
 
 | 用例 | 结论 |
 |---|---|
-| `test_money_columns_registry_covers_amounts_not_rates` | 113 列被识别；`total_amount/unit_price/cost_price` 在册；`tax_rate/stock_qty/loss_rate` 不在册 |
+| `test_money_columns_registry_covers_amounts_not_rates` | 110 列被识别；`total_amount/unit_price/cost_price` 在册；`tax_rate/stock_qty/loss_rate` 不在册；AI 计费 3 列按例外排除 |
 | `test_quantize_money_rounds_half_up` | 12.3456→12.35，0.005→0.01，-0.005→-0.01，None 原样 |
 | `test_orm_write_rounds_money_to_cent` | 商品 12.3456/0.005、订单 1005.005 落库后分别为 12.35/0.01/1005.01 |
 | `test_audit_detects_and_normalizes_legacy_drift` | 绕过 ORM 写入 15.678 → 体检 `normalized=false` 且命中 `products.cost_price`；dry-run 不改数据；`confirm` 后变 15.68 且体检转 `normalized=true` |
@@ -67,16 +68,14 @@
 | 4 | 历史数据规整需人工确认 | `normalize` 默认 dry-run，CI 不会自动改库 | 上线前由财务在预发库执行一次并留存报告 |
 | 5 | 税额计算的税率来源 | 订单/入库行税率分散在字段与 `tax` 模块 | 已在 `finance_calc.split_tax` 统一算法，税率来源统一属下一个 PR |
 
-## 6. 附录：113 个金额列清单
+## 6. 附录：110 个金额列清单
 
 按表列出（列名已排序）：
 
 | 表 | 金额列 |
 |---|---|
 | ai_budget_policies | daily_cost_limit, monthly_cost_limit |
-| ai_model_configs | input_price_per_1k, output_price_per_1k |
 | ai_task_routes | daily_cost_limit |
-| ai_usage_records | cost |
 | approval_rules | max_amount, min_amount |
 | approval_snapshots | amount |
 | bank_statement_matches | amount |

@@ -58,6 +58,14 @@ EXCLUDE_TOKENS = (
     "usage",
 )
 
+# 高精度金额例外：AI 计费按 token 单价折算，单次成本常小于 1 分（如 0.00012），
+# 按分舍入会直接归零，属于「精度不够」而不是「精度过高」，因此不做分位舍入。
+EXEMPT_COLUMNS = {
+    ("ai_usage_records", "cost"),
+    ("ai_model_configs", "input_price_per_1k"),
+    ("ai_model_configs", "output_price_per_1k"),
+}
+
 logger = logging.getLogger(__name__)
 
 _columns_cache: List[Tuple[str, str]] | None = None
@@ -79,8 +87,11 @@ def money_columns() -> List[Tuple[str, str]]:
     result: List[Tuple[str, str]] = []
     for table in models.Base.metadata.sorted_tables:
         for column in table.columns:
-            if isinstance(column.type, Float) and is_money_name(column.name):
-                result.append((table.name, column.name))
+            if not isinstance(column.type, Float) or not is_money_name(column.name):
+                continue
+            if (table.name, column.name) in EXEMPT_COLUMNS:
+                continue
+            result.append((table.name, column.name))
     _columns_cache = result
     return result
 
@@ -102,7 +113,13 @@ def _money_attrs(obj) -> List[str]:
     cached = _mapper_cache.get(key)
     if cached is None:
         table = mapper.local_table
-        cached = [column.key for column in table.columns if isinstance(column.type, Float) and is_money_name(column.name)]
+        cached = [
+            column.key
+            for column in table.columns
+            if isinstance(column.type, Float)
+            and is_money_name(column.name)
+            and (table.name, column.name) not in EXEMPT_COLUMNS
+        ]
         _mapper_cache[key] = cached
     return cached
 

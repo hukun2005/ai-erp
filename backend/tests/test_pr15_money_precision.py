@@ -19,6 +19,9 @@ def test_money_columns_registry_covers_amounts_not_rates():
     # 税率、数量、比率不是金额，不能被舍入
     assert ("sales_orders", "tax_rate") not in pairs
     assert ("products", "stock_qty") not in pairs
+    # AI 计费按 token 单价折算，单次成本常小于 1 分，不做分位舍入
+    assert ("ai_usage_records", "cost") not in pairs
+    assert ("ai_model_configs", "input_price_per_1k") not in pairs
     assert not is_money_name("loss_rate")
     assert not is_money_name("quantity")
     assert is_money_name("total_amount")
