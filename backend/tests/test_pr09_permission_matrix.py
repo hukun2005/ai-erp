@@ -63,6 +63,8 @@ ALLOWLIST = {
     ("GET", "/api/open/v1/stock"): "开放 API：X-API-Key + stock:read scope + 进程内限流，见 services/open_api",
     ("GET", "/api/open/v1/orders/sales"): "开放 API：X-API-Key + orders:read scope + 只读，见 services/open_api",
     ("GET", "/api/open/v1/orders/purchase"): "开放 API：X-API-Key + orders:read scope + 只读，见 services/open_api",
+    ("POST", "/api/open/v1/orders/sales"): "开放 API：X-API-Key + orders:write scope + Idempotency-Key，只建草稿，见 services/open_api",
+    ("POST", "/api/open/v1/orders/purchase"): "开放 API：X-API-Key + orders:write scope + Idempotency-Key，只建草稿，见 services/open_api",
 }
 
 

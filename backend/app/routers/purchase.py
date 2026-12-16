@@ -19,6 +19,7 @@ from ..scoping import ensure_owner
 from ..services import alerts, approvals
 from ..services import approval_flow, matching, purchasing
 from ..services import field_guard
+from ..services import webhooks
 from ..services import data_scope as data_scope_service
 from ..services.docx_render import build_docx_download, build_purchase_document, money
 from ..services.product_type import ensure_product_type
@@ -270,6 +271,18 @@ def create_order(
         detail=f"供应商 {supplier.name}，金额 {order.total_amount:,.2f}",
         request=request,
     )
+    webhooks.emit(
+        db,
+        "purchase_order.created",
+        {
+            "id": order.id,
+            "order_no": order.order_no,
+            "supplier_name": supplier.name,
+            "status": order.status,
+            "total_amount": order.total_amount,
+        },
+        dedupe_key=f"purchase_order:{order.id}:created",
+    )
     return serialize_purchase_order(order)
 
 
@@ -496,6 +509,18 @@ def change_status(
         request=request,
     )
     data = serialize_purchase_order(order)
+    webhooks.emit(
+        db,
+        "purchase_order.status",
+        {
+            "id": order.id,
+            "order_no": order.order_no,
+            "action": action,
+            "status": order.status,
+            "total_amount": order.total_amount,
+        },
+        dedupe_key=f"purchase_order:{order.id}:{action}:{order.status}",
+    )
     if action == "cancel" and previous_status == "received":
         # 撤销入库导致库存减少，检查自动预警
         data["auto_alert"] = alerts.check_and_notify(

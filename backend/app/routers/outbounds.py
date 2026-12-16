@@ -20,6 +20,7 @@ from ..schemas import OutboundAction, OutboundCreate, OutboundUpdate
 from ..scoping import ensure_owner
 from ..services import approval_flow, approvals
 from ..services import outbound as outbound_service
+from ..services import webhooks
 
 router = APIRouter(prefix="/api/outbounds", tags=["销售出库"])
 
@@ -269,6 +270,18 @@ def change_status(
     )
     data = outbound_service.serialize(outbound)
     data["sales_progress"] = outbound_service.order_progress(db, outbound.sales_order)
+    if action == "ship":
+        webhooks.emit(
+            db,
+            "outbound.shipped",
+            {
+                "id": outbound.id,
+                "outbound_no": outbound.outbound_no,
+                "sales_order_id": outbound.sales_order_id,
+                "status": outbound.status,
+            },
+            dedupe_key=f"outbound:{outbound.id}:shipped",
+        )
     return data
 
 
