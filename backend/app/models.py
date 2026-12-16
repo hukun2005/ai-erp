@@ -2494,6 +2494,52 @@ class ProductionReport(Base):
     production: Mapped["ProductionOrder"] = relationship()
 
 
+class ProductionStepReport(Base):
+    """工序级执行记录：工艺路线的每一道工序独立派工、报工、质检与转序。
+
+    状态机：pending → started ⇄ paused → reported → inspected → transferred。
+    返工/报废数量单独累计，转序前必须让「不合格数量 = 返工 + 报废」，避免不良品直接流入下道工序。
+    """
+
+    __tablename__ = "production_step_reports"
+    __table_args__ = (
+        UniqueConstraint("production_id", "seq", name="uq_step_report_order_seq"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    production_id: Mapped[int] = mapped_column(ForeignKey("production_orders.id"), index=True)
+    route_version_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_route_versions.id"), nullable=True, default=None, index=True
+    )
+    route_version_no: Mapped[str] = mapped_column(String(20), default="")
+    seq: Mapped[int] = mapped_column(Integer, default=1)
+    step_name: Mapped[str] = mapped_column(String(80), default="")
+    equipment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("production_equipments.id"), nullable=True, default=None, index=True
+    )
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    planned_qty: Mapped[int] = mapped_column(Integer, default=0)
+    reported_qty: Mapped[int] = mapped_column(Integer, default=0)
+    qualified_qty: Mapped[int] = mapped_column(Integer, default=0)
+    unqualified_qty: Mapped[int] = mapped_column(Integer, default=0)
+    rework_qty: Mapped[int] = mapped_column(Integer, default=0)
+    scrap_qty: Mapped[int] = mapped_column(Integer, default=0)
+    std_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    actual_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    inspection_result: Mapped[str] = mapped_column(String(20), default="")  # pass/fail/waived
+    inspected_by: Mapped[str] = mapped_column(String(50), default="")
+    pause_reason: Mapped[str] = mapped_column(String(200), default="")
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    inspected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    transferred_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    remark: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
 class ProductionFinishedReceipt(Base):
     """生产入库记录：完工时良品入正常库存，不良品/返工品单独登记不入可售库存。"""
 
