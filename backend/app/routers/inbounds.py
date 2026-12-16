@@ -22,6 +22,7 @@ from ..services.docx_render import build_docx_download, build_inbound_document, 
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change
 from ..services import units as unit_service
+from ..services import webhooks
 from ..utils import gen_order_no, photo_pages
 from .vision import recognize_uploaded
 
@@ -497,6 +498,18 @@ def change_status(
         detail=f"{'确认入库' if payload.action == 'confirm' else '取消入库单'} {row.inbound_no}",
         request=request,
     )
+    if payload.action == "confirm":
+        webhooks.emit(
+            db,
+            "inbound.confirmed",
+            {
+                "id": row.id,
+                "inbound_no": row.inbound_no,
+                "warehouse_id": row.warehouse_id,
+                "total_amount": row.total_amount,
+            },
+            dedupe_key=f"inbound:{row.id}:confirmed",
+        )
     return data
 
 

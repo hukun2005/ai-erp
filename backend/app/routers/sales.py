@@ -22,6 +22,7 @@ from ..services import approval_flow, credit_policy
 from ..services import data_scope as data_scope_service
 from ..services import finance_calc
 from ..services import field_guard
+from ..services import webhooks
 from ..services import outbound as outbound_service
 from ..services import reservation
 from ..services import sales_orders as sales_service
@@ -258,6 +259,18 @@ def create_order(
         detail=f"客户 {customer.name if customer else ''}，金额 {order.total_amount:,.2f}",
         request=request,
     )
+    webhooks.emit(
+        db,
+        "sales_order.created",
+        {
+            "id": order.id,
+            "order_no": order.order_no,
+            "customer_name": customer.name if customer else "",
+            "status": order.status,
+            "total_amount": order.total_amount,
+        },
+        dedupe_key=f"sales_order:{order.id}:created",
+    )
     return serialize_sales_order(order)
 
 
@@ -402,6 +415,18 @@ def change_status(
         request=request,
     )
     data = serialize_sales_order(order)
+    webhooks.emit(
+        db,
+        "sales_order.status",
+        {
+            "id": order.id,
+            "order_no": order.order_no,
+            "action": action,
+            "status": order.status,
+            "total_amount": order.total_amount,
+        },
+        dedupe_key=f"sales_order:{order.id}:{action}:{order.status}",
+    )
     if settings.SALES_SHIPPING_MODE == "outbound":
         data["shipment"] = outbound_service.order_progress(db, order)
     if warnings:
