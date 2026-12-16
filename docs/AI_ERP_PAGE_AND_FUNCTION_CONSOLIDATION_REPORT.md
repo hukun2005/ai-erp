@@ -1,7 +1,7 @@
 # AI-ERP 页面故障修复与全系统功能整合验收报告
 
 > 基线：最新 `main` `1168d2a`（2026-12-16）
-> 本次工作分支：`fix/setup-center-blank`（PR #84）、`feat/navigation-centers`（本 PR）
+> 本次工作分支：`fix/setup-center-blank`（PR #84）、`feat/navigation-centers`（PR #85）
 > 结论：企业初始化向导主体空白已定位并修复；业务导航中 9 类重复入口已合并为业务中心，旧地址保留 redirect 兼容。
 > 但**尚未达到任务书全部验收标准**：生产订单旧/新两套 API 服务仍未合并，AI 底层服务尚未统一，相关后端去重列入后续 PR；因此本专项不能标记为“全部完成”。
 
@@ -97,7 +97,7 @@ payload.value = (await setupApi.status()).data
 | 后端 `test_access_control.py` | 7 passed |
 | 后端 `test_pr17_setup_center.py` | 6 passed |
 | 前端 `npm run build` | 通过 |
-| Playwright 全量 E2E | 18 passed |
+| Playwright 全量 E2E（导航分支） | 15 passed；与 PR #84 合并后为 18 passed |
 | 导航整合 E2E：旧地址 redirect、内部标签、角色裁剪 | 2 passed |
 | 初始化向导 E2E：22 步、API 500、网络中断 | 3 passed |
 
@@ -115,7 +115,8 @@ payload.value = (await setupApi.status()).data
 
 | PR | 内容 | 状态 |
 |---|---|---|
-| #84 | 修复企业初始化向导主体空白 + 错误状态 + E2E | CI 进行中，未合并 |
-| 本 PR | 全系统导航中心整合、旧 URL 兼容、按权限裁剪标签、审计报告 | 新建，未合并 |
+| #84 | 修复企业初始化向导主体空白 + 错误状态 + E2E | CI 全绿（含 Python 3.8 关键路径），未合并 |
+| #85 | 全系统导航中心整合、旧 URL 兼容、按权限裁剪标签、审计报告 | 新建，未合并 |
 
 后续 PR 建议：PR-A 统一生产订单服务（保留扫码/费用迁移），PR-B 统一 AI 服务入口与任务调度，PR-C 把剩余报表/决策/链路看板按业务中心补齐标签。
+
