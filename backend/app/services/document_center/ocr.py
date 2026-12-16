@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 import httpx
 from PIL import Image, ImageOps, ImageStat
 
+from ...ai_models import router as ai_task_router
 from ...config import settings
 
 DATE_RE = re.compile(r"(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})")
@@ -231,8 +232,9 @@ def _office_text(data: bytes, source_format: str) -> str:
 
 
 def _vision_recognize(image: Image.Image) -> Tuple[str, List[dict], str]:
-    """调用兼容 OpenAI 的视觉端点；失败时抛异常由上层降级。"""
-    if not settings.VISION_API_KEY:
+    """优先走 AI 模型网关；没有可用网关模型时才回落到 .env 视觉通道。"""
+    use_router = ai_task_router.detached_available("ai.vision.ocr")
+    if not use_router and not settings.VISION_API_KEY:
         raise RuntimeError("未配置视觉识别模型")
     prompt = (
         "识别这张企业单据图片。只输出 JSON："
@@ -255,13 +257,19 @@ def _vision_recognize(image: Image.Image) -> Tuple[str, List[dict], str]:
         ],
         "temperature": 0.1,
     }
-    url = settings.VISION_BASE_URL.rstrip("/") + "/chat/completions"
-    with httpx.Client(timeout=settings.VISION_TIMEOUT_SECONDS) as client:
-        response = client.post(
-            url, headers={"Authorization": f"Bearer {settings.VISION_API_KEY}"}, json=payload
-        )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
+    if use_router:
+        data = ai_task_router.run_openai_payload_detached("ai.vision.ocr", payload)
+        if data is None:
+            raise RuntimeError("AI 模型调用失败，请在 AI 模型接入中心检查视觉模型与调用记录")
+    else:
+        url = settings.VISION_BASE_URL.rstrip("/") + "/chat/completions"
+        with httpx.Client(timeout=settings.VISION_TIMEOUT_SECONDS) as client:
+            response = client.post(
+                url, headers={"Authorization": f"Bearer {settings.VISION_API_KEY}"}, json=payload
+            )
+            response.raise_for_status()
+            data = response.json()
+    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
     content = content.strip().strip("`")
     if content.startswith("json"):
         content = content[4:].strip()
@@ -352,7 +360,7 @@ def recognize(data: bytes, filename: str, source_format: str) -> dict:
     if quality.get("low_contrast"):
         warnings.append("图片对比度偏低，建议重新扫描。")
 
-    if settings.VISION_API_KEY:
+    if settings.VISION_API_KEY or ai_task_router.detached_available("ai.vision.ocr"):
         try:
             text, fields, items = _vision_recognize(image)
             return {
