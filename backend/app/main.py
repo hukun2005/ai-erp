@@ -90,6 +90,7 @@ from .routers import (
     view_config,
     vision,
     warehouses,
+    wms,
     workflow,
 )
 
@@ -155,6 +156,7 @@ app.include_router(vision.router)
 app.include_router(partners.router)
 app.include_router(credit.router)
 app.include_router(inventory.router)
+app.include_router(wms.router)
 app.include_router(warehouses.router)
 app.include_router(consistency.router)
 app.include_router(open_api.router)

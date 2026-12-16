@@ -4594,6 +4594,66 @@ class WebhookEndpoint(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
+class WavePickTask(Base):
+    """波次拣货任务：把多张待发货出库单合并成一次拣货作业。
+
+    状态机：picking（拣货中）→ picked（拣货完成）→ verified（复核完成）→ posted（已出库）；
+    任意未出库状态可 cancelled。只有 posted 才真正扣减库存，且走统一库存服务，
+    因此重复提交不会重复扣减。
+    """
+
+    __tablename__ = "wave_pick_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wave_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="picking", index=True)
+    strategy: Mapped[str] = mapped_column(String(10), default="fefo")  # fefo / fifo / manual
+    source: Mapped[str] = mapped_column(String(20), default="outbound")  # outbound / manual
+    total_lines: Mapped[int] = mapped_column(Integer, default=0)
+    total_qty: Mapped[int] = mapped_column(Integer, default=0)
+    picked_qty: Mapped[int] = mapped_column(Integer, default=0)
+    verified_by: Mapped[str] = mapped_column(String(50), default="")
+    posted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    remark: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    lines: Mapped[List['WavePickLine']] = relationship(
+        cascade="all, delete-orphan", order_by="WavePickLine.id"
+    )
+    warehouse: Mapped[Warehouse] = relationship()
+
+
+class WavePickLine(Base):
+    """波次拣货明细：一个商品 + 一个指定批次一条，记录计划量、已拣量与已出库量。"""
+
+    __tablename__ = "wave_pick_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wave_id: Mapped[int] = mapped_column(ForeignKey("wave_pick_tasks.id"), index=True)
+    outbound_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("outbound_orders.id"), nullable=True, default=None, index=True
+    )
+    outbound_item_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("outbound_items.id"), nullable=True, default=None
+    )
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("storage_locations.id"), index=True)
+    batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    expiry_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    quantity: Mapped[int] = mapped_column(Integer, default=0)
+    picked_qty: Mapped[int] = mapped_column(Integer, default=0)
+    posted_qty: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/picked/posted
+    remark: Mapped[str] = mapped_column(String(200), default="")
+
+    product: Mapped[Product] = relationship()
+    location: Mapped[StorageLocation] = relationship()
+
+
 class WebhookDelivery(Base):
     """Webhook 投递记录：失败按指数退避重试，超过上限进入死信（status=dead）。"""
 
