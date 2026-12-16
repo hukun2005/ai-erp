@@ -294,6 +294,7 @@ NAV_GROUPS: List[dict] = [
             {"name": "backup", "title": "数据备份", "perm": "user:manage"},
             {"name": "feishu", "title": "飞书通知", "perm": "notify:manage"},
             {"name": "system-settings", "title": "系统设置", "perm": "notify:manage"},
+            {"name": "setup-center", "title": "企业初始化向导", "perm": "user:manage"},
         ],
     },
 ]

@@ -656,6 +656,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'setup-center',
+    name: 'setup-center',
+    component: () => import('../views/SetupCenter.vue'),
+    meta: {
+      title: '企业初始化向导',
+      icon: 'Guide',
+      perm: 'user:manage',
+      group: '系统设置',
+      desc: '22 步初始化进度、期初数据确认与正式启用门禁',
+    },
+  },
+  {
     path: 'approval-settings',
     name: 'approval-settings',
     component: () => import('../views/ApprovalSettings.vue'),

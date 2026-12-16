@@ -1051,8 +1051,7 @@ export const printCenterApi = {
 }
 
 
-/** 3.0 专业数据展示：库存行级明细、采购入库结算、流程总览、BOM 主从与基础资料 360 */
-export const proDataApi = {
+/** 3.0 专业数据展示：库存行级明细、采购入库结算、流程总览、BOM 主从与基础资料 360 */export const proDataApi = {
   inventoryLines: (params) => http.get('/pro-data/inventory-lines', { params }),
   exportInventoryLines: (params) =>
     http.get('/pro-data/inventory-lines/export', { params, responseType: 'blob' }),
@@ -1066,4 +1065,10 @@ export const proDataApi = {
   masterDataTree: () => http.get('/pro-data/master-data/tree'),
   masterDataItems: (params) => http.get('/pro-data/master-data/items', { params }),
   product360: (id) => http.get(`/pro-data/master-data/product/${id}`),
+}
+
+/** 企业初始化中心：22 步向导进度与人工确认 */
+export const setupApi = {
+  status: () => http.get('/setup/status'),
+  markStep: (key, data) => http.post(`/setup/steps/${key}`, data),
 }

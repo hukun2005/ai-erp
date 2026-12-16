@@ -380,6 +380,24 @@ class OpeningBalance(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
+class SetupStepProgress(Base):
+    """企业初始化向导的人工进度：只记录人工确认/跳过与备注。
+
+    自动判定来自真实业务数据，不落库；老库由 create_all 建表，无需补列。
+    """
+
+    __tablename__ = "setup_step_progress"
+    __table_args__ = (UniqueConstraint("tenant_id", "step_key", name="uq_setup_step"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    step_key: Mapped[str] = mapped_column(String(60), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="done")  # done / skipped / pending
+    note: Mapped[str] = mapped_column(String(200), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
 class AuditLog(Base):
     """权限审计日志：记录关键操作、登录事件与越权访问。"""
 

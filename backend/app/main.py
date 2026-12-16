@@ -75,6 +75,7 @@ from .routers import (
     sales,
     search,
     settings as settings_router,
+    setup_center,
     stocktakes,
     tax,
     template_bridge,
@@ -212,6 +213,7 @@ app.include_router(print_center.router)
 app.include_router(business_tags.router)
 app.include_router(template_bridge.router)
 app.include_router(settings_router.router)
+app.include_router(setup_center.router)
 app.include_router(backup.router)
 
 
