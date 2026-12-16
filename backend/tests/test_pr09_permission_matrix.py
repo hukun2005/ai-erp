@@ -59,11 +59,7 @@ ALLOWLIST = {
     ("GET", "/api/approvals/{order_type}/{order_id}/logs"): "登录态即可，审批日志随单据可见性",
     ("GET", "/api/approvals/{order_type}/{order_id}/snapshots"): "登录态即可，审批快照随单据可见性",
     ("GET", "/api/data-scope/effective"): "登录态即可，只返回本人有效数据范围",
-    # ---- 已知待收紧（登记为技术债，不允许静默存在）----
-    ("POST", "/api/doc-links"): "登录态即可：手工建立单据关联；后续需引入 document:manage 并按角色授权后再收紧",
-    ("POST", "/api/doc-links/sync"): "登录态即可：幂等补齐关联，同上待收紧",
-    ("POST", "/api/doc-links/{link_id}/reverse"): "登录态即可：撤销关联并留痕，同上待收紧",
-    # ---- 开放 API：API Key + scope 鉴权（不走登录态权限）----
+    # ---- 已知待收紧（登记为技术债，不允许静默存在）----    # ---- 开放 API：API Key + scope 鉴权（不走登录态权限）----
     ("GET", "/api/open/v1/stock"): "开放 API：X-API-Key + stock:read scope + 进程内限流，见 services/open_api",
     ("GET", "/api/open/v1/orders/sales"): "开放 API：X-API-Key + orders:read scope + 只读，见 services/open_api",
     ("GET", "/api/open/v1/orders/purchase"): "开放 API：X-API-Key + orders:read scope + 只读，见 services/open_api",

@@ -28,7 +28,20 @@ BASELINE_VIEW = {
     "salary": {"admin", "finance"},
 }
 
-MONEY_FIELDS = {"cost_price", "avg_cost", "purchase_price", "sale_price", "credit_limit"}
+MONEY_FIELDS = {
+    "cost_price",
+    "avg_cost",
+    "purchase_price",
+    "sale_price",
+    "credit_limit",
+    # 单据金额语义字段：脱敏为 0 保持数值类型稳定，前端据 price_masked 显示「无权限」
+    "total_amount",
+    "discount_amount",
+    "unit_price",
+    "amount",
+    "tax_amount",
+    "tax_price",
+}
 
 
 def _baseline_allow(role: str, field_key: str) -> bool:
@@ -93,6 +106,46 @@ def mask_dict(db: Session, user: User, module_key: str, payload: dict) -> dict:
     for field_key in list(payload.keys()):
         if field_key in BASELINE_VIEW and not can_view_field(db, user, module_key, field_key):
             payload[field_key] = mask_value(field_key, payload[field_key])
+    return payload
+
+
+# 单据价格基线：销售价只对销售/财务开放，采购价只对采购/财务开放。
+# 仓库、质量等只读角色可以看到单据本身（数量、状态），但不应看到价格与金额，
+# 否则可从「金额 ÷ 数量」反推成交价。
+ORDER_PRICE_BASELINE = {
+    "sales": {"admin", "sales", "finance"},
+    "purchase": {"admin", "purchaser", "finance"},
+}
+
+
+def can_view_order_price(db: Session, user: User, module_key: str) -> bool:
+    """单据成交价可见性：先过角色基线，再叠加字段权限配置（配置只能收紧）。"""
+    baseline = ORDER_PRICE_BASELINE.get(module_key, set())
+    if user.role not in baseline:
+        return False
+    row = _config_row(db, user, module_key, "unit_price")
+    return True if row is None else bool(row.can_view)
+
+
+def mask_order_prices(db: Session, user: User, module_key: str, payload: dict) -> dict:
+    """单据价格与金额脱敏；返回带 `price_masked` 标记的结构，前端据此显示「无权限」。
+
+    只脱敏金额语义字段，数量、状态、单号保持可见，避免把整张单据变成空壳。
+    """
+    if not isinstance(payload, dict) or "items" not in payload:
+        return payload
+    if can_view_order_price(db, user, module_key):
+        return payload
+    for field_key in ("total_amount", "discount_amount"):
+        if field_key in payload:
+            payload[field_key] = mask_value(field_key, payload[field_key])
+    for item in payload.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        for field_key in ("unit_price", "amount", "tax_amount", "tax_price"):
+            if field_key in item:
+                item[field_key] = mask_value(field_key, item[field_key])
+    payload["price_masked"] = True
     return payload
 
 

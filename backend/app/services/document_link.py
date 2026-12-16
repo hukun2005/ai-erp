@@ -1068,23 +1068,3 @@ def reconcile(db: Session, username: str = "系统补齐") -> dict:
             pass
     db.commit()
     return {"created": created}
-
-
-def user_can_manage_links(user: User) -> bool:
-
-    from ..permissions import has_permission
-
-    return any(
-        has_permission(user.role, perm)
-        for perm in (
-            "document:manage",
-            "purchase:manage",
-            "inventory:adjust",
-            "production:manage",
-        )
-    )
-
-
-def ensure_manage(user: User) -> None:
-    if not user_can_manage_links(user):
-        raise HTTPException(status_code=403, detail="当前角色无权维护单据关联")

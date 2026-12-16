@@ -18,6 +18,7 @@ from ..schemas import PurchaseOrderCreate, PurchaseOrderUpdate, StatusUpdate
 from ..scoping import ensure_owner
 from ..services import alerts, approvals
 from ..services import approval_flow, matching, purchasing
+from ..services import field_guard
 from ..services import data_scope as data_scope_service
 from ..services.docx_render import build_docx_download, build_purchase_document, money
 from ..services.product_type import ensure_product_type
@@ -120,7 +121,7 @@ def list_orders(
         "total": total,
         "amount_sum": round(float(amount_sum), 2),
         "sort_options": list_filters.options_payload(),
-        "items": [serialize_purchase_order(o) for o in rows],
+        "items": [field_guard.mask_order_prices(db, user, "purchase", serialize_purchase_order(o)) for o in rows],
     }
 
 
@@ -140,7 +141,9 @@ def get_order(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("purchase:view")),
 ):
-    return serialize_purchase_order(_get_order(db, order_id, user))
+    return field_guard.mask_order_prices(
+        db, user, "purchase", serialize_purchase_order(_get_order(db, order_id, user))
+    )
 
 
 def _purchase_docx_data(order: PurchaseOrder) -> Tuple[dict, List[dict]]:
