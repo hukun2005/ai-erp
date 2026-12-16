@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from ..audit import record
@@ -13,6 +13,7 @@ from ..database import get_db
 from ..deps import require_perm
 from ..models import User
 from ..services.print_center import service as print_service
+from ..services.print_center import upload as upload_service
 
 router = APIRouter(prefix="/api/print-center", tags=["打印配置中心"])
 
@@ -238,3 +239,84 @@ def history_detail(
         return print_service.history_detail(db, user, history_id)
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+# ---------------- 企业原有单据模板上传与解析（§10.1–§10.3）----------------
+
+
+@router.post("/template-uploads", summary="上传企业原有单据模板（docx/xlsx/pdf/图片）")
+async def upload_template(
+    request: Request,
+    file: UploadFile = File(...),
+    module_key: str = Form(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:print")),
+):
+    content = await file.read()
+    result = upload_service.create_upload(
+        db,
+        user,
+        module_key=module_key,
+        filename=file.filename or "",
+        content=content,
+    )
+    record(
+        username=user.username,
+        role=user.role,
+        action="上传打印模板",
+        resource=f"{module_key}:{file.filename}",
+        detail=f"识别字段 {len(result['parsed_labels'])} 个，自动映射 {len(result['mapping'])} 个",
+        request=request,
+    )
+    return result
+
+
+@router.get("/template-uploads", summary="模板上传记录列表")
+def list_uploads(
+    module_key: str = Query(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:print")),
+):
+    return {"items": upload_service.list_uploads(db, user, module_key)}
+
+
+@router.put("/template-uploads/{upload_id}/mapping", summary="手动调整模板字段映射")
+def update_upload_mapping(
+    upload_id: int,
+    payload: dict,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:print")),
+):
+    result = upload_service.update_mapping(db, user, upload_id, payload.get("mapping") or {})
+    record(
+        username=user.username,
+        role=user.role,
+        action="调整模板字段映射",
+        resource=f"模板上传 {upload_id}",
+        detail=f"映射字段 {len(result['mapping'])} 个",
+        request=request,
+    )
+    return result
+
+
+@router.post("/template-uploads/{upload_id}/apply", summary="按映射生成打印模板")
+def apply_upload_mapping(
+    upload_id: int,
+    payload: Optional[dict] = None,
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("view:print")),
+):
+    result = upload_service.apply_mapping(
+        db, user, upload_id, name=str((payload or {}).get("name") or "")
+    )
+    record(
+        username=user.username,
+        role=user.role,
+        action="生成上传模板",
+        resource=f"打印模板 {result.get('template_id')}",
+        detail=f"来源文件 {result['filename']}",
+        request=request,
+    )
+    return result
