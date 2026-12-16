@@ -356,3 +356,10 @@ def retry_delivery(
         request=request,
     )
     return webhook_service.serialize_delivery(delivery, db.get(WebhookEndpoint, delivery.endpoint_id))
+
+
+@router.get("/runtime", summary="开放 API 运行时状态（限流后端与投递队列）")
+def runtime_status(_user: User = Depends(require_perm("api:manage"))):
+    from ..services import rate_limit, webhook_queue
+
+    return {"rate_limit": rate_limit.describe(), "webhook_queue": webhook_queue.stats()}

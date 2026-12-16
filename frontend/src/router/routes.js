@@ -668,6 +668,18 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'open-api-center',
+    name: 'open-api-center',
+    component: () => import('../views/OpenApiCenter.vue'),
+    meta: {
+      title: '开放 API 中心',
+      icon: 'Link',
+      perm: 'api:manage',
+      group: '系统设置',
+      desc: 'API 密钥、Scope、限流与 Webhook 订阅投递',
+    },
+  },
+  {
     path: 'approval-settings',
     name: 'approval-settings',
     component: () => import('../views/ApprovalSettings.vue'),

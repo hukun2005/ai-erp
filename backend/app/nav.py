@@ -102,6 +102,7 @@ PERMISSION_LABELS: Dict[str, str] = {
     "quality:view": "查看质量",
     "quality:manage": "质量检验处理",
     "quality:approve": "质量审批/放行",
+    "api:manage": "开放 API 管理",
 }
 
 # 页面内操作权限：查看权限由页面 perm 控制，这里只列独立操作
@@ -295,6 +296,7 @@ NAV_GROUPS: List[dict] = [
             {"name": "feishu", "title": "飞书通知", "perm": "notify:manage"},
             {"name": "system-settings", "title": "系统设置", "perm": "notify:manage"},
             {"name": "setup-center", "title": "企业初始化向导", "perm": "user:manage"},
+            {"name": "open-api-center", "title": "开放 API 中心", "perm": "api:manage"},
         ],
     },
 ]
