@@ -16,6 +16,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...ai_models import legacy as ai_legacy
 from ...ai_models import router as ai_task_router
 from ...config import settings
 from ...models import DocumentImportMappingRule
@@ -154,16 +155,14 @@ def _llm_mapping(
             warnings.append("AI 字段映射调用失败，已使用本地规则映射")
             return {}
     else:
-        url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
         try:
-            with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
-                response = client.post(
-                    url,
-                    headers={"Authorization": "Bearer %s" % settings.LLM_API_KEY},
-                    json=payload,
-                )
-                response.raise_for_status()
-                data = response.json()
+            response = ai_legacy.post_chat(
+                payload,
+                name="llm",
+                client_factory=lambda timeout: httpx.Client(timeout=httpx.Timeout(timeout)),
+            )
+            response.raise_for_status()
+            data = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("字段映射大模型调用失败，使用本地规则：%s", exc)
             warnings.append("AI 字段映射暂不可用，已使用本地规则映射")

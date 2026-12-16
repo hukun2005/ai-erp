@@ -1,8 +1,8 @@
 # AI-ERP AI 基础设施审计（AI Gateway 阶段 1）
 
 > 基线：`main` `1168d2a`
-> 本轮范围：文档中心 OCR 接入统一 AI 模型网关；审计其余 AI 调用、工具、任务、日志路径。
-> 重要结论：模型中心、工具注册、自动任务引擎已经存在；本次只修复了 OCR 绕过模型中心的问题，**不是 AI 基础设施全部统一完成**。
+> 本轮范围：文档中心 OCR 接入统一 AI 模型网关；统一 `.env` 模型兼容通道；审计其余 AI 调用、工具、任务、日志路径。
+> 重要结论：模型中心、工具注册、自动任务引擎已经存在；本次修复 OCR 绕过模型中心并统一了 `.env` 兼容 HTTP 通道，**仍不是 AI 基础设施全部统一完成**。
 
 ## 1. 现有基础设施
 
@@ -59,17 +59,24 @@
 
 - `test_document_ocr_gateway.py` + `test_ocr_scenarios.py` + `test_document_import.py`：21 passed（129.58s）
 
+### 2.4 `.env` 兼容通道统一
+
+- 新增 `backend/app/ai_models/legacy.py`：集中读取 LLM/VISION Base URL、API Key、模型名和超时，统一构造 `/chat/completions` 请求。
+- `ai_service`、`doc_import/classifier`、`doc_import/mapping`、`services/vision`、`document_center/ocr` 的旧兼容分支全部改为调用该通道，不再各自读取 Base URL/Key 并拼接 HTTP 请求。
+- 视觉重试、失败提示和降级边界仍由调用方处理；本轮没有把旧兼容通道并入模型中心预算/主备策略。
+- 回归：`test_ai_legacy_gateway.py` + `test_ai_assistant.py` + `test_document_import.py` + `test_document_ocr_gateway.py` + `test_ocr_scenarios.py`：46 passed（191.30s）
+
 ## 3. 仍然存在的重复/缺口
 
-1. **`.env` 兼容通道仍分散**：`ai_service._post_chat`、`doc_import/classifier.py`、`doc_import/mapping.py`、`services/vision.py`、`document_center/ocr.py` 各自保留直接 HTTP 兼容分支；需继续收敛为统一网关的“环境兼容 Provider”。
+1. **`.env` 兼容通道已集中但仍独立**：HTTP/URL/Key 已统一到 `ai_models/legacy.py`，但它仍走 `.env` 的 LLM/VISION 两套配置，不进入模型中心的预算、能力检测和主备切换；后续需评估是否合并为环境兼容 Provider。
 2. **视觉调用入口仍有两套**：`services/vision.py` 与 `services/document_center/ocr.py` 各有不同解析逻辑；本次只保证 OCR 优先走网关，没有合并识别业务逻辑。
-3. **工具风险分级未实现**：`Tool` 目前有 `required_perm`、`read_only`，但没有统一的 `risk_level`、自动执行/审批策略、超时限制字段。现有工具均为只读/预览类，尚未出现绕过写操作，但后续加写工具前必须补齐。
+3. **工具风险分级**：已在独立 PR #90 中增加 `risk_level`、`requires_approval`、超时和审计规则元数据；尚未与 `AiActionLog` 的 L1/L2/L3 审批流程打通。
 4. **任务中心未全面审计**：`AutonomousTask` 已存在，仍需核对任务创建、取消、重试、失败恢复、并发防重、审批与所有 AI 场景的接入情况。
 5. **调用审计的用户归属**：文档中心 OCR 通过网关时未传 `user`，调用记录无法归属具体用户；应在后续改造中把当前用户传入识别调用链。
 6. **模型调用失败后的主备切换**：网关已有 fallback 机制，但 OCR/视觉模块只在“没有可用模型”时回退到旧 Key，不会在模型失败时再次直接重试旧 Key；这是为了避免重复识别，行为需在后续产品评审中确认。
 
 ## 4. 建议后续拆分
 
-- **PR-C2**：建立环境兼容 Provider，统一剩余 `.env` 直连通道，去掉各模块独立 HTTP/Key 读取。
+- **PR-C2**：评估将 `ai_models/legacy.py` 纳入模型中心统一配置/预算，并合并 vision 与 OCR 的视觉解析逻辑。
 - **PR-D1**：为 `Tool` 增加风险等级、是否需要审批、超时、审计规则，并增加写工具保护测试。
 - **PR-D2**：对 `AutonomousTask` 服务做任务状态、并发、失败恢复、审批、取消的完整审计与回归。

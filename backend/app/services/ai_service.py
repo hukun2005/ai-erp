@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from ..ai.tools import available_tools, execute
 from ..ai.tools.base import ToolContext, ToolResult
+from ..ai_models import legacy as ai_legacy
 from ..ai_models import router as ai_task_router
 from ..ai_models import service as ai_model_service
 from ..config import settings
@@ -646,13 +647,11 @@ def _post_chat(messages: List[dict], tools: List[dict], tool_choice: str = "auto
         payload["tools"] = tools
         payload["tool_choice"] = tool_choice
 
-    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
-    headers = {"Authorization": f"Bearer {settings.LLM_API_KEY}"}
     last_error: str = "未知错误"
     for attempt in range(2):
         started = time.perf_counter()
         try:
-            response = _client().post(url, headers=headers, json=payload)
+            response = ai_legacy.post_chat(payload, name="llm", client=_client())
             if response.status_code in (429, 502, 503, 504) and attempt == 0:
                 last_error = f"HTTP {response.status_code}"
                 time.sleep(0.8)

@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 import httpx
 from PIL import Image, ImageOps, ImageStat
 
+from ...ai_models import legacy as ai_legacy
 from ...ai_models import router as ai_task_router
 from ...config import settings
 
@@ -262,13 +263,13 @@ def _vision_recognize(image: Image.Image) -> Tuple[str, List[dict], str]:
         if data is None:
             raise RuntimeError("AI 模型调用失败，请在 AI 模型接入中心检查视觉模型与调用记录")
     else:
-        url = settings.VISION_BASE_URL.rstrip("/") + "/chat/completions"
-        with httpx.Client(timeout=settings.VISION_TIMEOUT_SECONDS) as client:
-            response = client.post(
-                url, headers={"Authorization": f"Bearer {settings.VISION_API_KEY}"}, json=payload
-            )
-            response.raise_for_status()
-            data = response.json()
+        response = ai_legacy.post_chat(
+            payload,
+            name="vision",
+            client_factory=lambda timeout: httpx.Client(timeout=timeout),
+        )
+        response.raise_for_status()
+        data = response.json()
     content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
     content = content.strip().strip("`")
     if content.startswith("json"):
