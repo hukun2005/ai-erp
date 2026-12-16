@@ -1,0 +1,211 @@
+{
+  "env": {
+    "python": "3.13.15",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "db": "sqlite",
+    "db_size_mb": 71.5
+  },
+  "profile": "full",
+  "dataset": {
+    "products": 10000,
+    "customers": 5000,
+    "suppliers": 5000,
+    "stock_balances": 100000,
+    "stock_logs": 100000,
+    "sales_orders": 20000,
+    "purchase_orders": 20000,
+    "production_orders": 10000,
+    "finance_records": 50000,
+    "sales_items": 40000,
+    "purchase_items": 40000,
+    "total_rows": 400000,
+    "build_seconds": 88.5,
+    "admin_id": 1,
+    "warehouse_id": 1,
+    "location_id": 1
+  },
+  "sequential": [
+    {
+      "path": "/api/products?page=1&page_size=50",
+      "status": 200,
+      "bytes": 27043,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 33.7,
+      "p95_ms": 137.7,
+      "p99_ms": 137.7,
+      "max_ms": 137.7
+    },
+    {
+      "path": "/api/sales-orders?page=1&page_size=50",
+      "status": 200,
+      "bytes": 53495,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 237.0,
+      "p95_ms": 461.4,
+      "p99_ms": 461.4,
+      "max_ms": 461.4
+    },
+    {
+      "path": "/api/purchase-orders?page=1&page_size=50",
+      "status": 200,
+      "bytes": 29503,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 186.1,
+      "p95_ms": 237.0,
+      "p99_ms": 237.0,
+      "max_ms": 237.0
+    },
+    {
+      "path": "/api/production-center/orders?page=1&page_size=50",
+      "status": 200,
+      "bytes": 41082,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 87.0,
+      "p95_ms": 374.4,
+      "p99_ms": 374.4,
+      "max_ms": 374.4
+    },
+    {
+      "path": "/api/invoices?page=1&page_size=50",
+      "status": 200,
+      "bytes": 21325,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 63.7,
+      "p95_ms": 424.0,
+      "p99_ms": 424.0,
+      "max_ms": 424.0
+    },
+    {
+      "path": "/api/inventory/stock?page=1&page_size=50",
+      "status": 200,
+      "bytes": 19833,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 41.4,
+      "p95_ms": 59.2,
+      "p99_ms": 59.2,
+      "max_ms": 59.2
+    },
+    {
+      "path": "/api/inventory/logs?page=1&page_size=50",
+      "status": 200,
+      "bytes": 22046,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 57.5,
+      "p95_ms": 71.2,
+      "p99_ms": 71.2,
+      "max_ms": 71.2
+    },
+    {
+      "path": "/api/decision/overview?range=30d",
+      "status": 200,
+      "bytes": 8235,
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 13634.6,
+      "p95_ms": 14036.8,
+      "p99_ms": 14036.8,
+      "max_ms": 14036.8
+    }
+  ],
+  "concurrency": [
+    {
+      "workers": 10,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50",
+        "/api/decision/overview?range=30d"
+      ],
+      "requests": 20,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 3103.7,
+      "p95_ms": 25082.1,
+      "p99_ms": 28307.8,
+      "max_ms": 28307.8
+    },
+    {
+      "workers": 25,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50",
+        "/api/decision/overview?range=30d"
+      ],
+      "requests": 50,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 12906.9,
+      "p95_ms": 102849.5,
+      "p99_ms": 104260.5,
+      "max_ms": 104260.5
+    },
+    {
+      "workers": 50,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50",
+        "/api/decision/overview?range=30d"
+      ],
+      "requests": 100,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 29287.6,
+      "p95_ms": 230034.8,
+      "p99_ms": 236332.3,
+      "max_ms": 236776.9
+    },
+    {
+      "workers": 100,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50",
+        "/api/decision/overview?range=30d"
+      ],
+      "requests": 200,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 71030.1,
+      "p95_ms": 539906.8,
+      "p99_ms": 549012.8,
+      "max_ms": 550078.4
+    }
+  ]
+}

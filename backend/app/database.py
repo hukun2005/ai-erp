@@ -11,7 +11,15 @@ from .config import settings
 
 connect_args = {"check_same_thread": False} if settings.DATABASE_URL.startswith("sqlite") else {}
 
-engine = create_engine(settings.DATABASE_URL, connect_args=connect_args, future=True)
+_engine_kwargs = {"connect_args": connect_args, "future": True}
+# 文件数据库使用连接池；内存 SQLite 的 SingletonThreadPool 不接受 pool_size 参数。
+if ":memory:" not in settings.DATABASE_URL:
+    _engine_kwargs.update(
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW,
+        pool_timeout=settings.DB_POOL_TIMEOUT,
+    )
+engine = create_engine(settings.DATABASE_URL, **_engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 # SQLite 并发写入：桌面端 scheduler 后台线程 + HTTP 请求会同时读写，默认配置容易报

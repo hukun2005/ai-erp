@@ -34,6 +34,13 @@ class Settings:
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "720"))
     DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{DATA_DIR / 'erp.db'}")
+    # 连接池：100 并发读目标下，默认 5+10 会直接排队超时。
+    # SQLite 文件库按 100 并发配置；PostgreSQL 等共享数据库保守一些，按部署连接上限调整。
+    DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "10"))
+    DB_MAX_OVERFLOW: int = int(
+        os.getenv("DB_MAX_OVERFLOW", "90" if DATABASE_URL.startswith("sqlite") else "20")
+    )
+    DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "30"))
 
     # 大模型配置：留空时系统自动降级为内置规则引擎
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")

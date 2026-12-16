@@ -83,15 +83,24 @@ def receivable_basis(db: Session) -> Dict[int, dict]:
             "source": "outbound",
         }
 
-    for order in db.scalars(select(SalesOrder).where(SalesOrder.status.in_(AR_STATUS))).all():
-        if int(order.id) in basis:
+    order_rows = db.execute(
+        select(
+            SalesOrder.id,
+            SalesOrder.order_no,
+            SalesOrder.customer_id,
+            SalesOrder.total_amount,
+            SalesOrder.order_date,
+        ).where(SalesOrder.status.in_(AR_STATUS))
+    ).all()
+    for order_id, order_no, customer_id, total_amount, order_date in order_rows:
+        if int(order_id) in basis:
             continue
-        basis[int(order.id)] = {
-            "order_id": int(order.id),
-            "order_no": order.order_no,
-            "customer_id": int(order.customer_id),
-            "amount": round(float(order.total_amount or 0), 2),
-            "date": order.order_date,
+        basis[int(order_id)] = {
+            "order_id": int(order_id),
+            "order_no": order_no,
+            "customer_id": int(customer_id),
+            "amount": round(float(total_amount or 0), 2),
+            "date": order_date,
             "source": "order",
         }
     return basis
