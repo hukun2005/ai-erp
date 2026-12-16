@@ -63,6 +63,11 @@ test.describe.serial('业务中心导航整合', () => {
     await page.goto('/#/sales-orders')
     await expect(page).toHaveURL(/sales-center\?tab=orders/)
     await expect(tabLabels()).toHaveText(['销售报价', '销售订单', '销售出库', '退货管理'])
+    const topTabsBefore = await page.locator('.page-tab').count()
+    await page.locator('.center-tabs > .el-tabs__header .el-tabs__item').filter({ hasText: '销售报价' }).click()
+    await expect(page).toHaveURL(/sales-center\?tab=quotes/)
+    await expect(page.locator('.page-tab')).toHaveCount(topTabsBefore)
+    await expect(page.locator('.page-tab.active')).toContainText('销售中心')
 
     await page.goto('/#/purchase-orders')
     await expect(page).toHaveURL(/purchase-center\?tab=orders/)

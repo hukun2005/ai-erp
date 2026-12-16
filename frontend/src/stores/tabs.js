@@ -52,6 +52,17 @@ export const useTabsStore = defineStore('tabs', {
       }
       this.persist()
     },
+    syncTabQuery(route) {
+      // 业务中心内部标签由同一个页面承载，只同步已有页签的当前 query，不新增一级页签。
+      const path = route.fullPath || route.path
+      const tab = this.tabs.find(
+        (item) => item.name === route.name && item.path.split('?')[0] === route.path,
+      )
+      if (tab && tab.path !== path) {
+        tab.path = path
+        this.persist()
+      }
+    },
     removeTab(path) {
       const index = this.tabs.findIndex((item) => item.path === path)
       if (index < 0) return null
