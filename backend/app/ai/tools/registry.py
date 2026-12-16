@@ -86,6 +86,12 @@ def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult
             logger.exception("写入 AI 越权审计失败：%s", name)
         return ToolResult.failure("forbidden", "当前角色无权查询该数据，请联系管理员调整权限")
 
+    if not tool.effective_auto_executable:
+        return ToolResult.failure(
+            "approval_required",
+            "该能力需要人工确认后才能执行，不能由模型自动运行",
+        )
+
     try:
         args = tool.params.model_validate(raw_args or {})
     except ValidationError as exc:
@@ -102,7 +108,10 @@ def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult
         role=ctx.user.role,
         action="AI 工具调用",
         resource=f"工具 {name}"[:100],
-        detail=f"参数 {raw_args or {}}，返回 {_row_count(data)} 条",
+        detail=(
+            f"参数 {raw_args or {}}，返回 {_row_count(data)} 条，"
+            f"风险 {tool.risk_level}，审计规则 {tool.audit_rule}"
+        ),
         result="success",
     )
     return ToolResult.success(data)

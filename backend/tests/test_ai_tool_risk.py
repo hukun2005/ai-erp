@@ -1,0 +1,71 @@
+"""AI 工具风险元数据与自动执行保护。"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from pydantic import BaseModel
+
+from app.ai.tools import TOOLS
+from app.ai.tools.base import Tool, ToolContext
+from app.ai.tools.registry import execute, register
+
+
+class _EmptyParams(BaseModel):
+    pass
+
+
+def _tool(**overrides):
+    data = {
+        "name": "test_risk_tool",
+        "title": "风险测试",
+        "description": "仅测试",
+        "params": _EmptyParams,
+        "required_perm": "dashboard:view",
+        "handler": lambda ctx, params: {"ok": True},
+    }
+    data.update(overrides)
+    return Tool(**data)
+
+
+def test_existing_tools_expose_risk_metadata():
+    tool = TOOLS["search_orders"]
+    schema = tool.schema()
+
+    assert schema["risk_level"] == "low"
+    assert schema["auto_executable"] is True
+    assert schema["requires_approval"] is False
+    assert schema["timeout_seconds"] > 0
+    assert schema["audit_rule"]
+    assert "output_schema" in schema
+
+
+def test_high_risk_tool_must_require_approval():
+    with pytest.raises(ValueError, match="高风险工具必须要求审批"):
+        _tool(name="test_high_without_approval", risk_level="high")
+    with pytest.raises(ValueError, match="工具风险等级不合法"):
+        _tool(name="test_bad_risk", risk_level="critical")
+    with pytest.raises(ValueError, match="超时时间"):
+        _tool(name="test_bad_timeout", timeout_seconds=0)
+
+
+def test_registry_blocks_tool_that_requires_approval():
+    tool = _tool(
+        name="test_approval_tool",
+        title="需确认工具",
+        risk_level="high",
+        requires_approval=True,
+        read_only=False,
+    )
+    register(tool)
+    try:
+        ctx = ToolContext(
+            db=None,
+            user=SimpleNamespace(role="admin", username="admin", id=1),
+            owner=None,
+        )
+        result = execute(tool.name, {}, ctx)
+        assert result.ok is False
+        assert result.error == "approval_required"
+    finally:
+        TOOLS.pop(tool.name, None)
