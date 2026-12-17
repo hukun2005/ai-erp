@@ -15,6 +15,10 @@ const props = defineProps({
 })
 
 const meta = computed(() => {
+  const raw = String(props.value || '').trim()
+  if (!props.canonical && /^unknown(?:[_ -].*)?$/i.test(raw)) {
+    return { canonical: 'unknown', tone: 'neutral', label: '未知' }
+  }
   if (props.canonical) {
     const fallback = statusMeta(props.canonical, 'common')
     return {

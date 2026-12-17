@@ -10,8 +10,10 @@ import { ElMessage } from 'element-plus'
 import { decisionApi } from '../api'
 import PageHeader from '../components/PageHeader.vue'
 import MetricCard from '../components/MetricCard.vue'
+import { useUserStore } from '../stores/user'
 
 const router = useRouter()
+const userStore = useUserStore()
 
 const loading = ref(false)
 const range = ref('30d')
@@ -26,6 +28,7 @@ const cashEvaluation = ref(null)
 const decisions = ref([])
 const effectiveness = ref(null)
 const customRange = ref([])
+const overviewLoaded = ref(false)
 const sectionLoading = reactive({
   overview: false,
   report: false,
@@ -38,6 +41,8 @@ const sectionErrors = reactive({
   cash: '',
   decisions: '',
 })
+const sectionRequestIds = { overview: 0, report: 0, cash: 0, decisions: 0 }
+let loadOverviewRequestId = 0
 
 const rangeOptions = [
   { value: 'today', label: '今日' },
@@ -96,77 +101,117 @@ function fmt(value) {
   return Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+const sectionLoaders = {
+  overview: () => {
+    const params = range.value === 'custom' && customRange.value?.length === 2
+      ? { range: 'custom', start: customRange.value[0], end: customRange.value[1] }
+      : { range: range.value }
+    return decisionApi.overview(params)
+  },
+  report: () => decisionApi.dailyReport(),
+  cash: async () => {
+    const results = await Promise.allSettled([
+      decisionApi.cashflow(cashDays.value),
+      decisionApi.cashflowRisks(),
+      decisionApi.cashflowSuggestions(),
+      decisionApi.cashflowEvaluation(),
+    ])
+    if (results[0].status === 'rejected') throw results[0].reason
+    return results
+  },
+  decisions: async () => {
+    const results = await Promise.allSettled([
+      decisionApi.decisions({ limit: 8 }),
+      decisionApi.effectiveness(),
+    ])
+    if (results[0].status === 'rejected') throw results[0].reason
+    return results
+  },
+}
+
+function applySection(key, result) {
+  if (key === 'overview') {
+    overview.value = result
+    overviewLoaded.value = true
+  }
+  if (key === 'report') report.value = result
+  if (key === 'cash') {
+    cashflow.value = result[0].value
+    cashRisks.value = result[1].status === 'fulfilled' ? result[1].value.items || [] : cashRisks.value
+    cashSuggestions.value = result[2].status === 'fulfilled' ? result[2].value.items || [] : cashSuggestions.value
+    cashEvaluation.value = result[3].status === 'fulfilled' ? result[3].value : cashEvaluation.value
+    const failed = result.slice(1).flatMap((item, index) =>
+      item.status === 'rejected' ? [['资金风险', '资金建议', '预测评估'][index]] : [],
+    )
+    sectionErrors.cash = failed.length ? `${failed.join('、')}暂时不可用` : ''
+  }
+  if (key === 'decisions') {
+    decisions.value = result[0].value.items || []
+    effectiveness.value = result[1].status === 'fulfilled' ? result[1].value : effectiveness.value
+    sectionErrors.decisions = result[1].status === 'rejected' ? '决策效果统计暂时不可用' : ''
+  }
+}
+
+function sectionErrorMessage(error) {
+  return error?.response?.data?.detail || error?.message || '该经营模块加载失败'
+}
+
+async function loadSection(key) {
+  const load = sectionLoaders[key]
+  if (!load) return
+  const requestId = ++sectionRequestIds[key]
+  sectionLoading[key] = true
+  sectionErrors[key] = ''
+  try {
+    const result = await load()
+    if (requestId === sectionRequestIds[key]) applySection(key, result)
+  } catch (error) {
+    if (requestId === sectionRequestIds[key]) sectionErrors[key] = sectionErrorMessage(error)
+  } finally {
+    if (requestId === sectionRequestIds[key]) sectionLoading[key] = false
+  }
+}
+
 async function loadOverview() {
+  const requestId = ++loadOverviewRequestId
   loading.value = true
-  sectionLoading.overview = true
-  sectionLoading.report = true
-  sectionLoading.cash = true
-  sectionLoading.decisions = true
-  sectionErrors.overview = ''
-  sectionErrors.report = ''
-  sectionErrors.cash = ''
-  sectionErrors.decisions = ''
+  await Promise.all(Object.keys(sectionLoaders).map((key) => loadSection(key)))
+  if (requestId === loadOverviewRequestId) loading.value = false
+}
 
-  const params = range.value === 'custom' && customRange.value?.length === 2
-    ? { range: 'custom', start: customRange.value[0], end: customRange.value[1] }
-    : { range: range.value }
+function retrySection(key) {
+  return loadSection(key)
+}
 
-  const modules = [
-    {
-      key: 'overview',
-      load: () => decisionApi.overview(params),
-      apply: (value) => { overview.value = value },
-    },
-    {
-      key: 'report',
-      load: () => decisionApi.dailyReport(),
-      apply: (value) => { report.value = value },
-    },
-    {
-      key: 'cash',
-      load: async () => {
-        const [flow, risks, advice, evaluation] = await Promise.allSettled([
-          decisionApi.cashflow(cashDays.value),
-          decisionApi.cashflowRisks(),
-          decisionApi.cashflowSuggestions(),
-          decisionApi.cashflowEvaluation(),
-        ])
-        if (flow.status === 'rejected') throw flow.reason
-        cashflow.value = flow.value
-        if (risks.status === 'fulfilled') cashRisks.value = risks.value.items || []
-        if (advice.status === 'fulfilled') cashSuggestions.value = advice.value.items || []
-        if (evaluation.status === 'fulfilled') cashEvaluation.value = evaluation.value
-        return flow.value
-      },
-      apply: () => {},
-    },
-    {
-      key: 'decisions',
-      load: async () => {
-        const [list, effect] = await Promise.allSettled([
-          decisionApi.decisions({ limit: 8 }),
-          decisionApi.effectiveness(),
-        ])
-        if (list.status === 'rejected') throw list.reason
-        decisions.value = list.value.items || []
-        if (effect.status === 'fulfilled') effectiveness.value = effect.value
-        return list.value
-      },
-      apply: () => {},
-    },
-  ]
+const anomalyDestinations = {
+  sales_drop: { path: '/sales-orders', perm: 'sales:view' },
+  cost_rise: { path: '/inventory', perm: 'inventory:view' },
+  margin_drop: { path: '/reports', perm: 'report:view' },
+  stockout: { path: '/inventory', perm: 'inventory:view' },
+  stock_backlog: { path: '/inventory', perm: 'inventory:view' },
+  customer_churn: { path: '/customers', perm: 'customer:view' },
+  receivable_overdue: { path: '/receivables', perm: 'finance:view' },
+  payable_overdue: { path: '/payables', perm: 'payable:view' },
+  purchase_delay: { path: '/purchase-orders', perm: 'purchase:view' },
+  order_stale: { path: '/sales-orders', perm: 'sales:view' },
+  cash_gap: { path: '/payables', perm: 'payable:view' },
+}
 
-  await Promise.all(modules.map(async (module) => {
-    try {
-      const value = await module.load()
-      module.apply(value)
-    } catch (error) {
-      sectionErrors[module.key] = error?.response?.data?.detail || error?.message || '该经营模块加载失败'
-    } finally {
-      sectionLoading[module.key] = false
-    }
-  }))
-  loading.value = false
+function anomalyDestination(item) {
+  const destination = anomalyDestinations[item.type]
+  if (!destination || !userStore.hasPerm(destination.perm)) return null
+  return {
+    path: destination.path,
+    query: ['cost_rise', 'stockout', 'stock_backlog', 'customer_churn', 'receivable_overdue',
+      'payable_overdue', 'purchase_delay', 'order_stale'].includes(item.type) && item.object
+      ? { keyword: item.object }
+      : {},
+  }
+}
+
+function openAnomaly(item) {
+  const destination = anomalyDestination(item)
+  if (destination) router.push(destination)
 }
 
 async function changeRange(value) {
@@ -183,7 +228,7 @@ async function changeCustomRange(value) {
 
 async function changeCashDays(days) {
   cashDays.value = days
-  cashflow.value = await decisionApi.cashflow(days)
+  await loadSection('cash')
 }
 
 async function saveCashSnapshot() {
@@ -264,16 +309,20 @@ onMounted(loadOverview)
       </template>
     </PageHeader>
 
-    <el-alert
-      v-for="(error, key) in sectionErrors"
-      v-if="error"
-      :key="key"
-      :title="`${key === 'overview' ? '经营概览' : key === 'report' ? '经营简讯' : key === 'cash' ? '现金流' : '决策记录'}：${error}`"
-      type="error"
-      :closable="false"
-      show-icon
-      class="section-error"
-    />
+    <template v-for="(error, key) in sectionErrors" :key="key">
+      <el-alert
+        v-if="error"
+        :title="`${key === 'overview' ? '经营概览' : key === 'report' ? '经营简讯' : key === 'cash' ? '现金流' : '决策记录'}：${error}`"
+        type="error"
+        :closable="false"
+        show-icon
+        class="section-error"
+      >
+        <el-button link type="primary" :loading="sectionLoading[key]" @click="retrySection(key)">
+          重试此模块
+        </el-button>
+      </el-alert>
+    </template>
 
     <div class="kpis">
       <MetricCard
@@ -364,7 +413,13 @@ onMounted(loadOverview)
           高 {{ anomalySummary.high || 0 }} · 中 {{ anomalySummary.medium || 0 }} · 共 {{ anomalySummary.total || 0 }} 项
         </span>
       </div>
-      <el-empty v-if="!overview.anomalies?.length" description="当前没有检测到异常" :image-size="80" />
+      <el-empty
+        v-if="overviewLoaded && !overview.anomalies?.length"
+        description="当前没有检测到异常"
+        :image-size="80"
+      />
+      <el-skeleton v-else-if="sectionLoading.overview && !overviewLoaded" :rows="3" animated />
+      <div v-else-if="!overviewLoaded" class="muted">经营异常暂不可用，请检查经营概览模块。</div>
       <div v-else class="anomalies">
         <div v-for="item in overview.anomalies" :key="item.id" class="anomaly">
           <el-tag :type="levelTag[item.level]" effect="dark" size="small">{{ levelText[item.level] }}</el-tag>
@@ -374,6 +429,14 @@ onMounted(loadOverview)
             <div class="anomaly-evidence">{{ (item.evidence || []).join(' / ') }}</div>
           </div>
           <div class="anomaly-amount">{{ item.amount ? compact(item.amount) : '' }}</div>
+          <el-button
+            v-if="anomalyDestination(item)"
+            link
+            type="primary"
+            @click="openAnomaly(item)"
+          >
+            查看关联业务
+          </el-button>
           <el-button link type="primary" @click="createDecision(item)">加入决策</el-button>
         </div>
       </div>

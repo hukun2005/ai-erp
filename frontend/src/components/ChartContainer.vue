@@ -22,18 +22,20 @@ defineEmits(['retry'])
         <slot name="actions" />
       </div>
     </header>
-    <div v-if="loading" class="chart-state" v-loading="true">正在加载图表数据</div>
-    <div v-else-if="error" class="chart-state chart-error">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="$emit('retry')">重试</el-button>
-    </div>
-    <div v-else-if="empty" class="chart-state">
-      <slot name="empty">
-        <span>{{ emptyText }}</span>
-      </slot>
-    </div>
-    <div v-else class="chart-body">
-      <slot />
+    <div class="chart-stage" :class="{ 'is-obscured': loading || error || empty }">
+      <div class="chart-body">
+        <slot />
+      </div>
+      <div v-if="loading || error || empty" class="chart-state" :class="{ 'chart-error': error }">
+        <span v-if="loading">正在加载图表数据</span>
+        <template v-else-if="error">
+          <span>{{ error }}</span>
+          <el-button size="small" @click="$emit('retry')">重试</el-button>
+        </template>
+        <slot v-else name="empty">
+          <span>{{ emptyText }}</span>
+        </slot>
+      </div>
     </div>
     <footer v-if="freshness" class="chart-footer">更新时间：{{ freshness }}</footer>
   </section>
@@ -67,11 +69,20 @@ defineEmits(['retry'])
 .chart-actions {
   flex-shrink: 0;
 }
-.chart-body,
-.chart-state {
+.chart-stage {
+  position: relative;
   min-height: 260px;
 }
+.chart-body {
+  min-height: 260px;
+}
+.is-obscured .chart-body {
+  visibility: hidden;
+}
 .chart-state {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -95,6 +106,7 @@ defineEmits(['retry'])
   .chart-header {
     flex-direction: column;
   }
+  .chart-stage,
   .chart-body,
   .chart-state {
     min-height: 220px;

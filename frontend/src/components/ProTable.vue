@@ -55,6 +55,7 @@ const settingsVisible = ref(false)
 const savingView = ref(false)
 const personalViewId = ref(null)
 const selectedRows = ref([])
+const tableRef = ref()
 const newSortField = ref('')
 const newSortDirection = ref('asc')
 
@@ -253,6 +254,12 @@ function onSelectionChange(rows) {
   emit('selection-change', rows)
 }
 
+function clearSelection() {
+  tableRef.value?.clearSelection()
+  selectedRows.value = []
+  emit('selection-change', [])
+}
+
 function onPageChange(value) {
   emit('update:page', value)
   emit('change')
@@ -265,6 +272,7 @@ function onSizeChange(value) {
 }
 
 function statusLabel(column, value) {
+  if (typeof value === 'string' && /^unknown(?:[_ -].*)?$/i.test(value.trim())) return '未知'
   const options = column.options || {}
   if (Array.isArray(options)) {
     const hit = options.find((item) => item.value === value)
@@ -318,7 +326,7 @@ watch(
 
 onMounted(loadColumnConfig)
 
-defineExpose({ sortByParam, selectedRows, resetColumns })
+defineExpose({ sortByParam, selectedRows, resetColumns, clearSelection })
 </script>
 
 <template>
@@ -339,6 +347,7 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
     <div v-if="selectedRows.length" class="batch-bar">
       <span>已选 {{ selectedRows.length }} 条</span>
       <slot name="batch-actions" :rows="selectedRows" />
+      <el-button size="small" text @click="clearSelection">清除选择</el-button>
     </div>
 
     <el-alert
@@ -385,6 +394,7 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
     </div>
 
     <el-table
+      ref="tableRef"
       v-else
       v-loading="loading"
       :data="displayData"
@@ -399,7 +409,7 @@ defineExpose({ sortByParam, selectedRows, resetColumns })
       @sort-change="onHeaderSort"
       @selection-change="onSelectionChange"
     >
-      <el-table-column v-if="selectable" type="selection" width="44" fixed="left" />
+      <el-table-column v-if="selectable" type="selection" width="44" fixed="left" reserve-selection />
       <el-table-column
         v-for="(column, columnIndex) in visibleColumns"
         :key="column.key"

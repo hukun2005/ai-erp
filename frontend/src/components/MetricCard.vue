@@ -20,7 +20,9 @@ defineEmits(['action'])
     @click="$emit('action')"
   >
     <span class="metric-label">{{ label }}</span>
-    <strong class="metric-value" :class="`tone-${tone}`">{{ loading ? '加载中' : value }}</strong>
+    <strong class="metric-value" :class="`tone-${tone}`">
+      {{ loading ? '加载中' : unavailable ? '—' : value }}
+    </strong>
     <span v-if="hint" class="metric-hint">{{ unavailable ? '暂不可计算' : hint }}</span>
   </button>
 </template>
