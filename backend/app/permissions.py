@@ -129,6 +129,15 @@ def reset_role_overrides() -> None:
     _ROLE_SCOPE_OVERRIDES.clear()
 
 
+def replace_role_overrides(permissions_by_role: Dict[str, List[str]], scopes: Dict[str, str]) -> None:
+    """原子替换角色权限覆盖，避免刷新期间读到空字典或半套模板。"""
+    global _ROLE_PERMISSION_OVERRIDES, _ROLE_SCOPE_OVERRIDES
+    _ROLE_PERMISSION_OVERRIDES = {
+        role: list(permissions or []) for role, permissions in permissions_by_role.items()
+    }
+    _ROLE_SCOPE_OVERRIDES = dict(scopes)
+
+
 ROLE_DEFINITIONS: Dict[str, dict] = {
     "admin": {
         "name": "管理员",

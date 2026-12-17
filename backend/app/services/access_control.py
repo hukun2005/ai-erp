@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Dict, Iterable, List, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import nav
@@ -22,10 +22,8 @@ from ..models import PermissionChangeLog, RoleTemplate, User, UserPermissionGran
 from ..permissions import (
     ALL_PERMISSIONS,
     ROLE_DEFINITIONS,
-    apply_role_override,
-    clear_role_override,
     permissions_for,
-    reset_role_overrides,
+    replace_role_overrides,
 )
 
 SYSTEM_ADMIN_ROLE = "admin"
@@ -223,10 +221,37 @@ def _template_row(key: str, payload: dict) -> RoleTemplate:
     )
 
 
+_OVERRIDE_SIGNATURE: Optional[tuple] = None
+
+
+def _rows_signature(rows: Iterable[RoleTemplate]) -> tuple:
+    items = list(rows)
+    latest = max((row.updated_at for row in items if row.updated_at), default=None)
+    max_id = max((row.id or 0 for row in items), default=0)
+    return len(items), max_id, latest.isoformat() if latest else None
+
+
+def _db_signature(db: Session) -> tuple:
+    count, max_id, latest = db.execute(
+        select(func.count(RoleTemplate.id), func.max(RoleTemplate.id), func.max(RoleTemplate.updated_at))
+    ).one()
+    return int(count or 0), int(max_id or 0), latest.isoformat() if latest else None
+
+
+def _install_overrides(rows: Iterable[RoleTemplate]) -> None:
+    """一次性替换全部角色覆盖；inactive/已删除角色不进入覆盖表，避免残留权限。"""
+    global _OVERRIDE_SIGNATURE
+    items = list(rows)
+    active = [row for row in items if row.is_active]
+    replace_role_overrides(
+        {row.role_key: list(row.permissions or []) for row in active},
+        {row.role_key: row.data_scope or "own" for row in active},
+    )
+    _OVERRIDE_SIGNATURE = _rows_signature(items)
+
+
 def ensure_templates(db: Session) -> List[RoleTemplate]:
     """首次使用时把代码内置角色写入可编辑模板表；已有记录不覆盖。"""
-    # 先清空进程内覆盖，避免数据库重建/测试隔离时残留上一个库的角色权限
-    reset_role_overrides()
     rows = list(db.scalars(select(RoleTemplate).order_by(RoleTemplate.id)).all())
     existing = {row.role_key for row in rows}
     created = []
@@ -255,19 +280,25 @@ def ensure_templates(db: Session) -> List[RoleTemplate]:
     if created:
         db.commit()
         rows = list(db.scalars(select(RoleTemplate).order_by(RoleTemplate.id)).all())
-    for row in rows:
-        if row.is_active:
-            apply_role_override(row.role_key, list(row.permissions or []), row.data_scope or "own")
+    _install_overrides(rows)
     return rows
 
 
 def refresh_overrides(db: Session) -> None:
     """把数据库角色模板同步到进程内权限覆盖表，供历史 has_permission 调用使用。"""
-    for row in db.scalars(select(RoleTemplate)).all():
-        if row.is_active:
-            apply_role_override(row.role_key, list(row.permissions or []), row.data_scope or "own")
-        else:
-            clear_role_override(row.role_key)
+    _install_overrides(db.scalars(select(RoleTemplate)).all())
+
+
+def refresh_overrides_if_changed(db: Session) -> bool:
+    """每个认证请求检查角色模板版本；发现其他实例修改过则重载本进程覆盖。
+
+    返回 True 表示重新加载过。权限路由本身仍直读数据库；这里保证 AI 工具、
+    数据范围字段判断等历史 ``has_permission(role)`` 调用也能立即看到新权限。
+    """
+    if _db_signature(db) == _OVERRIDE_SIGNATURE:
+        return False
+    refresh_overrides(db)
+    return True
 
 
 def role_row(db: Session, role_key: str) -> Optional[RoleTemplate]:

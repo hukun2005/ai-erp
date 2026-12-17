@@ -25,6 +25,8 @@ def get_current_user(
     user = db.get(User, int(payload.get("sub", 0)))
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在或已禁用")
+    # 多实例下其他进程改过角色模板时，本进程的历史角色覆盖表需要即时重载。
+    access_control.refresh_overrides_if_changed(db)
     return user
 
 
