@@ -1,8 +1,8 @@
 # AI-ERP 生产 API 盘点与统一迁移（PR-B1）
 
 > 基线：`main` `1168d2a`
-> 本轮范围：生产旧接口与生产协同中心的共享读取契约、兼容标识、回归测试。
-> 重要结论：**生产服务层尚未完全统一**。本 PR 不能标记为“生产订单统一完成”，只完成阶段 1。
+> 本轮范围：生产旧接口与生产协同中心的共享读取契约、兼容标识、旧接口下达服务适配、回归测试。
+> 重要结论：**生产服务层尚未完全统一**。本 PR 不能标记为“生产订单统一完成”，只完成阶段 1 读取共享与下达适配。
 
 ## 1. 路由盘点
 
@@ -15,7 +15,7 @@
 | GET | `/` | 生产订单列表 | 已改为共享读取查询，保留旧排序 |
 | GET | `/{order_id}` | 生产订单详情 | 已改为共享读取查询 |
 | POST | `/` | 新建生产订单（允许无 BOM 草稿） | 保留旧业务规则，未迁移 |
-| POST | `/{order_id}/status` | 下达 / 完工入库 / 取消 | 保留旧规则，未迁移 |
+| POST | `/{order_id}/status` | 下达 / 完工入库 / 取消 | 下达已改为调用共享服务；完工/取消保留旧规则 |
 | POST | `/{order_id}/issue` | 生产领料 + 幂等键 | 保留旧规则，未迁移 |
 | GET | `/{order_id}/issue-preview` | 领料需求与实时库存 | 保留，未迁移 |
 | POST | `/{order_id}/processes/{process_id}/scan` | 工序扫码报工 | 保留，旧接口独有 |
@@ -52,7 +52,7 @@
 | 列表 | `GET /orders` | 已共享 `list_orders_page`；旧接口保留 id 倒序，新中心按优先级排序 | 否 |
 | 详情 | `GET /orders/{id}` | 已共享 `load_order`；旧接口保留旧字段，新中心返回执行账本 | 否 |
 | 新建 | `POST /orders` | 旧接口允许无 BOM 草稿；新中心要求可用 BOM | 否 |
-| 下达 | `POST /orders/{id}/release` | 旧接口会生成工序、BOM 快照并建立来源关联；新服务只固化用料/状态 | 否 |
+| 下达 | `POST /orders/{id}/release` | 旧接口改为调用 `release_work_order(..., legacy=True)`，旧工序/BOM 快照/来源关联语义迁入 `legacy_release.py`；新中心默认分支仍只固化用料/状态 | 否 |
 | 取消 | `POST /orders/{id}/cancel` | 旧接口按领料量退回原仓；新服务走材料取消/退料服务 | 否 |
 | 领料 | `POST /orders/{id}/issue` | 旧接口有独立幂等键/请求指纹；新中心走材料台账/预留 | 否 |
 | 领料预览 | `GET /orders/{id}/readiness`、`/ledger` | 返回结构不同，旧页面仍依赖旧格式 | 否 |
@@ -61,7 +61,7 @@
 | 生产费用 | `POST /orders/{id}/cost-items` 等 | 旧费用与旧成本计算口径仍独立 | 否 |
 | 删除草稿 | 无完全等价接口 | 旧页面能力，必须保留 | 否 |
 
-结论：旧接口与新中心共享 `ProductionOrder`、`ProductionMaterial`、库存流水与同一个数据库；**查询路径已共享**，但新建、下达、领料、完工、取消、状态机与成本口径尚未完全统一。不能删除旧接口。
+结论：旧接口与新中心共享 `ProductionOrder`、`ProductionMaterial`、库存流水与同一个数据库；**查询路径已共享、旧接口下达已迁入共享服务**，但新建、领料、完工、取消、状态机与成本口径尚未完全统一。不能删除旧接口。
 
 ## 3. 本轮已实现的统一与兼容
 
@@ -98,10 +98,18 @@ X-AI-ERP-Deprecated: production-orders; use /api/production-center/orders
 - `test_production_compat_contract.py`：2 passed
 - `test_pr05_bom_production.py` + `test_production_center.py` + `test_production_final_expansion.py`：56 passed（460.60s）
 
+### 3.4 旧接口下达适配共享服务
+
+- 旧 `POST /api/production-orders/{id}/status` 的 `release` 分支不再保留一份独立实现，改为调用 `production_center.orders.release_work_order(db, order, user, legacy=True)`。
+- 旧语义（工序、BOM 快照、来源关联、旧成本口径）迁入 `backend/app/services/production_center/legacy_release.py`；旧路由只负责兼容参数、提交事务和原有审计。
+- 新生产协同中心仍走 `release_work_order` 默认分支；本轮没有静默改变新中心的下达规则，也没有把旧接口切换到新中心语义。
+- 旧路由的 `_refresh_cost`、`DEFAULT_PROCESSES` 和重复下达代码已移除。
+- 回归：上述 4 个生产测试文件合计 **58 passed**（615.42s）。
+
 ## 4. 尚未完成的统一项（必须继续）
 
 1. **统一状态机**：`draft/planned/released/in_progress/completed/cancelled` 的转换条件、权限、库存/财务/记录影响仍需一套权威规则；旧接口新增 `planned` 支持需单独评估。
-2. **统一下达**：旧接口的工序生成、BOM 快照、来源关联必须迁入权威服务或由新服务调用旧能力，不能复制成两套。
+2. **统一下达语义**：旧接口下达已迁入共享服务，但仍走 `legacy=True` 分支（工序、BOM 快照、来源关联、旧成本）；新中心走默认分支。两条语义尚未合并成一套，不能静默切换。
 3. **统一领料**：旧接口的请求指纹/幂等键与新材料台账需要合并，保留“同一扫码事件不重复报工/扣料”。
 4. **统一完工**：旧接口允许不报工直接完工，新中心要求报工，属于业务规则差异；需产品确认后合并，不能静默改变。
 5. **统一生产成本**：旧接口按 `issued_qty * cost_price + expenses` 计算，新中心按材料消耗/损坏/退料/费用计算，口径不同；需建立统一成本服务。
@@ -111,7 +119,7 @@ X-AI-ERP-Deprecated: production-orders; use /api/production-center/orders
 ## 5. 建议的后续 PR-B2
 
 1. 先建立 `ProductionOrderStateMachine` 与 `ProductionCostService` 的权威实现。
-2. 将旧接口的“下达”适配到统一服务，同时保留工序/BOM 快照/来源关联能力。
+2. 在旧接口下达已适配共享服务的基础上，确认新旧下达的业务差异，再决定统一分支或保留兼容开关。
 3. 将旧接口“领料/完工/取消”逐步改为统一服务适配器，保留旧响应结构。
 4. 新增新旧接口同口径回归测试（状态、库存、财务、成本、审计）。
 5. 增加旧接口调用量指标与迁移清单，再评估删除。

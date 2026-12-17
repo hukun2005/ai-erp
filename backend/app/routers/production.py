@@ -2,7 +2,6 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 import hashlib
-import math
 import json
 from datetime import datetime
 
@@ -32,8 +31,9 @@ from ..schemas import (
     ProductionCreate,
     ProductionExpenseIn,
 )
-from ..services import document_link as link_service
 from ..services import bom_stock as bom_stock_service
+from ..services.production_center import orders as production_orders
+from ..services.production_center.legacy_release import refresh_cost as _refresh_cost
 from ..services.production_center.queries import list_orders_page, load_order
 from ..services.product_type import ensure_product_type
 from ..services import quality as quality_service
@@ -51,9 +51,6 @@ router = APIRouter(
     tags=["生产订单"],
     dependencies=[Depends(_mark_legacy_api)],
 )
-
-DEFAULT_PROCESSES = ["备料", "加工", "装配", "检验", "包装"]
-
 
 def serialize_order(order: ProductionOrder) -> dict:
     material_cost = sum(
@@ -149,15 +146,6 @@ def _active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
     )
 
 
-def _refresh_cost(order: ProductionOrder) -> None:
-    material_cost = sum(
-        (item.issued_qty or 0) * (item.product.cost_price if item.product else 0.0)
-        for item in order.materials
-    )
-    expense_cost = sum(expense.amount for expense in order.expenses)
-    order.total_cost = round(material_cost + expense_cost, 2)
-
-
 @router.get("", summary="生产订单列表")
 def list_orders(
     keyword: str = Query(""),
@@ -243,57 +231,7 @@ def change_status(
     action = payload.action
 
     if action == "release":
-        if order.status != "draft":
-            raise HTTPException(status_code=400, detail="只有草稿生产订单可以下达")
-        bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else _active_bom(db, order.product_id)
-        if not bom:
-            raise HTTPException(status_code=400, detail="该成品没有启用的 BOM，请先在 BOM 清单中配置用料")
-        ensure_product_type(order.product, "finished_good", "生产产出")
-        ensure_product_type(bom.product, "finished_good", "BOM 成品")
-        for item in bom.items:
-            # 半成品（成品类型但有下级 BOM）也允许作为用料，不再强制必须是原料
-            if item.product and item.product.product_type not in ("raw_material", "finished_good"):
-                raise HTTPException(status_code=400, detail=f"物料 {item.product_id} 类型不支持生产领料")
-        order.bom_id = bom.id
-        order.materials.clear()
-        for item in bom.items:
-            required = math.ceil(item.quantity * order.quantity / (bom.base_qty or 1))
-            order.materials.append(
-                ProductionMaterial(product_id=item.product_id, required_qty=required, issued_qty=0)
-            )
-        # 下达即固化 BOM 快照：后续 BOM 改版/新版本不会改写这张工单的用料依据
-        order.bom_version = bom.version
-        order.bom_snapshot = json.dumps(
-            {
-                "bom_id": bom.id,
-                "bom_no": bom.bom_no,
-                "version": bom.version,
-                "base_qty": bom.base_qty,
-                "audit_status": bom.audit_status,
-                "cost_source": bom.cost_source,
-                "items": [
-                    {
-                        "product_id": item.product_id,
-                        "product_sku": item.product.sku if item.product else "",
-                        "product_name": item.product.name if item.product else "",
-                        "quantity": item.quantity,
-                        "loss_rate": item.loss_rate,
-                        "unit": item.unit,
-                    }
-                    for item in bom.items
-                ],
-                "locked_at": datetime.now().isoformat(),
-            },
-            ensure_ascii=False,
-        )
-        order.processes.clear()
-        for index, name in enumerate(DEFAULT_PROCESSES, start=1):
-            order.processes.append(ProductionProcess(seq=index, name=name, status="pending"))
-        order.status = "released"
-        order.released_at = datetime.now()
-        # 来源销售订单时建立「销售订单 → 生产工单」需求关联（同事务提交）
-        link_service.link_production_to_source(db, order, user.username)
-        _refresh_cost(order)
+        production_orders.release_work_order(db, order, user, legacy=True)
 
     elif action == "complete":
         if order.status not in ("released", "in_progress"):
