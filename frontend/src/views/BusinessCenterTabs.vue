@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
@@ -34,10 +35,14 @@ const active = computed({
     }
   },
 })
+
+const centerTitle = computed(() => route.meta.title || '业务中心')
+const centerDescription = computed(() => route.meta.desc || '统一处理相关业务任务')
 </script>
 
 <template>
   <div class="business-center">
+    <PageHeader :title="centerTitle" :description="centerDescription" />
     <el-empty v-if="availableTabs.length === 0" description="当前账号没有可访问的业务页面" />
     <el-tabs v-else v-model="active" class="center-tabs">
       <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name">

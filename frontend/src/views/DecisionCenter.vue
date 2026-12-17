@@ -4,9 +4,14 @@
  * 最后看建议与执行闭环（每日报告 / 决策记录）。
  * 所有数字来自后端规则计算，页面不做二次口径换算。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { decisionApi } from '../api'
+import PageHeader from '../components/PageHeader.vue'
+import MetricCard from '../components/MetricCard.vue'
+
+const router = useRouter()
 
 const loading = ref(false)
 const range = ref('30d')
@@ -20,6 +25,19 @@ const cashSuggestions = ref([])
 const cashEvaluation = ref(null)
 const decisions = ref([])
 const effectiveness = ref(null)
+const customRange = ref([])
+const sectionLoading = reactive({
+  overview: false,
+  report: false,
+  cash: false,
+  decisions: false,
+})
+const sectionErrors = reactive({
+  overview: '',
+  report: '',
+  cash: '',
+  decisions: '',
+})
 
 const rangeOptions = [
   { value: 'today', label: '今日' },
@@ -29,6 +47,7 @@ const rangeOptions = [
   { value: 'month', label: '本月' },
   { value: 'quarter', label: '本季度' },
   { value: 'year', label: '本年度' },
+  { value: 'custom', label: '自定义' },
 ]
 
 function money(value) {
@@ -54,12 +73,12 @@ const healthColor = computed(() => {
 })
 
 const kpis = computed(() => [
-  { key: 'revenue', label: '销售额', value: compact(metrics.value.sales?.revenue), hint: `${metrics.value.sales?.orders || 0} 单`, color: '#6366f1' },
-  { key: 'profit', label: '毛利', value: compact(finance.value.gross_profit), hint: `毛利率 ${finance.value.gross_margin || 0}%`, color: '#8b5cf6' },
-  { key: 'purchase', label: '采购额', value: compact(metrics.value.purchase?.amount), hint: `${metrics.value.purchase?.orders || 0} 单`, color: '#0ea5e9' },
-  { key: 'inventory', label: '库存资金', value: compact(metrics.value.inventory?.value), hint: `${metrics.value.inventory?.sku_count || 0} 个商品`, color: '#f59e0b' },
-  { key: 'receivable', label: '应收余额', value: compact(finance.value.receivable), hint: '未核销', color: '#14b8a6' },
-  { key: 'payable', label: '应付余额', value: compact(finance.value.payable), hint: '未核销', color: '#f97316' },
+  { key: 'revenue', label: '销售额', value: compact(metrics.value.sales?.revenue), hint: `${metrics.value.sales?.orders || 0} 单`, tone: 'primary', to: '/sales-orders' },
+  { key: 'profit', label: '毛利', value: compact(finance.value.gross_profit), hint: `毛利率 ${finance.value.gross_margin || 0}%`, tone: 'success', unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'gross_profit'), to: '/reports' },
+  { key: 'purchase', label: '采购额', value: compact(metrics.value.purchase?.amount), hint: `${metrics.value.purchase?.orders || 0} 单`, tone: 'primary', to: '/purchase-orders' },
+  { key: 'inventory', label: '库存资金', value: compact(metrics.value.inventory?.value), hint: `${metrics.value.inventory?.sku_count || 0} 个商品`, tone: 'warning', to: '/inventory' },
+  { key: 'receivable', label: '应收余额', value: compact(finance.value.receivable), hint: '未核销', tone: 'neutral', unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'receivable'), to: '/receivables' },
+  { key: 'payable', label: '应付余额', value: compact(finance.value.payable), hint: '未核销', tone: 'neutral', unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'payable'), to: '/payables' },
 ])
 
 const anomalySummary = computed(() => overview.value.anomaly_summary || {})
@@ -79,34 +98,86 @@ function fmt(value) {
 
 async function loadOverview() {
   loading.value = true
-  try {
-    const [summary, daily, cash, risks, advice, list, effect, cashEval] = await Promise.all([
-      decisionApi.overview({ range: range.value }),
-      decisionApi.dailyReport(),
-      decisionApi.cashflow(cashDays.value),
-      decisionApi.cashflowRisks(),
-      decisionApi.cashflowSuggestions(),
-      decisionApi.decisions({ limit: 8 }),
-      decisionApi.effectiveness(),
-      decisionApi.cashflowEvaluation(),
-    ])
-    overview.value = summary
-    report.value = daily
-    cashflow.value = cash
-    cashRisks.value = risks.items || []
-    cashSuggestions.value = advice.items || []
-    cashEvaluation.value = cashEval
-    decisions.value = list.items || []
-    effectiveness.value = effect
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.detail || '经营数据加载失败')
-  } finally {
-    loading.value = false
-  }
+  sectionLoading.overview = true
+  sectionLoading.report = true
+  sectionLoading.cash = true
+  sectionLoading.decisions = true
+  sectionErrors.overview = ''
+  sectionErrors.report = ''
+  sectionErrors.cash = ''
+  sectionErrors.decisions = ''
+
+  const params = range.value === 'custom' && customRange.value?.length === 2
+    ? { range: 'custom', start: customRange.value[0], end: customRange.value[1] }
+    : { range: range.value }
+
+  const modules = [
+    {
+      key: 'overview',
+      load: () => decisionApi.overview(params),
+      apply: (value) => { overview.value = value },
+    },
+    {
+      key: 'report',
+      load: () => decisionApi.dailyReport(),
+      apply: (value) => { report.value = value },
+    },
+    {
+      key: 'cash',
+      load: async () => {
+        const [flow, risks, advice, evaluation] = await Promise.allSettled([
+          decisionApi.cashflow(cashDays.value),
+          decisionApi.cashflowRisks(),
+          decisionApi.cashflowSuggestions(),
+          decisionApi.cashflowEvaluation(),
+        ])
+        if (flow.status === 'rejected') throw flow.reason
+        cashflow.value = flow.value
+        if (risks.status === 'fulfilled') cashRisks.value = risks.value.items || []
+        if (advice.status === 'fulfilled') cashSuggestions.value = advice.value.items || []
+        if (evaluation.status === 'fulfilled') cashEvaluation.value = evaluation.value
+        return flow.value
+      },
+      apply: () => {},
+    },
+    {
+      key: 'decisions',
+      load: async () => {
+        const [list, effect] = await Promise.allSettled([
+          decisionApi.decisions({ limit: 8 }),
+          decisionApi.effectiveness(),
+        ])
+        if (list.status === 'rejected') throw list.reason
+        decisions.value = list.value.items || []
+        if (effect.status === 'fulfilled') effectiveness.value = effect.value
+        return list.value
+      },
+      apply: () => {},
+    },
+  ]
+
+  await Promise.all(modules.map(async (module) => {
+    try {
+      const value = await module.load()
+      module.apply(value)
+    } catch (error) {
+      sectionErrors[module.key] = error?.response?.data?.detail || error?.message || '该经营模块加载失败'
+    } finally {
+      sectionLoading[module.key] = false
+    }
+  }))
+  loading.value = false
 }
 
 async function changeRange(value) {
   range.value = value
+  if (value === 'custom') return
+  await loadOverview()
+}
+
+async function changeCustomRange(value) {
+  if (!value?.length) return
+  customRange.value = value
   await loadOverview()
 }
 
@@ -166,31 +237,57 @@ onMounted(loadOverview)
 </script>
 
 <template>
-  <div v-loading="loading" class="page">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">经营驾驶舱</h1>
-        <p class="page-subtitle">
-          指标来自真实单据，健康分与异常均由可解释规则计算
-          <span v-if="overview.generated_at" class="muted">· {{ overview.generated_at }}</span>
-        </p>
-      </div>
-      <div class="header-actions">
+  <div class="page">
+    <PageHeader
+      title="经营驾驶舱"
+      description="指标来自真实单据，健康分与异常均由可解释规则计算"
+      :freshness="overview.generated_at || ''"
+    >
+      <template #actions>
         <el-select :model-value="range" size="default" style="width: 130px" @change="changeRange">
           <el-option v-for="item in rangeOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
+        <el-date-picker
+          v-if="range === 'custom'"
+          v-model="customRange"
+          type="daterange"
+          size="default"
+          value-format="YYYY-MM-DD"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          style="width: 245px"
+          @change="changeCustomRange"
+        />
         <el-button :loading="loading" @click="loadOverview">
           <el-icon><Refresh /></el-icon>&nbsp;刷新
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
+
+    <el-alert
+      v-for="(error, key) in sectionErrors"
+      v-if="error"
+      :key="key"
+      :title="`${key === 'overview' ? '经营概览' : key === 'report' ? '经营简讯' : key === 'cash' ? '现金流' : '决策记录'}：${error}`"
+      type="error"
+      :closable="false"
+      show-icon
+      class="section-error"
+    />
 
     <div class="kpis">
-      <div v-for="item in kpis" :key="item.key" class="kpi">
-        <span class="kpi-label">{{ item.label }}</span>
-        <span class="kpi-value" :style="{ color: item.color }">{{ item.value }}</span>
-        <span class="kpi-hint">{{ item.hint }}</span>
-      </div>
+      <MetricCard
+        v-for="item in kpis"
+        :key="item.key"
+        :label="item.label"
+        :value="item.value"
+        :hint="item.hint"
+        :tone="item.tone"
+        :loading="sectionLoading.overview"
+        :unavailable="item.unavailable"
+        :clickable="Boolean(item.to)"
+        @action="item.to && router.push(item.to)"
+      />
     </div>
 
     <div class="grid-2">
@@ -409,6 +506,9 @@ onMounted(loadOverview)
   display: flex;
   gap: 8px;
   align-items: center;
+}
+.section-error {
+  margin-bottom: 12px;
 }
 .muted {
   color: var(--text-3, #909399);

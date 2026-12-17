@@ -3,12 +3,15 @@
  * 经营看板：先给结论（KPI），再给动作（待办与快捷入口），最后给依据（趋势、洞察、明细）。
  * 卡片上的次要说明必须和主指标同源，避免“库存预警”下面写着草稿单数量这类错位信息。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import { aiApi, approvalApi, dashboardApi } from '../api'
 import { useUserStore } from '../stores/user'
 import WorkflowBoard from '../components/WorkflowBoard.vue'
+import PageHeader from '../components/PageHeader.vue'
+import MetricCard from '../components/MetricCard.vue'
+import ChartContainer from '../components/ChartContainer.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -21,6 +24,7 @@ const approvalCount = ref(0)
 const loading = ref(true)
 const refreshing = ref(false)
 const trendDays = ref(30)
+const trendError = ref('')
 
 const trendRef = ref()
 const pieRef = ref()
@@ -193,7 +197,8 @@ const levelMap = {
 const hasTrendData = computed(() => trend.value.some((item) => Number(item.amount || 0) > 0))
 
 function renderTrend() {
-  if (!trendChart) return
+  if (!trendRef.value) return
+  if (!trendChart) trendChart = echarts.init(trendRef.value)
   const dates = trend.value.map((x) => x.date.slice(5))
   trendChart.setOption({
     tooltip: { trigger: 'axis', valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
@@ -264,8 +269,14 @@ async function renderPie() {
 }
 
 async function loadTrend() {
-  trend.value = await dashboardApi.trend(trendDays.value)
-  renderTrend()
+  trendError.value = ''
+  try {
+    trend.value = await dashboardApi.trend(trendDays.value)
+    renderTrend()
+  } catch (error) {
+    trend.value = []
+    trendError.value = error?.response?.data?.detail || '销售趋势加载失败'
+  }
 }
 
 function resize() {
@@ -318,10 +329,11 @@ async function refresh() {
 
 onMounted(async () => {
   try {
-    trendChart = echarts.init(trendRef.value)
     await loadAll()
   } finally {
     loading.value = false
+    await nextTick()
+    renderTrend()
   }
   window.addEventListener('resize', resize)
 })
@@ -335,24 +347,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page" v-loading="loading">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">经营看板</h1>
-        <p class="page-subtitle">
-          {{ todayLabel }} ·
-          <template v-if="todoTotal">有 {{ todoTotal }} 项待处理</template>
-          <template v-else>今天没有待办，可以安心开发新客户</template>
-        </p>
-      </div>
-      <div class="header-actions">
+    <PageHeader
+      title="经营看板"
+      :description="`${todayLabel} · ${todoTotal ? `有 ${todoTotal} 项待处理` : '今天没有待办，可以安心开发新客户'}`"
+    >
+      <template #actions>
         <el-button :loading="refreshing" @click="refresh">
           <el-icon><Refresh /></el-icon>&nbsp;刷新
         </el-button>
         <el-button v-if="userStore.hasPerm('ai:assist')" type="primary" plain @click="router.push('/ai')">
           <el-icon><MagicStick /></el-icon>&nbsp;问 AI 要建议
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <div v-if="quickActions.length" class="quick-bar">
       <span class="quick-label">常用操作</span>
@@ -371,47 +378,45 @@ onBeforeUnmount(() => {
     <WorkflowBoard v-if="userStore.hasPerm('dashboard:view')" />
 
     <div class="stat-grid">
-      <button
+      <MetricCard
         v-for="card in cards"
         :key="card.key"
-        type="button"
-        class="card stat-card"
-        @click="router.push({ path: card.to, query: card.query || {} })"
-      >
-        <span class="stat-icon" :style="{ background: card.color + '16', color: card.color }">
-          <el-icon><component :is="card.icon" /></el-icon>
-        </span>
-        <span class="stat-body">
-          <span class="stat-label">{{ card.label }}</span>
-          <strong class="stat-value">{{ card.value }}</strong>
-          <span class="stat-hint" :class="card.hintTone">{{ card.hint }}</span>
-        </span>
-      </button>
+        :label="card.label"
+        :value="card.value"
+        :hint="card.hint"
+        :tone="card.hintTone === 'down' ? 'danger' : card.hintTone === 'up' ? 'success' : 'neutral'"
+        clickable
+        @action="router.push({ path: card.to, query: card.query || {} })"
+      />
     </div>
 
     <div class="row row-main">
-      <div class="card chart-card">
-        <div class="card-head">
-          <div>
-            <h3>销售趋势</h3>
-            <p class="card-sub">按天统计已确认与已完成的销售订单</p>
-          </div>
+      <ChartContainer
+        title="销售趋势"
+        subtitle="按天统计已确认与已完成的销售订单"
+        :loading="loading"
+        :error="trendError"
+        :empty="!hasTrendData && !loading"
+        empty-text="这段时间还没有销售记录"
+        @retry="loadTrend"
+      >
+        <template #actions>
           <el-radio-group v-model="trendDays" size="small" @change="loadTrend">
             <el-radio-button :value="7">7 天</el-radio-button>
             <el-radio-button :value="30">30 天</el-radio-button>
           </el-radio-group>
-        </div>
+        </template>
+        <template #empty>
+          <el-icon><DataLine /></el-icon>
+          <p>这段时间还没有销售记录</p>
+          <router-link v-if="userStore.hasPerm('sales:manage')" to="/sales-orders?new=1">
+            去开第一张销售订单 →
+          </router-link>
+        </template>
         <div class="chart-wrap">
           <div ref="trendRef" class="chart trend-chart"></div>
-          <div v-if="!hasTrendData && !loading" class="chart-overlay">
-            <el-icon><DataLine /></el-icon>
-            <p>这段时间还没有销售记录</p>
-            <router-link v-if="userStore.hasPerm('sales:manage')" to="/sales-orders?new=1">
-              去开第一张销售订单 →
-            </router-link>
-          </div>
         </div>
-      </div>
+      </ChartContainer>
 
       <div class="card todo-card">
         <div class="card-head">
