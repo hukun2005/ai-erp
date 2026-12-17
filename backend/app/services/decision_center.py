@@ -269,7 +269,11 @@ def _dimension(key, label, weight, score, formula, evidence, deductions, suggest
 
 
 def health_score(
-    db: Session, owner: str | None = None, include_finance: bool = True, today: date | None = None
+    db: Session,
+    owner: str | None = None,
+    include_finance: bool = True,
+    today: date | None = None,
+    anomalies: list[dict] | None = None,
 ) -> dict:
     today = today or date.today()
     last30 = (today - timedelta(days=29), today)
@@ -565,7 +569,8 @@ def health_score(
         )
 
     # 9) 经营风险
-    anomalies = detect_anomalies(db, days=30, owner=owner, include_finance=include_finance)
+    if anomalies is None:
+        anomalies = detect_anomalies(db, days=30, owner=owner, include_finance=include_finance)
     high = sum(1 for a in anomalies if a["level"] == "high")
     medium = sum(1 for a in anomalies if a["level"] == "medium")
     dims.append(
@@ -1108,10 +1113,10 @@ def overview(
             metrics["purchase"]["amount"], prev["purchase"]["amount"]
         ),
     }
-    health = health_score(db, owner, include_finance)
     anomalies = detect_anomalies(
         db, days=30, owner=owner, include_finance=include_finance
     )
+    health = health_score(db, owner, include_finance, anomalies=anomalies)
     return {
         "range": range_key,
         "range_label": RANGE_CHOICES.get(range_key, range_key),

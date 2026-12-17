@@ -111,13 +111,22 @@ def payable_basis(db: Session) -> Dict[int, dict]:
         .where(PurchaseOrder.status.in_(AP_STATUS))
         .where(InboundOrder.id.is_(None))
     )
-    for order in db.scalars(legacy_stmt).all():
-        basis[int(order.id)] = {
-            "order_id": int(order.id),
-            "order_no": order.order_no,
-            "supplier_id": int(order.supplier_id),
-            "amount": round(float(order.total_amount or 0), 2),
-            "date": order.order_date,
+    legacy_rows = db.execute(
+        legacy_stmt.with_only_columns(
+            PurchaseOrder.id,
+            PurchaseOrder.order_no,
+            PurchaseOrder.supplier_id,
+            PurchaseOrder.total_amount,
+            PurchaseOrder.order_date,
+        )
+    ).all()
+    for order_id, order_no, supplier_id, total_amount, order_date in legacy_rows:
+        basis[int(order_id)] = {
+            "order_id": int(order_id),
+            "order_no": order_no,
+            "supplier_id": int(supplier_id),
+            "amount": round(float(total_amount or 0), 2),
+            "date": order_date,
         }
     return basis
 
