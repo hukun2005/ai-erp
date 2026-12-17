@@ -80,9 +80,24 @@ def _declared_perms(route: APIRoute) -> set:
     return found
 
 
+def _iter_routes(routes):
+    """兼容 FastAPI 0.115 的扁平路由与较新版本延迟包装的 _IncludedRouter。"""
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route
+            continue
+        included = getattr(route, "original_router", None)
+        if included is not None:
+            yield from _iter_routes(included.routes)
+            continue
+        nested = getattr(route, "routes", None)
+        if nested is not None:
+            yield from _iter_routes(nested)
+
+
 def _api_routes():
-    for route in app.routes:
-        if isinstance(route, APIRoute) and route.path.startswith("/api"):
+    for route in _iter_routes(app.routes):
+        if route.path.startswith("/api"):
             for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
                 yield method, route.path, route
 
