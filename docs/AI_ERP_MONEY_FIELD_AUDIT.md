@@ -129,6 +129,11 @@ python scripts/audit_money_fields.py --json
 ### 4.1 阶段 A：以读取/对账为主，不改表
 
 1. 对 108 个金额字段生成真实数据扫描：空值、负数、极大值、超出 2 位小数、跨表合计差异。
+   - 已新增只读扫描脚本 `backend/scripts/audit_money_tails.py`（SQLite `mode=ro`，只执行 SELECT）。
+   - 扫描两类候选：金额与 `ROUND(value,2)` 的尾差（阈值默认 `1e-9`）、半厘边界值（`x.xx5` 附近的舍入敏感值）。
+   - 对本地开发库 `backend/erp.db`：扫描 63 个已存在的金额列，45 个列因旧库缺表跳过；尾差 0、半厘边界 0。
+   - 对 `repro-setup-main/erp.db`：扫描 108 个金额列，尾差 0、半厘边界 0。
+   - 以上只是本地开发/复现库，不是生产库；脚本必须先对生产只读副本执行，不能把“本地 0 尾差”当成生产结论。
 2. 对采购、销售、库存、应收、应付、发票、凭证、生产成本分别建立对账口径。
 3. 记录当前接口/页面/报表金额，作为迁移前基线。
 4. 对 4 个语义不明确字段按 `kind` 拆分统计，确定真实类型。
@@ -151,8 +156,11 @@ python scripts/audit_money_fields.py --json
 - `backend/app/services/finance_field_audit.py`：分类规则与扫描函数。
 - `backend/scripts/audit_money_fields.py`：可重复生成 JSON/Markdown 清单。
 - `backend/tests/test_finance_field_audit.py`：金额/数量/比率/歧义分类回归测试。
+- `backend/scripts/audit_money_tails.py`：SQLite 只读尾差/半厘扫描；不写入任何数据。
+- `backend/tests/test_finance_tail_scan.py`：验证半厘候选发现、缺表跳过、数据库字节前后一致。
+- 本轮文档录入 2 个本地库扫描结果；未在生产库执行。
 - 明确不做：不改数据库字段、不迁移历史数据、不自动替换 233 处 `round` 调用。
 
 ## 6. 结论
 
-金额字段审计已完成，108 个真实金额字段已识别；但**财务精度尚未完成“统一计算 + 数据库迁移”验收**。下一阶段应先完成计算入口统一与真实数据扫描，再对核心财务表做独立迁移 PR，不能在本 PR 中直接改表。
+金额字段审计已完成，108 个真实金额字段已识别；只读尾差扫描脚本和本地开发库扫描结果已补充（本地 0 尾差，不等于生产 0 尾差）。**财务精度尚未完成“统一计算 + 数据库迁移”验收**。下一阶段应先对生产只读副本执行扫描、完成计算入口统一，再对核心财务表做独立迁移 PR，不能在本 PR 中直接改表。
