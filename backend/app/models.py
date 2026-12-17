@@ -4717,3 +4717,30 @@ class WebhookDelivery(Base):
     next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class PrintTemplateUpload(Base):
+    """企业原有单据模板上传：保存原文件、解析出的字段标签与字段映射结果。
+
+    只存模板文件与映射，不改写业务数据；应用映射生成的打印模板仍走
+    BusinessPrintTemplate，字段必须已注册且当前用户有打印权限。
+    """
+
+    __tablename__ = "print_template_uploads"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    module_key: Mapped[str] = mapped_column(String(40), default="", index=True)
+    filename: Mapped[str] = mapped_column(String(200), default="")
+    ext: Mapped[str] = mapped_column(String(10), default="")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    stored_path: Mapped[str] = mapped_column(String(300), default="")
+    source_type: Mapped[str] = mapped_column(String(20), default="text")  # text / image
+    parsed_labels: Mapped[list] = mapped_column(JSON, default=list)
+    mapping: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="parsed", index=True)  # parsed/mapped/applied
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    uploaded_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
