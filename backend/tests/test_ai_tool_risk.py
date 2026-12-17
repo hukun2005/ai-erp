@@ -105,3 +105,75 @@ def test_blocked_tool_records_pending_l3_approval(api):
     finally:
         TOOLS.pop(tool.name, None)
         db.close()
+
+
+def test_approved_l3_tool_runs_once_and_requires_matching_params(api):
+    calls = []
+
+    def handler(ctx, params):
+        calls.append(1)
+        return {"ok": True}
+
+    tool = _tool(
+        name="test_approved_write_tool",
+        title="需审批写工具测试",
+        risk_level="high",
+        requires_approval=True,
+        read_only=False,
+        handler=handler,
+    )
+    register(tool)
+    try:
+        blocked = api.client.post(
+            "/api/ai/tools/run",
+            json={"name": tool.name, "arguments": {"reason": "测试"}},
+        )
+        assert blocked.status_code == 200
+        body = blocked.json()
+        assert body["ok"] is False
+        assert body["error"] == "approval_required"
+        assert "审批记录 #" in body["detail"]
+        log_id = int(body["detail"].rsplit("#", 1)[1])
+
+        approved = api.client.post(
+            f"/api/ai/actions/{log_id}/decide",
+            json={"approve": True, "comment": "人工复核通过"},
+        )
+        assert approved.status_code == 200
+
+        mismatch = api.client.post(
+            "/api/ai/tools/run",
+            json={
+                "name": tool.name,
+                "arguments": {"reason": "不同参数"},
+                "approval_log_id": log_id,
+            },
+        )
+        assert mismatch.json()["ok"] is False
+        assert mismatch.json()["error"] == "approval_not_available"
+        assert calls == []
+
+        executed = api.client.post(
+            "/api/ai/tools/run",
+            json={
+                "name": tool.name,
+                "arguments": {"reason": "测试"},
+                "approval_log_id": log_id,
+            },
+        )
+        assert executed.json()["ok"] is True
+        assert calls == [1]
+
+        reused = api.client.post(
+            "/api/ai/tools/run",
+            json={
+                "name": tool.name,
+                "arguments": {"reason": "测试"},
+                "approval_log_id": log_id,
+            },
+        )
+        assert reused.json()["ok"] is False
+        assert reused.json()["error"] == "approval_not_available"
+        assert calls == [1]
+    finally:
+        TOOLS.pop(tool.name, None)

@@ -11,6 +11,7 @@ import logging
 from pydantic import ValidationError
 
 from ...audit import record
+from ...models import AiActionLog
 from ...permissions import has_permission
 from ...services import ai_audit
 from .base import Tool, ToolContext, ToolResult
@@ -124,6 +125,68 @@ def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult
         detail=(
             f"参数 {raw_args or {}}，返回 {_row_count(data)} 条，"
             f"风险 {tool.risk_level}，审计规则 {tool.audit_rule}"
+        ),
+        result="success",
+    )
+    return ToolResult.success(data)
+
+
+def execute_approved(
+    name: str, raw_args: Optional[dict], ctx: ToolContext, approval_log_id: int
+) -> ToolResult:
+    """执行已由人工批准的 L3 工具请求；审批记录只能使用一次。
+
+    审批记录必须与当前用户、工具、参数完全匹配，且状态为 approved。
+    执行器仍会重新检查权限和参数，不能凭一个旧审批单绕过当前权限或调用其他工具。
+    """
+    tool = TOOLS.get(name)
+    if tool is None:
+        return ToolResult.failure("unknown_tool", f"没有名为「{name}」的能力")
+    if not has_permission(ctx.user.role, tool.required_perm):
+        return ToolResult.failure("forbidden", "当前角色无权执行该能力，请联系管理员调整权限")
+    if ctx.db is None:
+        return ToolResult.failure("approval_not_available", "审批执行需要数据库上下文")
+
+    log = ctx.db.get(AiActionLog, approval_log_id)
+    if (
+        log is None
+        or log.action_level != "L3"
+        or log.tool_name != name
+        or log.username != ctx.user.username
+        or log.approval_status != "approved"
+        or log.status != "approved"
+        or dict(log.params or {}) != dict(raw_args or {})
+    ):
+        return ToolResult.failure(
+            "approval_not_available",
+            "审批记录不存在、未批准或与本次调用不匹配；请重新提交审批",
+        )
+
+    try:
+        args = tool.params.model_validate(raw_args or {})
+    except ValidationError as exc:
+        return ToolResult.failure("invalid_args", _first_error(exc))
+
+    try:
+        data = tool.handler(ctx, args)
+    except Exception:  # noqa: BLE001 工具失败只影响本次调用
+        logger.exception("已审批 AI 工具执行失败：%s", name)
+        log.status = "failed"
+        log.result = ((log.result or "") + "；审批后执行失败").strip("；")
+        ctx.db.commit()
+        return ToolResult.failure("tool_error", "执行失败，请稍后重试或联系管理员")
+
+    log.status = "success"
+    log.result = ((log.result or "") + "；审批后已由用户执行").strip("；")
+    ctx.db.commit()
+    record(
+        username=ctx.user.username,
+        role=ctx.user.role,
+        action="AI 已审批工具调用",
+        resource=f"工具 {name}"[:100],
+        detail=(
+            f"审批记录 #{approval_log_id}，参数 {raw_args or {}}，"
+            f"返回 {_row_count(data)} 条，风险 {tool.risk_level}"
         ),
         result="success",
     )
