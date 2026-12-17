@@ -24,6 +24,8 @@ const changes = ref([])
 const products = ref([])
 const busy = ref(false)
 const sectionErrors = reactive({
+  meta: '',
+  products: '',
   overview: '',
   board: '',
   versions: '',
@@ -31,6 +33,8 @@ const sectionErrors = reactive({
   exceptions: '',
 })
 const sectionLabels = {
+  meta: '生产配置',
+  products: '产品列表',
   overview: '生产总览',
   board: '生产排程',
   versions: '计划版本',
@@ -48,6 +52,15 @@ const riskTag = { low: 'success', medium: 'warning', high: 'danger' }
 const levelTag = { low: 'info', medium: 'warning', high: 'danger' }
 
 const openExceptions = computed(() => exceptions.value.stats?.open_total || 0)
+
+async function loadMeta() {
+  meta.value = await productionCenterApi.meta()
+}
+
+async function loadProducts() {
+  const data = await productApi.list({ page: 1, page_size: 200, product_type: 'finished_good' })
+  products.value = data.items
+}
 
 async function loadSection(key, loader) {
   try {
@@ -89,6 +102,8 @@ async function loadAll() {
   busy.value = true
   try {
     await Promise.allSettled([
+      loadSection('meta', loadMeta),
+      loadSection('products', loadProducts),
       loadSection('overview', loadOverview),
       loadSection('board', loadBoard),
       loadSection('versions', loadVersions),
@@ -102,6 +117,8 @@ async function loadAll() {
 
 function retrySection(key) {
   const loaders = {
+    meta: loadMeta,
+    products: loadProducts,
     overview: loadOverview,
     board: loadBoard,
     versions: loadVersions,
@@ -217,9 +234,6 @@ function fmt(value) {
 }
 
 onMounted(async () => {
-  meta.value = await productionCenterApi.meta()
-  const data = await productApi.list({ page: 1, page_size: 200, product_type: 'finished_good' })
-  products.value = data.items
   await loadAll()
 })
 </script>
