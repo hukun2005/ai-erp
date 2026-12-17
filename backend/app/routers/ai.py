@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..ai.tools import available_tools, execute
+from ..ai.tools.registry import execute_approved
 from ..ai.tools.base import ToolContext
 from ..ai_models import service as ai_model_service
 from ..config import settings
@@ -258,6 +259,7 @@ def create_production_drafts(
 class ToolRunRequest(BaseModel):
     name: str = Field(min_length=1, max_length=50)
     arguments: dict = Field(default_factory=dict)
+    approval_log_id: Optional[int] = Field(default=None, ge=1)
 
 @router.get("/tools", summary="AI 可调用能力清单（按角色过滤）")
 def list_tools(user: User = Depends(get_current_user)):
@@ -277,7 +279,10 @@ def run_tool(
     「AI 工具越权」审计日志，这里不再抛 403，避免审计中间件重复记录。
     """
     ctx = ToolContext(db=db, user=user, owner=scope_owner(user))
-    result = execute(payload.name, payload.arguments, ctx)
+    if payload.approval_log_id is not None:
+        result = execute_approved(payload.name, payload.arguments, ctx, payload.approval_log_id)
+    else:
+        result = execute(payload.name, payload.arguments, ctx)
     return {
         "ok": result.ok,
         "data": result.data,

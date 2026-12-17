@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Type
+from typing import Any, Callable, Dict, Optional, Type
 
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -71,6 +71,25 @@ class Tool:
     required_perm: str
     handler: Callable[[ToolContext, Any], Any]
     read_only: bool = True
+    risk_level: str = "low"
+    auto_executable: bool = True
+    requires_approval: bool = False
+    timeout_seconds: int = 15
+    audit_rule: str = "tool_call"
+    output_schema: Optional[Dict[str, Any]] = None
+
+    def __post_init__(self) -> None:
+        if self.risk_level not in ("low", "medium", "high"):
+            raise ValueError(f"工具风险等级不合法：{self.risk_level}")
+        if self.risk_level == "high" and not self.requires_approval:
+            raise ValueError(f"高风险工具必须要求审批：{self.name}")
+        if self.timeout_seconds <= 0:
+            raise ValueError(f"工具超时时间必须大于 0：{self.name}")
+
+    @property
+    def effective_auto_executable(self) -> bool:
+        """高风险或要求审批的工具永远不能由模型直接自动执行。"""
+        return self.auto_executable and not self.requires_approval and self.risk_level != "high"
 
     def schema(self) -> dict:
         """返回给模型/前端的能力描述，参数 JSON Schema 由参数模型生成。"""
@@ -81,4 +100,11 @@ class Tool:
             "parameters": self.params.model_json_schema(),
             "read_only": self.read_only,
             "required_perm": self.required_perm,
+            "risk_level": self.risk_level,
+            "auto_executable": self.effective_auto_executable,
+            "requires_approval": self.requires_approval,
+            "timeout_seconds": self.timeout_seconds,
+            "audit_rule": self.audit_rule,
+            "output_schema": self.output_schema
+            or {"type": "object", "description": "工具返回的 ToolResult.data"},
         }
