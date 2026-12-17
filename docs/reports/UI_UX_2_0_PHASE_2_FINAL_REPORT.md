@@ -117,8 +117,9 @@
 
 ## 11. CI 与 PR
 
-- 未调用 PR 创建工具，本会话按任务要求继续本地提交和推送时可能受 GitHub 权限限制。
-- 新 PR 地址：待创建。
+- 功能分支已提交并推送：`feat/ui-ux-2.0-phase2-workspaces`，提交 SHA `3fdcf30`。
+- 已通过 `gh pr list --repo hukun2005/ai-erp --head hukun2005:... --base main --state open` 查重，未找到匹配开放 PR。
+- 新 PR 地址：BLOCKED；尝试 `gh pr create --draft` 被 Assisted Permissions 安全门拒绝，未重试或绕过。
 - PR CI：无。
 - 是否满足合并条件：NOT READY；需补充 PR 和 CI，并完成人工验收。
 
