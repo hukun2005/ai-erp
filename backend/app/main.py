@@ -50,6 +50,7 @@ from .routers import (
     inventory,
     invoices,
     ledger,
+    mes,
     notifications,
     open_api,
     order_intake,
@@ -166,6 +167,7 @@ app.include_router(purchase.router)
 app.include_router(bom.router)
 app.include_router(production.router)
 app.include_router(production_center.router)
+app.include_router(mes.router)
 app.include_router(quality.router)
 app.include_router(quotes.router)
 app.include_router(requisitions.router)
