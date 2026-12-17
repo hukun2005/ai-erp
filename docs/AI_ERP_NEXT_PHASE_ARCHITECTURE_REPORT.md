@@ -154,7 +154,7 @@
 
 已完成/已有证据：
 
-- 现有 `test_concurrency.py`、`test_idempotency_flow.py`、`test_pr05_bom_production.py`、`test_production_center.py` 等覆盖并发读、重复提交、生产领料幂等、重复出库/审核。
+- 现有 `test_concurrency.py`、`test_idempotency_flow.py`、`test_pr05_bom_production.py`、`test_production_center.py` 等覆盖并发读、重复提交、生产领料幂等、重复出库/审核；本轮复跑 `test_concurrency.py` + `test_idempotency_flow.py` **6 passed**（60.97s）。
 - 本轮生产相关回归 58 passed（615.42s）；财务/应收/应付/决策回归 19 passed、17 passed；财务字段审计与尾差扫描测试 3 passed；`AutonomousTask` reliability / engine / security / anomaly 测试 38 passed（350.02s）。
 - 100 并发读基准（SQLite + TestClient）修复连接池后错误率 0，但延迟不达标。
 
