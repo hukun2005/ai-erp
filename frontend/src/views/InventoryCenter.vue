@@ -1,0 +1,18 @@
+<script setup>
+import BusinessCenterTabs from './BusinessCenterTabs.vue'
+import Inventory from './Inventory.vue'
+import ProInventory from './ProInventory.vue'
+import AlertLogs from './AlertLogs.vue'
+import BatchTrace from './BatchTrace.vue'
+
+const tabs = [
+  { name: 'overview', label: '库存总览', component: Inventory, perm: 'inventory:view' },
+  { name: 'detail', label: '库存明细', component: ProInventory, perm: 'inventory:view' },
+  { name: 'alert', label: '库存预警', component: AlertLogs, perm: 'inventory:view' },
+  { name: 'trace', label: '批次追溯', component: BatchTrace, perm: 'inventory:view' },
+]
+</script>
+
+<template>
+  <BusinessCenterTabs :tabs="tabs" />
+</template>

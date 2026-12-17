@@ -1,0 +1,53 @@
+<script setup>
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useUserStore } from '../stores/user'
+
+const props = defineProps({
+  tabs: { type: Array, required: true },
+})
+
+const route = useRoute()
+const router = useRouter()
+const userStore = useUserStore()
+
+const availableTabs = computed(() =>
+  props.tabs.filter((tab) => {
+    if (tab.perm && !userStore.hasPerm(tab.perm)) return false
+    if (tab.permsAny?.length && !userStore.hasAnyPerm(tab.permsAny)) return false
+    return true
+  }),
+)
+
+function resolveTab(value) {
+  const name = String(value || '')
+  return availableTabs.value.some((tab) => tab.name === name)
+    ? name
+    : availableTabs.value[0]?.name || ''
+}
+
+const active = computed({
+  get: () => resolveTab(route.query.tab),
+  set: (value) => {
+    if (route.query.tab !== value) {
+      router.replace({ query: { ...route.query, tab: value } })
+    }
+  },
+})
+</script>
+
+<template>
+  <div class="business-center">
+    <el-empty v-if="availableTabs.length === 0" description="当前账号没有可访问的业务页面" />
+    <el-tabs v-else v-model="active" class="center-tabs">
+      <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name">
+        <component :is="tab.component" v-if="active === tab.name" />
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<style scoped>
+.business-center { padding: 0 4px; }
+.center-tabs :deep(> .el-tabs__content) { overflow: visible; }
+</style>

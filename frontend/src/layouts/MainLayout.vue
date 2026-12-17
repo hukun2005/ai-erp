@@ -119,6 +119,14 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.name && route.query?.tab) tabsStore.syncTabQuery(route)
+  },
+  { immediate: true },
+)
+
 function isActiveTab(tab) {
   return tab.path === route.fullPath || tab.path === route.path
 }

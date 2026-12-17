@@ -104,7 +104,7 @@ export const workspaceRoutes = [
   {
     path: 'quotations',
     name: 'quotations',
-    component: () => import('../views/Quotations.vue'),
+    redirect: (to) => ({ name: 'sales-center', query: { ...to.query, tab: 'quotes' } }),
     meta: {
       title: '销售报价',
       icon: 'PriceTag',
@@ -114,9 +114,21 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'sales-center',
+    name: 'sales-center',
+    component: () => import('../views/SalesCenter.vue'),
+    meta: {
+      title: '销售中心',
+      icon: 'Sell',
+      group: '销售管理',
+      permAny: ['quote:view', 'sales:view', 'outbound:view', 'return:view'],
+      desc: '报价、订单、出库与退货统一入口',
+    },
+  },
+  {
     path: 'sales-orders',
     name: 'sales-orders',
-    component: () => import('../views/SalesOrders.vue'),
+    redirect: (to) => ({ name: 'sales-center', query: { ...to.query, tab: 'orders' } }),
     meta: {
       title: '销售订单',
       icon: 'Sell',
@@ -128,7 +140,7 @@ export const workspaceRoutes = [
   {
     path: 'customers',
     name: 'customers',
-    component: () => import('../views/Customers.vue'),
+    redirect: (to) => ({ name: 'partner-center', query: { ...to.query, tab: 'customers' } }),
     meta: {
       title: '客户管理',
       icon: 'User',
@@ -138,9 +150,21 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'partner-center',
+    name: 'partner-center',
+    component: () => import('../views/PartnerCenter.vue'),
+    meta: {
+      title: '客户与供应商中心',
+      icon: 'User',
+      group: '客户与供应商',
+      permAny: ['customer:view', 'supplier:view'],
+      desc: '客户与供应商档案统一入口',
+    },
+  },
+  {
     path: 'returns',
     name: 'returns',
-    component: () => import('../views/Returns.vue'),
+    redirect: (to) => ({ name: 'sales-center', query: { ...to.query, tab: 'returns' } }),
     meta: {
       title: '退货管理',
       icon: 'RefreshLeft',
@@ -154,7 +178,7 @@ export const workspaceRoutes = [
   {
     path: 'requisitions',
     name: 'requisitions',
-    component: () => import('../views/Requisitions.vue'),
+    redirect: (to) => ({ name: 'purchase-center', query: { ...to.query, tab: 'requisitions' } }),
     meta: {
       title: '采购申请',
       icon: 'DocumentAdd',
@@ -164,9 +188,21 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'purchase-center',
+    name: 'purchase-center',
+    component: () => import('../views/PurchaseCenter.vue'),
+    meta: {
+      title: '采购中心',
+      icon: 'ShoppingCart',
+      group: '采购管理',
+      permAny: ['requisition:view', 'purchase:view', 'inbound:view'],
+      desc: '采购申请、询价、订单与入库结算统一入口',
+    },
+  },
+  {
     path: 'inquiries',
     name: 'inquiries',
-    component: () => import('../views/Inquiries.vue'),
+    redirect: (to) => ({ name: 'purchase-center', query: { ...to.query, tab: 'inquiries' } }),
     meta: {
       title: '采购询价',
       icon: 'Search',
@@ -178,7 +214,7 @@ export const workspaceRoutes = [
   {
     path: 'purchase-orders',
     name: 'purchase-orders',
-    component: () => import('../views/PurchaseOrders.vue'),
+    redirect: (to) => ({ name: 'purchase-center', query: { ...to.query, tab: 'orders' } }),
     meta: {
       title: '采购订单',
       icon: 'ShoppingCart',
@@ -190,7 +226,7 @@ export const workspaceRoutes = [
   {
     path: 'suppliers',
     name: 'suppliers',
-    component: () => import('../views/Suppliers.vue'),
+    redirect: (to) => ({ name: 'partner-center', query: { ...to.query, tab: 'suppliers' } }),
     meta: {
       title: '供应商管理',
       icon: 'Van',
@@ -204,7 +240,7 @@ export const workspaceRoutes = [
   {
     path: 'boms',
     name: 'boms',
-    component: () => import('../views/Bom.vue'),
+    redirect: (to) => ({ name: 'bom-center', query: { ...to.query, tab: 'list' } }),
     meta: {
       title: 'BOM 物料清单',
       icon: 'Grid',
@@ -214,9 +250,21 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'bom-center',
+    name: 'bom-center',
+    component: () => import('../views/BomCenter.vue'),
+    meta: {
+      title: 'BOM 中心',
+      icon: 'Grid',
+      perm: 'bom:view',
+      group: 'BOM 与工程',
+      desc: 'BOM 清单、工作台、版本与成本统一入口',
+    },
+  },
+  {
     path: 'production',
     name: 'production',
-    component: () => import('../views/Production.vue'),
+    redirect: (to) => ({ name: 'production-center', query: { ...to.query, tab: 'orders' } }),
     meta: {
       title: '生产订单',
       icon: 'SetUp',
@@ -228,13 +276,13 @@ export const workspaceRoutes = [
   {
     path: 'production-center',
     name: 'production-center',
-    component: () => import('../views/ProductionCenter.vue'),
+    component: () => import('../views/ProductionHub.vue'),
     meta: {
-      title: '生产协同中心',
+      title: '生产中心',
       icon: 'Cpu',
       perm: 'production:view',
       group: '生产管理',
-      desc: '销售驱动排程、MRP 齐套、领料超领、报工入库与异常闭环',
+      desc: '生产订单与协同排程统一入口',
     },
   },
 
@@ -268,7 +316,7 @@ export const workspaceRoutes = [
   {
     path: 'inventory',
     name: 'inventory',
-    component: () => import('../views/Inventory.vue'),
+    redirect: (to) => ({ name: 'inventory-center', query: { ...to.query, tab: 'overview' } }),
     meta: {
       title: '库存管理',
       icon: 'Box',
@@ -278,9 +326,21 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'inventory-center',
+    name: 'inventory-center',
+    component: () => import('../views/InventoryCenter.vue'),
+    meta: {
+      title: '库存中心',
+      icon: 'Box',
+      perm: 'inventory:view',
+      group: '库存仓储',
+      desc: '库存总览、明细、预警与批次追溯统一入口',
+    },
+  },
+  {
     path: 'alert-logs',
     name: 'alert-logs',
-    component: () => import('../views/AlertLogs.vue'),
+    redirect: (to) => ({ name: 'inventory-center', query: { ...to.query, tab: 'alert' } }),
     meta: {
       title: '预警记录',
       icon: 'Warning',
@@ -292,7 +352,7 @@ export const workspaceRoutes = [
   {
     path: 'batch-trace',
     name: 'batch-trace',
-    component: () => import('../views/BatchTrace.vue'),
+    redirect: (to) => ({ name: 'inventory-center', query: { ...to.query, tab: 'trace' } }),
     meta: {
       title: '批次追溯',
       icon: 'Connection',
@@ -304,7 +364,7 @@ export const workspaceRoutes = [
   {
     path: 'inbounds',
     name: 'inbounds',
-    component: () => import('../views/Inbound.vue'),
+    redirect: (to) => ({ name: 'warehouse-center', query: { ...to.query, tab: 'inbounds' } }),
     meta: {
       title: '入库单',
       icon: 'Download',
@@ -314,21 +374,33 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'warehouse-center',
+    name: 'warehouse-center',
+    component: () => import('../views/WarehouseCenter.vue'),
+    meta: {
+      title: '仓储中心',
+      icon: 'OfficeBuilding',
+      group: '库存仓储',
+      permAny: ['inbound:view', 'transfer:view', 'inventory:view', 'stocktake:view', 'warehouse:manage'],
+      desc: '入库、调拨、调整、盘点与库位统一入口',
+    },
+  },
+  {
     path: 'outbounds',
     name: 'outbounds',
-    component: () => import('../views/Outbounds.vue'),
+    redirect: (to) => ({ name: 'sales-center', query: { ...to.query, tab: 'outbounds' } }),
     meta: {
       title: '销售出库',
       icon: 'Van',
       perm: 'outbound:view',
-      group: '库存仓储',
+      group: '销售管理',
       desc: '按销售订单分批发货、登记物流与签收',
     },
   },
   {
     path: 'transfers',
     name: 'transfers',
-    component: () => import('../views/Transfers.vue'),
+    redirect: (to) => ({ name: 'warehouse-center', query: { ...to.query, tab: 'transfers' } }),
     meta: {
       title: '库存调拨',
       icon: 'Switch',
@@ -340,7 +412,7 @@ export const workspaceRoutes = [
   {
     path: 'stock-adjustments',
     name: 'stock-adjustments',
-    component: () => import('../views/StockAdjustments.vue'),
+    redirect: (to) => ({ name: 'warehouse-center', query: { ...to.query, tab: 'adjustments' } }),
     meta: {
       title: '库存调整',
       icon: 'EditPen',
@@ -352,7 +424,7 @@ export const workspaceRoutes = [
   {
     path: 'stocktakes',
     name: 'stocktakes',
-    component: () => import('../views/Stocktakes.vue'),
+    redirect: (to) => ({ name: 'warehouse-center', query: { ...to.query, tab: 'stocktakes' } }),
     meta: {
       title: '库存盘点',
       icon: 'DocumentChecked',
@@ -366,7 +438,7 @@ export const workspaceRoutes = [
   {
     path: 'finance',
     name: 'finance',
-    component: () => import('../views/Finance.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'finance' } }),
     meta: {
       title: '财务分析',
       icon: 'Money',
@@ -376,9 +448,21 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'finance-center',
+    name: 'finance-center',
+    component: () => import('../views/FinanceCenter.vue'),
+    meta: {
+      title: '财务中心',
+      icon: 'Money',
+      group: '财务管理',
+      permAny: ['finance:view', 'payable:view', 'invoice:view', 'ledger:view', 'bank:view'],
+      desc: '分析、应收应付、对账、发票、总账、税务与银行对账统一入口',
+    },
+  },
+  {
     path: 'receivables',
     name: 'receivables',
-    component: () => import('../views/Receivables.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'receivables' } }),
     meta: {
       title: '应收与对账',
       icon: 'Tickets',
@@ -390,7 +474,7 @@ export const workspaceRoutes = [
   {
     path: 'payables',
     name: 'payables',
-    component: () => import('../views/Payables.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'payables' } }),
     meta: {
       title: '应付与付款',
       icon: 'Wallet',
@@ -402,7 +486,7 @@ export const workspaceRoutes = [
   {
     path: 'reconciliation',
     name: 'reconciliation',
-    component: () => import('../views/Reconciliation.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'reconciliation' } }),
     meta: {
       title: '对账总览',
       icon: 'DataLine',
@@ -414,7 +498,7 @@ export const workspaceRoutes = [
   {
     path: 'invoices',
     name: 'invoices',
-    component: () => import('../views/Invoices.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'invoices' } }),
     meta: {
       title: '发票管理',
       icon: 'Tickets',
@@ -426,7 +510,7 @@ export const workspaceRoutes = [
   {
     path: 'three-way-match',
     name: 'three-way-match',
-    component: () => import('../views/ThreeWayMatch.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'three-way-match' } }),
     meta: {
       title: '发票三单匹配',
       icon: 'Link',
@@ -450,7 +534,7 @@ export const workspaceRoutes = [
   {
     path: 'ledger',
     name: 'ledger',
-    component: () => import('../views/Ledger.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'ledger' } }),
     meta: {
       title: '总账与报表',
       icon: 'Notebook',
@@ -462,7 +546,7 @@ export const workspaceRoutes = [
   {
     path: 'tax-report',
     name: 'tax-report',
-    component: () => import('../views/TaxReport.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'tax-report' } }),
     meta: {
       title: '税务报表',
       icon: 'DataAnalysis',
@@ -474,7 +558,7 @@ export const workspaceRoutes = [
   {
     path: 'bank-reconciliation',
     name: 'bank-reconciliation',
-    component: () => import('../views/BankReconciliation.vue'),
+    redirect: (to) => ({ name: 'finance-center', query: { ...to.query, tab: 'bank-reconciliation' } }),
     meta: {
       title: '银行对账',
       icon: 'Wallet',
@@ -488,7 +572,7 @@ export const workspaceRoutes = [
   {
     path: 'document-import',
     name: 'document-import',
-    component: () => import('../views/DocumentImport.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'document-import' } }),
     meta: {
       title: '智能文档导入',
       icon: 'DocumentCopy',
@@ -498,9 +582,29 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'ai-hub',
+    name: 'ai-hub',
+    component: () => import('../views/AiHub.vue'),
+    meta: {
+      title: 'AI 智能中心',
+      icon: 'Cpu',
+      group: 'AI 智能中心',
+      permAny: [
+        'ai:insight',
+        'ai:assist',
+        'autonomous:view',
+        'ai:model:view',
+        'dashboard:view',
+        'automation:view',
+        'document:view',
+      ],
+      desc: 'AI 分析、助手、自动工作、模型、风险预警与自动化统一入口',
+    },
+  },
+  {
     path: 'ai-center',
     name: 'ai-center',
-    component: () => import('../views/AiCenter.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'insights' } }),
     meta: {
       title: 'AI 智能中心',
       icon: 'Cpu',
@@ -512,7 +616,7 @@ export const workspaceRoutes = [
   {
     path: 'ai-models',
     name: 'ai-models',
-    component: () => import('../views/AiModelCenter.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'models' } }),
     meta: {
       title: 'AI 模型接入中心',
       icon: 'Connection',
@@ -524,7 +628,7 @@ export const workspaceRoutes = [
   {
     path: 'ai-work-center',
     name: 'ai-work-center',
-    component: () => import('../views/AutonomousWorkCenter.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'work' } }),
     meta: {
       title: 'AI 自动工作中心',
       icon: 'Monitor',
@@ -536,7 +640,7 @@ export const workspaceRoutes = [
   {
     path: 'ai',
     name: 'ai',
-    component: () => import('../views/AiAssistant.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'assistant' } }),
     meta: {
       title: 'AI 经营助手',
       icon: 'MagicStick',
@@ -548,7 +652,7 @@ export const workspaceRoutes = [
   {
     path: 'risk-radar',
     name: 'risk-radar',
-    component: () => import('../views/RiskRadar.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'risk' } }),
     meta: {
       title: '风险雷达',
       icon: 'Aim',
@@ -560,7 +664,7 @@ export const workspaceRoutes = [
   {
     path: 'automations',
     name: 'automations',
-    component: () => import('../views/Automation.vue'),
+    redirect: (to) => ({ name: 'ai-hub', query: { ...to.query, tab: 'automations' } }),
     meta: {
       title: '自动化规则',
       icon: 'SetUp',
@@ -574,12 +678,12 @@ export const workspaceRoutes = [
   {
     path: 'warehouses',
     name: 'warehouses',
-    component: () => import('../views/Warehouses.vue'),
+    redirect: (to) => ({ name: 'warehouse-center', query: { ...to.query, tab: 'warehouses' } }),
     meta: {
       title: '仓库与库位',
       icon: 'OfficeBuilding',
       perm: 'warehouse:manage',
-      group: '企业管理',
+      group: '库存仓储',
       desc: '仓库、库位编码维护',
     },
   },
@@ -754,7 +858,7 @@ export const workspaceRoutes = [
   {
     path: 'pro-inventory',
     name: 'pro-inventory',
-    component: () => import('../views/ProInventory.vue'),
+    redirect: (to) => ({ name: 'inventory-center', query: { ...to.query, tab: 'detail' } }),
     meta: {
       title: '库存明细',
       icon: 'Grid',
@@ -778,7 +882,7 @@ export const workspaceRoutes = [
   {
     path: 'bom-workspace',
     name: 'bom-workspace',
-    component: () => import('../views/ProBom.vue'),
+    redirect: (to) => ({ name: 'bom-center', query: { ...to.query, tab: 'workspace' } }),
     meta: {
       title: 'BOM 工作台',
       icon: 'Files',
@@ -803,23 +907,33 @@ export const workspaceRoutes = [
 
 /** AI 页面上下文：按路径声明业务上下文，避免每个页面各写一套判断 */
 const AI_CONTEXT_BY_PATH = {
+  'sales-center': 'sales',
   quotations: 'sales',
   'sales-orders': 'sales',
+  'purchase-center': 'purchase',
   'purchase-orders': 'purchase',
   'purchase-settlement': 'purchase',
+  'partner-center': 'sales',
   inventory: 'inventory',
+  'inventory-center': 'inventory',
   'pro-inventory': 'inventory',
   production: 'production',
   'production-center': 'production',
   boms: 'bom',
+  'bom-center': 'bom',
   'bom-workspace': 'bom',
+  'finance-center': 'finance',
   finance: 'finance',
   receivables: 'finance',
   payables: 'finance',
+  'warehouse-center': 'inventory',
   quality: 'quality',
+  'ai-hub': 'ai',
 }
 
 for (const route of workspaceRoutes) {
+  // 旧入口保留为 redirect 兼容路由，没有 meta；只给仍渲染页面的路由注入 AI 上下文。
+  if (!route.meta) continue
   const context = AI_CONTEXT_BY_PATH[route.path]
   if (context) route.meta.aiContext = context
 }
