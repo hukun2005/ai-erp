@@ -19,7 +19,7 @@ from ...models import (
     Warehouse,
 )
 from ...utils import gen_order_no
-from . import materials
+from . import legacy_release, materials
 from .common import parse_dt, round_qty
 from .mrp import active_bom, build_materials_from_bom, explode, stock_context
 
@@ -155,8 +155,16 @@ def create_work_order(
     return order
 
 
-def release_work_order(db: Session, order: ProductionOrder, user) -> ProductionOrder:
-    """下达工单：固化 BOM 版本与用料；后续正式 BOM 变更不影响本工单。"""
+def release_work_order(
+    db: Session, order: ProductionOrder, user, *, legacy: bool = False
+) -> ProductionOrder:
+    """下达工单：固化 BOM 版本与用料；后续正式 BOM 变更不影响本工单。
+
+    legacy=True 只供旧 `/api/production-orders` 兼容入口使用，沿用旧页面的
+    工序、BOM 快照、来源关联与成本语义；新生产协同中心使用默认分支。
+    """
+    if legacy:
+        return legacy_release.release_work_order_legacy(db, order, user)
     if order.status not in ("draft", "planned"):
         raise HTTPException(status_code=400, detail="只有草稿或已排程工单可以下达")
     bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else active_bom(db, order.product_id)

@@ -2,14 +2,13 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 import hashlib
-import math
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
@@ -32,17 +31,26 @@ from ..schemas import (
     ProductionCreate,
     ProductionExpenseIn,
 )
-from ..services import document_link as link_service
 from ..services import bom_stock as bom_stock_service
+from ..services.production_center import orders as production_orders
+from ..services.production_center.legacy_release import refresh_cost as _refresh_cost
+from ..services.production_center.queries import list_orders_page, load_order
 from ..services.product_type import ensure_product_type
 from ..services import quality as quality_service
 from ..services.stock import apply_stock_change, default_warehouse
 from ..utils import gen_order_no
 
-router = APIRouter(prefix="/api/production-orders", tags=["生产订单"])
 
-DEFAULT_PROCESSES = ["备料", "加工", "装配", "检验", "包装"]
+def _mark_legacy_api(response: Response) -> None:
+    """旧生产接口保留兼容，但响应明确指向统一生产协同中心。"""
+    response.headers["X-AI-ERP-Deprecated"] = "production-orders; use /api/production-center/orders"
 
+
+router = APIRouter(
+    prefix="/api/production-orders",
+    tags=["生产订单"],
+    dependencies=[Depends(_mark_legacy_api)],
+)
 
 def serialize_order(order: ProductionOrder) -> dict:
     material_cost = sum(
@@ -126,10 +134,7 @@ def serialize_order(order: ProductionOrder) -> dict:
 
 
 def _get(db: Session, order_id: int) -> ProductionOrder:
-    order = db.get(ProductionOrder, order_id)
-    if not order:
-        raise HTTPException(status_code=404, detail="生产订单不存在")
-    return order
+    return load_order(db, order_id, legacy=True)
 
 
 def _active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
@@ -141,15 +146,6 @@ def _active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
     )
 
 
-def _refresh_cost(order: ProductionOrder) -> None:
-    material_cost = sum(
-        (item.issued_qty or 0) * (item.product.cost_price if item.product else 0.0)
-        for item in order.materials
-    )
-    expense_cost = sum(expense.amount for expense in order.expenses)
-    order.total_cost = round(material_cost + expense_cost, 2)
-
-
 @router.get("", summary="生产订单列表")
 def list_orders(
     keyword: str = Query(""),
@@ -159,29 +155,14 @@ def list_orders(
     db: Session = Depends(get_db),
     _: User = Depends(require_perm("production:view")),
 ):
-    stmt = (
-        select(ProductionOrder)
-        .options(
-            selectinload(ProductionOrder.product),
-            selectinload(ProductionOrder.bom),
-            selectinload(ProductionOrder.warehouse),
-            selectinload(ProductionOrder.materials).selectinload(ProductionMaterial.product),
-            selectinload(ProductionOrder.processes),
-            selectinload(ProductionOrder.expenses),
-        )
-        .join(Product, Product.id == ProductionOrder.product_id)
+    total, rows = list_orders_page(
+        db,
+        keyword=keyword,
+        status=status,
+        page=page,
+        page_size=page_size,
+        legacy=True,
     )
-    if keyword:
-        like = f"%{keyword}%"
-        stmt = stmt.where(or_(ProductionOrder.order_no.like(like), Product.name.like(like)))
-    if status:
-        stmt = stmt.where(ProductionOrder.status == status)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(
-        stmt.order_by(ProductionOrder.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
     return {"total": total, "items": [serialize_order(row) for row in rows]}
 
 
@@ -250,57 +231,7 @@ def change_status(
     action = payload.action
 
     if action == "release":
-        if order.status != "draft":
-            raise HTTPException(status_code=400, detail="只有草稿生产订单可以下达")
-        bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else _active_bom(db, order.product_id)
-        if not bom:
-            raise HTTPException(status_code=400, detail="该成品没有启用的 BOM，请先在 BOM 清单中配置用料")
-        ensure_product_type(order.product, "finished_good", "生产产出")
-        ensure_product_type(bom.product, "finished_good", "BOM 成品")
-        for item in bom.items:
-            # 半成品（成品类型但有下级 BOM）也允许作为用料，不再强制必须是原料
-            if item.product and item.product.product_type not in ("raw_material", "finished_good"):
-                raise HTTPException(status_code=400, detail=f"物料 {item.product_id} 类型不支持生产领料")
-        order.bom_id = bom.id
-        order.materials.clear()
-        for item in bom.items:
-            required = math.ceil(item.quantity * order.quantity / (bom.base_qty or 1))
-            order.materials.append(
-                ProductionMaterial(product_id=item.product_id, required_qty=required, issued_qty=0)
-            )
-        # 下达即固化 BOM 快照：后续 BOM 改版/新版本不会改写这张工单的用料依据
-        order.bom_version = bom.version
-        order.bom_snapshot = json.dumps(
-            {
-                "bom_id": bom.id,
-                "bom_no": bom.bom_no,
-                "version": bom.version,
-                "base_qty": bom.base_qty,
-                "audit_status": bom.audit_status,
-                "cost_source": bom.cost_source,
-                "items": [
-                    {
-                        "product_id": item.product_id,
-                        "product_sku": item.product.sku if item.product else "",
-                        "product_name": item.product.name if item.product else "",
-                        "quantity": item.quantity,
-                        "loss_rate": item.loss_rate,
-                        "unit": item.unit,
-                    }
-                    for item in bom.items
-                ],
-                "locked_at": datetime.now().isoformat(),
-            },
-            ensure_ascii=False,
-        )
-        order.processes.clear()
-        for index, name in enumerate(DEFAULT_PROCESSES, start=1):
-            order.processes.append(ProductionProcess(seq=index, name=name, status="pending"))
-        order.status = "released"
-        order.released_at = datetime.now()
-        # 来源销售订单时建立「销售订单 → 生产工单」需求关联（同事务提交）
-        link_service.link_production_to_source(db, order, user.username)
-        _refresh_cost(order)
+        production_orders.release_work_order(db, order, user, legacy=True)
 
     elif action == "complete":
         if order.status not in ("released", "in_progress"):
