@@ -3,14 +3,20 @@
  * AI 智能中心：客户智能、需求预测、供应商评分与 AI 操作审计。
  * 每个 Tab 都按权限显示；后端接口仍会二次校验，隐藏菜单不等于授权。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { decisionApi, aiApi } from '../api'
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()
 const activeTab = ref('customer')
-const loading = ref(false)
+const moduleStates = reactive({
+  customer: { loading: false, loaded: false, error: '' },
+  demand: { loading: false, loaded: false, error: '' },
+  supplier: { loading: false, loaded: false, error: '' },
+  audit: { loading: false, loaded: false, error: '' },
+})
+let authGeneration = 0
 
 const segments = ref({ groups: [] })
 const churn = ref([])
@@ -42,66 +48,145 @@ function money(value) {
 
 const severity = { high: 'danger', medium: 'warning', low: 'info' }
 
-async function loadCustomer() {
+function errorMessage(error) {
+  return error?.response?.data?.detail || error?.message || '该模块数据加载失败'
+}
+
+function throwRequestFailures(results, labels) {
+  const errors = results.flatMap((result, index) =>
+    result.status === 'rejected' ? [`${labels[index]}：${errorMessage(result.reason)}`] : [],
+  )
+  if (errors.length) throw new Error(errors.join('；'))
+}
+
+async function loadCustomer(generation) {
   if (!userStore.hasPerm('customer:view')) return
-  const [seg, churnData, opportunityData] = await Promise.all([
+  const results = await Promise.allSettled([
     decisionApi.customerSegments(),
     decisionApi.customerChurn(),
     decisionApi.customerOpportunities(),
   ])
-  segments.value = seg
-  churn.value = churnData.items || []
-  opportunities.value = opportunityData.items || []
+  if (generation !== authGeneration) return
+  if (results[0].status === 'fulfilled') segments.value = results[0].value
+  if (results[1].status === 'fulfilled') churn.value = results[1].value.items || []
+  if (results[2].status === 'fulfilled') opportunities.value = results[2].value.items || []
+  throwRequestFailures(results, ['客户分层加载失败', '流失预警加载失败', '销售机会加载失败'])
 }
 
-async function loadDemand() {
+async function loadDemand(generation) {
   if (!userStore.hasPerm('ai:forecast')) return
-  demand.value = await decisionApi.demand({ horizon: demandHorizon.value })
-  evaluation.value = await decisionApi.demandEvaluation()
+  const results = await Promise.allSettled([
+    decisionApi.demand({ horizon: demandHorizon.value }),
+    decisionApi.demandEvaluation(),
+  ])
+  if (generation !== authGeneration) return
+  if (results[0].status === 'fulfilled') demand.value = results[0].value
+  if (results[1].status === 'fulfilled') evaluation.value = results[1].value
+  throwRequestFailures(results, ['需求预测加载失败', '预测评估加载失败'])
 }
 
-async function loadSupplier() {
+async function loadSupplier(generation) {
   if (!userStore.hasPerm('purchase:view')) return
-  suppliers.value = (await decisionApi.supplierScores()).items || []
+  const result = await decisionApi.supplierScores()
+  if (generation === authGeneration) suppliers.value = result.items || []
 }
 
-async function loadAudit() {
+async function loadAudit(generation) {
   if (!userStore.hasPerm('audit:view')) return
-  const [logs, levels] = await Promise.all([aiApi.actionLogs({ limit: 50 }), aiApi.actionLevels()])
-  actions.value = logs.items || []
-  actionLevels.value = levels.levels || []
+  const results = await Promise.allSettled([aiApi.actionLogs({ limit: 50 }), aiApi.actionLevels()])
+  if (generation !== authGeneration) return
+  if (results[0].status === 'fulfilled') actions.value = results[0].value.items || []
+  if (results[1].status === 'fulfilled') actionLevels.value = results[1].value.levels || []
+  throwRequestFailures(results, ['操作记录加载失败', '操作级别加载失败'])
 }
 
-async function load() {
-  loading.value = true
+const moduleLoaders = {
+  customer: loadCustomer,
+  demand: loadDemand,
+  supplier: loadSupplier,
+  audit: loadAudit,
+}
+
+async function loadModule(key, force = false) {
+  const state = moduleStates[key]
+  const loader = moduleLoaders[key]
+  if (!state || !loader || state.loading || (state.loaded && !force)) return
+  const generation = authGeneration
+  state.loading = true
+  state.error = ''
   try {
-    await loadCustomer()
-    await loadDemand()
-    await loadSupplier()
-    await loadAudit()
+    await loader(generation)
+    if (generation === authGeneration) state.loaded = true
   } catch (error) {
-    ElMessage.error(error?.response?.data?.detail || '智能中心数据加载失败')
+    if (generation === authGeneration) state.error = errorMessage(error)
   } finally {
-    loading.value = false
+    if (generation === authGeneration) state.loading = false
   }
 }
 
+function refreshActiveModule() {
+  return loadModule(activeTab.value, true)
+}
+
+watch(
+  tabs,
+  (availableTabs) => {
+    if (!availableTabs.some((tab) => tab.key === activeTab.value)) {
+      activeTab.value = availableTabs[0]?.key || ''
+    }
+  },
+  { immediate: true },
+)
+
+watch(activeTab, (key) => loadModule(key), { immediate: true })
+
+watch(
+  () => [
+    userStore.user?.id || userStore.user?.username,
+    userStore.permVersion,
+    userStore.dataScope,
+    userStore.permissions.join('|'),
+  ],
+  () => {
+    authGeneration += 1
+    for (const state of Object.values(moduleStates)) {
+      state.loading = false
+      state.loaded = false
+      state.error = ''
+    }
+    segments.value = { groups: [] }
+    churn.value = []
+    opportunities.value = []
+    demand.value = { items: [], summary: {} }
+    evaluation.value = null
+    suppliers.value = []
+    actions.value = []
+    actionLevels.value = []
+    profile.value = null
+    drawerVisible.value = false
+    profileLoading.value = false
+    loadModule(activeTab.value)
+  },
+)
+
 async function openProfile(customerId) {
+  const generation = authGeneration
   profileLoading.value = true
   drawerVisible.value = true
   try {
-    profile.value = await decisionApi.customerProfile(customerId)
+    const result = await decisionApi.customerProfile(customerId)
+    if (generation === authGeneration) profile.value = result
   } catch (error) {
     ElMessage.error(error?.response?.data?.detail || '画像加载失败')
-    drawerVisible.value = false
+    if (generation === authGeneration) drawerVisible.value = false
   } finally {
-    profileLoading.value = false
+    if (generation === authGeneration) profileLoading.value = false
   }
 }
 
 async function changeHorizon(days) {
   demandHorizon.value = days
-  demand.value = await decisionApi.demand({ horizon: days })
+  await loadModule('demand', true)
 }
 
 async function saveSnapshot(item) {
@@ -117,29 +202,40 @@ async function decide(log, approve) {
   try {
     await aiApi.decideAction(log.id, { approve, comment: approve ? '管理复核通过' : '管理驳回' })
     ElMessage.success(approve ? '已通过' : '已驳回')
-    await loadAudit()
+    await loadModule('audit', true)
   } catch (error) {
     ElMessage.error(error?.response?.data?.detail || '审批失败')
   }
 }
 
-onMounted(load)
 </script>
 
 <template>
-  <div v-loading="loading" class="page">
+  <div class="page">
     <div class="page-header">
       <div>
         <h1 class="page-title">AI 智能中心</h1>
         <p class="page-subtitle">客户、商品、供应商与 AI 操作四条线，全部可追溯到真实数据</p>
       </div>
-      <el-button :loading="loading" @click="load">
+      <el-button :loading="moduleStates[activeTab]?.loading" @click="refreshActiveModule">
         <el-icon><Refresh /></el-icon>&nbsp;刷新
       </el-button>
     </div>
 
-    <el-tabs v-model="activeTab">
-      <el-tab-pane v-for="tab in tabs" :key="tab.key" :label="tab.label" :name="tab.key">
+    <el-empty v-if="!tabs.length" description="当前账号没有可访问的 AI 业务模块" />
+    <el-tabs v-else v-model="activeTab">
+      <el-tab-pane v-for="tab in tabs" :key="tab.key" :label="tab.label" :name="tab.key" lazy>
+        <div v-loading="moduleStates[tab.key].loading" class="ai-module">
+          <el-alert
+            v-if="moduleStates[tab.key].error"
+            :title="moduleStates[tab.key].error"
+            type="error"
+            :closable="false"
+            show-icon
+            class="module-error"
+          >
+            <el-button link type="primary" @click="loadModule(tab.key, true)">重试此模块</el-button>
+          </el-alert>
         <!-- 客户智能 -->
         <template v-if="tab.key === 'customer'">
           <div class="card">
@@ -338,6 +434,7 @@ onMounted(load)
             </el-table>
           </div>
         </template>
+        </div>
       </el-tab-pane>
     </el-tabs>
 
@@ -384,6 +481,10 @@ onMounted(load)
 </template>
 
 <style scoped>
+.module-error {
+  margin-bottom: 12px;
+}
+
 .muted {
   color: var(--text-3, #909399);
   font-size: 12px;
