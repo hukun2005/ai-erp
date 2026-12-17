@@ -5,10 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from app.ai.tools import TOOLS
 from app.ai.tools.base import Tool, ToolContext
 from app.ai.tools.registry import execute, register
+from app.models import AiActionLog, User
 
 
 class _EmptyParams(BaseModel):
@@ -69,3 +71,37 @@ def test_registry_blocks_tool_that_requires_approval():
         assert result.error == "approval_required"
     finally:
         TOOLS.pop(tool.name, None)
+
+
+def test_blocked_tool_records_pending_l3_approval(api):
+    tool = _tool(
+        name="test_approval_log_tool",
+        title="需确认并留痕工具",
+        risk_level="high",
+        requires_approval=True,
+        read_only=False,
+    )
+    register(tool)
+    db = api.session()
+    try:
+        admin = db.scalar(select(User).where(User.username == "admin"))
+        ctx = ToolContext(db=db, user=admin, owner=None)
+        result = execute(tool.name, {"reason": "测试"}, ctx)
+
+        assert result.ok is False
+        assert result.error == "approval_required"
+        assert "审批记录" in result.error_detail
+        log = db.scalar(
+            select(AiActionLog)
+            .where(AiActionLog.tool_name == tool.name)
+            .order_by(AiActionLog.id.desc())
+        )
+        assert log is not None
+        assert log.action_level == "L3"
+        assert log.approval_required is True
+        assert log.approval_status == "pending"
+        assert log.status == "pending_approval"
+        assert log.params == {"reason": "测试"}
+    finally:
+        TOOLS.pop(tool.name, None)
+        db.close()

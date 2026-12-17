@@ -87,10 +87,23 @@ def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult
         return ToolResult.failure("forbidden", "当前角色无权查询该数据，请联系管理员调整权限")
 
     if not tool.effective_auto_executable:
-        return ToolResult.failure(
-            "approval_required",
-            "该能力需要人工确认后才能执行，不能由模型自动运行",
-        )
+        log_id = None
+        try:
+            decision = ai_audit.log_action(
+                ctx.db,
+                ctx.user,
+                ("tool:" + tool.name)[:50],
+                tool_name=tool.name,
+                params=raw_args or {},
+                result="工具风险策略要求人工确认，AI 未执行",
+            )
+            log_id = decision.get("log_id")
+        except Exception:  # noqa: BLE001 审批记录失败不能放行工具
+            logger.exception("写入 AI 工具待审批记录失败：%s", name)
+        detail = "该能力需要人工确认后由业务页面办理，AI 不会自动执行"
+        if log_id:
+            detail += f"；审批记录 #{log_id}"
+        return ToolResult.failure("approval_required", detail)
 
     try:
         args = tool.params.model_validate(raw_args or {})
