@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
+from ..ai_models import legacy as ai_legacy
 from ..ai_models import router as ai_task_router
 from ..config import settings
 from ..models import Customer, Product, Supplier
@@ -445,12 +446,13 @@ def _post_completion(payload: dict) -> dict:
 
 def _post_completion_legacy(payload: dict) -> dict:
     """带一次重试的模型调用：429/5xx 与连接错误才重试，鉴权错误直接报。"""
-    url = f"{settings.VISION_BASE_URL.rstrip('/')}/chat/completions"
-    headers = {"Authorization": f"Bearer {settings.VISION_API_KEY}"}
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            with httpx.Client(timeout=settings.VISION_TIMEOUT_SECONDS) as client:
-                response = client.post(url, headers=headers, json=payload)
+            response = ai_legacy.post_chat(
+                payload,
+                name="vision",
+                client_factory=lambda timeout: httpx.Client(timeout=timeout),
+            )
             if response.status_code in RETRYABLE_STATUS and attempt < MAX_ATTEMPTS:
                 time.sleep(RETRY_DELAY_SECONDS)
                 continue

@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 import httpx
 
+from ...ai_models import legacy as ai_legacy
 from ...ai_models import router as ai_task_router
 from ...config import settings
 from . import parsers, registry
@@ -185,16 +186,14 @@ def _llm_classify(summary: List[dict], warnings: List[str]) -> Optional[Dict[int
             warnings.append("AI 分类调用失败，已使用本地规则完成识别")
             return None
     else:
-        url = "%s/chat/completions" % settings.LLM_BASE_URL.rstrip("/")
         try:
-            with httpx.Client(timeout=httpx.Timeout(settings.LLM_TIMEOUT_SECONDS)) as client:
-                response = client.post(
-                    url,
-                    headers={"Authorization": "Bearer %s" % settings.LLM_API_KEY},
-                    json=payload,
-                )
-                response.raise_for_status()
-                data = response.json()
+            response = ai_legacy.post_chat(
+                payload,
+                name="llm",
+                client_factory=lambda timeout: httpx.Client(timeout=httpx.Timeout(timeout)),
+            )
+            response.raise_for_status()
+            data = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("文档分类大模型调用失败，降级为规则引擎：%s", exc)
             warnings.append("AI 分类暂不可用，已使用本地规则完成识别")
