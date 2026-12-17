@@ -7,7 +7,13 @@ import Stocktakes from './Stocktakes.vue'
 import Warehouses from './Warehouses.vue'
 
 const tabs = [
-  { name: 'inbounds', label: '入库单', component: Inbound, perm: 'inbound:view' },
+  {
+    name: 'inbounds',
+    label: '入库单',
+    component: Inbound,
+    perm: 'inbound:view',
+    actions: [{ label: '登记入库', to: '/inbounds', query: { new: '1' }, perm: 'inbound:manage' }],
+  },
   { name: 'transfers', label: '库存调拨', component: Transfers, perm: 'transfer:view' },
   { name: 'adjustments', label: '库存调整', component: StockAdjustments, perm: 'inventory:view' },
   { name: 'stocktakes', label: '库存盘点', component: Stocktakes, perm: 'stocktake:view' },
