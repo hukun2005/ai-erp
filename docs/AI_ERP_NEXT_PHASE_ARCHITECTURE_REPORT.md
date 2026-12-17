@@ -92,7 +92,7 @@
 - `.env` 兼容通道已集中但仍独立于模型中心预算、能力检测和主备切换；视觉解析仍有 `vision.py` 与 `ocr.py` 两套业务逻辑。
 - 工具风险已写入 L3 待审批记录，但尚未提供审批通过后的 AI 写工具执行器与 `AutonomousTask` 任务链。
 - `timeout_seconds` 尚未在同步执行器中强制执行；`output_schema` 仍为通用 object。
-- `AutonomousTask` 任务中心未重新做全量并发/恢复审计。
+- `AutonomousTask` 既有 reliability / engine / security / anomaly 测试 **38 passed**（350.02s）；尚未做多进程/多实例与真实故障恢复审计。
 - OCR 网关调用未传入当前用户，调用日志用户归属待补。
 - 现有模型调用测试主要覆盖 mock/路由，不覆盖真实多模型切换。
 
@@ -155,7 +155,7 @@
 已完成/已有证据：
 
 - 现有 `test_concurrency.py`、`test_idempotency_flow.py`、`test_pr05_bom_production.py`、`test_production_center.py` 等覆盖并发读、重复提交、生产领料幂等、重复出库/审核。
-- 本轮生产相关回归 58 passed（615.42s）；财务/应收/应付/决策回归 19 passed、17 passed；财务字段审计与尾差扫描测试 3 passed。
+- 本轮生产相关回归 58 passed（615.42s）；财务/应收/应付/决策回归 19 passed、17 passed；财务字段审计与尾差扫描测试 3 passed；`AutonomousTask` reliability / engine / security / anomaly 测试 38 passed（350.02s）。
 - 100 并发读基准（SQLite + TestClient）修复连接池后错误率 0，但延迟不达标。
 
 未完成：
