@@ -130,8 +130,18 @@ def create_endpoint(
     return endpoint
 
 
-def emit(db: Session, event: str, payload: Dict, dedupe_key: str = "", deliver_now: bool = True) -> Dict:
-    """记录事件并按订阅投递；返回本次创建的投递条数。"""
+def emit(
+    db: Session,
+    event: str,
+    payload: Dict,
+    dedupe_key: str = "",
+    deliver_now: Optional[bool] = None,
+) -> Dict:
+    """记录事件并按订阅投递；返回本次创建的投递条数。
+
+    deliver_now=None 时读取 `WEBHOOK_DELIVERY_MODE`（默认 sync）；
+    async 模式下只入队，由后台线程投递，业务事务不被订阅端响应时间拖慢。
+    """
     endpoints = db.scalars(
         select(WebhookEndpoint).where(WebhookEndpoint.is_active == True)  # noqa: E712
     ).all()
@@ -163,13 +173,25 @@ def emit(db: Session, event: str, payload: Dict, dedupe_key: str = "", deliver_n
     if not created:
         return {"event": event, "queued": 0}
     db.commit()
-    if deliver_now:
-        for delivery in created:
-            try:
-                _attempt(db, delivery, endpoint=db.get(WebhookEndpoint, delivery.endpoint_id))
-            except Exception:  # pragma: no cover - 投递失败已在 _attempt 内记录
-                logger.exception("Webhook 即时投递异常：%s", delivery.id)
-    return {"event": event, "queued": len(created)}
+    from ..config import settings
+
+    async_mode = (not deliver_now) if deliver_now is not None else settings.WEBHOOK_DELIVERY_MODE == "async"
+    if async_mode:
+        from . import webhook_queue
+
+        enqueued = sum(1 for delivery in created if webhook_queue.enqueue(delivery.id))
+        return {
+            "event": event,
+            "queued": len(created),
+            "mode": "async",
+            "enqueued": enqueued,
+        }
+    for delivery in created:
+        try:
+            _attempt(db, delivery, endpoint=db.get(WebhookEndpoint, delivery.endpoint_id))
+        except Exception:  # pragma: no cover - 投递失败已在 _attempt 内记录
+            logger.exception("Webhook 即时投递异常：%s", delivery.id)
+    return {"event": event, "queued": len(created), "mode": "sync"}
 
 
 def _attempt(db: Session, delivery: WebhookDelivery, endpoint: Optional[WebhookEndpoint]) -> None:

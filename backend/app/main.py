@@ -121,9 +121,15 @@ async def lifespan(app: FastAPI):
         db.close()
     # 后台巡检与自动化规则求值；没有它，没人动库存时系统永远不预警
     scheduler.start()
+    # Webhook 异步投递模式才启动队列线程；默认 sync 模式不额外占用线程
+    from .services import webhook_queue
+
+    if settings.WEBHOOK_DELIVERY_MODE == "async":
+        webhook_queue.start()
     try:
         yield
     finally:
+        webhook_queue.stop()
         await scheduler.stop()
 
 

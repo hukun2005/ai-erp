@@ -1072,3 +1072,17 @@ export const setupApi = {
   status: () => http.get('/setup/status'),
   markStep: (key, data) => http.post(`/setup/steps/${key}`, data),
 }
+
+/** 开放 API 管理中心：客户端密钥、Webhook 订阅、投递记录与运行时状态 */
+export const openApiApi = {
+  clients: () => http.get('/open/clients'),
+  createClient: (data) => http.post('/open/clients', data),
+  updateClient: (id, data) => http.patch(`/open/clients/${id}`, data),
+  rotateClient: (id) => http.post(`/open/clients/${id}/rotate`),
+  webhooks: () => http.get('/open/webhooks'),
+  createWebhook: (data) => http.post('/open/webhooks', data),
+  updateWebhook: (id, data) => http.patch(`/open/webhooks/${id}`, data),
+  deliveries: (params) => http.get('/open/webhooks/deliveries', { params }),
+  retryDelivery: (id) => http.post(`/open/webhooks/deliveries/${id}/retry`),
+  runtime: () => http.get('/open/runtime'),
+}

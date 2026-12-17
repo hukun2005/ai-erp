@@ -4,18 +4,15 @@
 - 数据库只存 SHA-256 哈希与前缀，明文只在创建/轮换时返回一次；
 - 每个客户端可勾选 scope（stock:read / orders:read），越权直接 403；
 - 停用客户端立即失效；
-- 限流为进程内滑动窗口：单实例精确，多实例需网关或共享存储（已在文档登记）。
+- 限流通过 services.rate_limit 抽象：默认进程内滑动窗口，配置 REDIS_URL 后可切 redis 共享额度。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import secrets
-import threading
-import time
-from collections import deque
 from datetime import datetime
-from typing import Deque, Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -95,24 +92,12 @@ def ip_allowlist_of(client: ApiClient) -> List[str]:
     return [item.strip() for item in (client.ip_allowlist or "").split(",") if item.strip()]
 
 
-_rate_lock = threading.Lock()
-_rate_buckets: Dict[str, Deque[float]] = {}
-
-
 def _check_rate_limit(client: ApiClient, now: Optional[float] = None) -> None:
+    """按客户端限流；桶键为密钥哈希，客户端重建/轮换不会继承旧窗口。"""
+    from .rate_limit import get_limiter
+
     limit = max(1, int(client.rate_limit_per_min or 60))
-    current = now if now is not None else time.monotonic()
-    with _rate_lock:
-        # 以密钥哈希为桶键：客户端重建/轮换不会继承旧窗口，也不会跨客户端串号
-        bucket = _rate_buckets.setdefault(client.key_hash, deque())
-        while bucket and current - bucket[0] >= 60:
-            bucket.popleft()
-        if len(bucket) >= limit:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"调用频率超过限制（{limit} 次/分钟）",
-            )
-        bucket.append(current)
+    get_limiter().hit(f"open_api:{client.key_hash}", limit, 60.0)
 
 
 def authenticate(db: Session, raw_key: str, required_scope: str, client_ip: str = "") -> ApiClient:

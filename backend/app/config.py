@@ -155,6 +155,13 @@ class Settings:
     BACKUP_AUTO_ENABLED: bool = os.getenv("BACKUP_AUTO_ENABLED", "0") not in ("0", "false", "False", "")
     BACKUP_AUTO_INTERVAL_HOURS: int = int(os.getenv("BACKUP_AUTO_INTERVAL_HOURS", "24"))
 
+    # ---- 开放 API 运行参数 ----
+    # 限流后端：memory=进程内（默认）/ redis=多实例共享，需要 REDIS_URL
+    API_RATE_LIMIT_BACKEND: str = os.getenv("API_RATE_LIMIT_BACKEND", "memory").strip().lower()
+    REDIS_URL: str = os.getenv("REDIS_URL", "")
+    # Webhook 投递模式：sync=即时投递（默认，兼容旧行为）/ async=业务只入队，后台线程投递
+    WEBHOOK_DELIVERY_MODE: str = os.getenv("WEBHOOK_DELIVERY_MODE", "sync").strip().lower()
+
     @property
     def llm_enabled(self) -> bool:
         return bool(self.LLM_API_KEY)
@@ -196,6 +203,16 @@ if settings.SALES_SHIPPING_MODE not in ("outbound", "direct"):
 if settings.COST_METHOD not in ("moving_average", "fifo"):
     raise ValueError(
         f"COST_METHOD 只能是 moving_average 或 fifo，当前为「{settings.COST_METHOD}」"
+    )
+
+if settings.API_RATE_LIMIT_BACKEND not in ("memory", "redis"):
+    raise ValueError(
+        f"API_RATE_LIMIT_BACKEND 只能是 memory 或 redis，当前为「{settings.API_RATE_LIMIT_BACKEND}」"
+    )
+
+if settings.WEBHOOK_DELIVERY_MODE not in ("sync", "async"):
+    raise ValueError(
+        f"WEBHOOK_DELIVERY_MODE 只能是 sync 或 async，当前为「{settings.WEBHOOK_DELIVERY_MODE}」"
     )
 
 _LLM_LIMITS = {
