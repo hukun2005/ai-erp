@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ProTable 性能基准</title>
+  </head>
+  <body>
+    <div id="bench-root"></div>
+    <script type="module">
+      import { createApp, h, nextTick, ref } from 'vue'
+      import { createPinia } from 'pinia'
+      import ElementPlus from 'element-plus'
+      import 'element-plus/dist/index.css'
+      import ProTable from '/src/components/ProTable.vue'
+
+      const root = document.querySelector('#bench-root')
+      const rows = ref([])
+      const summary = ref({})
+      const columns = [
+        { key: 'sku', label: '物料代码', width: 140, type: 'code', sortable: true, fixed: 'left' },
+        { key: 'name', label: '物料名称', width: 180 },
+        { key: 'warehouse', label: '仓库', width: 110 },
+        { key: 'status', label: '状态', width: 100, type: 'status' },
+        { key: 'qty', label: '库存数量', width: 110, type: 'number', align: 'right', sortable: true },
+        { key: 'amount', label: '库存金额', width: 140, type: 'money', align: 'right', sortable: true },
+      ]
+      const filterFields = [
+        {
+          key: 'status',
+          label: '状态',
+          type: 'select',
+          options: [
+            { label: '正常', value: 'normal' },
+            { label: '预警', value: 'warning' },
+          ],
+        },
+        { key: 'warehouse', label: '仓库', type: 'text' },
+      ]
+
+      function makeRows(count) {
+        return Array.from({ length: count }, (_, index) => ({
+          id: index + 1,
+          sku: `SKU-${String(index + 1).padStart(6, '0')}`,
+          name: `基准物料 ${index + 1}`,
+          warehouse: index % 3 === 0 ? '华东仓' : '主仓',
+          status: index % 7 === 0 ? 'warning' : 'normal',
+          qty: (index * 13) % 1000,
+          amount: ((index * 13) % 1000) * 12.5,
+        }))
+      }
+
+      function nextFrame() {
+        return new Promise((resolve) => requestAnimationFrame(() => resolve()))
+      }
+
+      async function settle() {
+        await nextTick()
+        await nextFrame()
+        await nextFrame()
+      }
+
+      let app = null
+      let allRows = []
+      let currentRows = ref([])
+
+      window.__proTableBench = {
+        async render(count) {
+          if (app) app.unmount()
+          allRows = makeRows(count)
+          currentRows = ref(allRows.slice())
+          summary.value = { 当前行数: count, 金额合计: '¥123,456.00' }
+          const query = ref({})
+          app = createApp({
+            render() {
+              return h('div', { style: 'padding:16px;min-width:1080px' }, [
+                h(ProTable, {
+                  columns,
+                  data: currentRows.value,
+                  total: currentRows.value.length,
+                  page: 1,
+                  pageSize: Math.max(20, currentRows.value.length),
+                  pageSizes: [20, 50, 100, 200, 1000, 5000, 10000, 50000],
+                  searchable: true,
+                  filterFields,
+                  selectable: true,
+                  keyword: query.value.keyword || '',
+                  summary: summary.value,
+                  height: 520,
+                  'onUpdate:keyword': (value) => {
+                    query.value = { ...query.value, keyword: value }
+                  },
+                  onQueryChange: (payload) => {
+                    query.value = payload
+                    const term = String(payload.keyword || '').trim().toLowerCase()
+                    currentRows.value = allRows.filter((row) => {
+                      if (term && !row.sku.toLowerCase().includes(term) && !row.name.toLowerCase().includes(term)) {
+                        return false
+                      }
+                      if (payload.status && row.status !== payload.status) return false
+                      if (payload.warehouse && !row.warehouse.includes(payload.warehouse)) return false
+                      return true
+                    })
+                  },
+                }),
+              ])
+            },
+          })
+          app.use(createPinia())
+          app.use(ElementPlus)
+          const started = performance.now()
+          app.mount(root)
+          await settle()
+          return Math.round((performance.now() - started) * 10) / 10
+        },
+        async filter(term) {
+          const started = performance.now()
+          const needle = String(term).toLowerCase()
+          const next = allRows.filter(
+            (row) => row.sku.toLowerCase().includes(needle) || row.name.toLowerCase().includes(needle),
+          )
+          const queryStarted = performance.now()
+          allRows.filter((row) => row.sku.toLowerCase().includes(needle))
+          const queryMs = performance.now() - queryStarted
+          currentRows.value = next
+          await settle()
+          return {
+            queryMs: Math.round(queryMs * 10) / 10,
+            totalMs: Math.round((performance.now() - started) * 10) / 10,
+            rows: next.length,
+          }
+        },
+        async sort(direction = 'desc') {
+          const started = performance.now()
+          const next = allRows.slice().sort((a, b) => (direction === 'desc' ? b.qty - a.qty : a.qty - b.qty))
+          currentRows.value = next
+          await settle()
+          return Math.round((performance.now() - started) * 10) / 10
+        },
+        async filterStatus(status = 'normal') {
+          const started = performance.now()
+          currentRows.value = allRows.filter((row) => row.status === status)
+          await settle()
+          return {
+            totalMs: Math.round((performance.now() - started) * 10) / 10,
+            rows: currentRows.value.length,
+          }
+        },
+        async scroll(frames = 12) {
+          const body =
+            root.querySelector('.el-table-v2__body') || root.querySelector('.el-table__body-wrapper')
+          if (!body) return { frames: 0, totalMs: 0, averageFrameMs: 0 }
+          const started = performance.now()
+          for (let index = 0; index < frames; index += 1) {
+            body.scrollTop = index * 180
+            await nextFrame()
+          }
+          const totalMs = performance.now() - started
+          return {
+            frames,
+            totalMs: Math.round(totalMs * 10) / 10,
+            averageFrameMs: Math.round((totalMs / frames) * 10) / 10,
+          }
+        },
+        memory() {
+          return window.performance.memory
+            ? Math.round(window.performance.memory.usedJSHeapSize / 1048576)
+            : null
+        },
+        virtualized() {
+          return !!root.querySelector('.el-table-v2')
+        },
+      }
+      window.__proTableBenchReady = true
+    </script>
+  </body>
+</html>

@@ -84,6 +84,7 @@ def test_consolidated_centers_keep_single_nav_entry_and_actions():
         "production-center",
         "finance-center",
         "ai-hub",
+        "system-center",
     }
     perms = {
         "quote:view", "sales:view", "outbound:view", "return:view",
@@ -94,6 +95,7 @@ def test_consolidated_centers_keep_single_nav_entry_and_actions():
         "payable:view", "invoice:view", "ledger:view", "bank:view",
         "ai:insight", "ai:assist", "autonomous:view",
         "ai:model:view", "dashboard:view", "automation:view", "document:view",
+        "user:manage", "audit:view", "notify:manage", "approval:manage", "credit:manage",
     }
     groups = menu_for(lambda perm: perm in perms)
     pages = {page["name"]: page for group in groups for page in group["pages"]}
@@ -109,6 +111,8 @@ def test_consolidated_centers_keep_single_nav_entry_and_actions():
         "three-way-match", "ledger", "tax-report", "bank-reconciliation",
         "document-import", "ai-center", "ai-models", "ai-work-center",
         "ai", "risk-radar", "automations",
+        "users", "access-control", "data-scope", "approval-settings", "audit-logs",
+        "backup", "feishu", "system-settings", "setup-center",
     ):
         assert old not in pages
 
@@ -120,6 +124,9 @@ def test_consolidated_centers_keep_single_nav_entry_and_actions():
     assert "finance:manage" in {a["permission"] for a in pages["finance-center"]["actions"]}
     assert "customer:manage" in {a["permission"] for a in pages["partner-center"]["actions"]}
     assert "warehouse:manage" in {a["permission"] for a in pages["warehouse-center"]["actions"]}
+    assert {"user:manage", "audit:view", "notify:manage", "automation:manage"} <= {
+        a["permission"] for a in pages["system-center"]["actions"]
+    }
 
     # 只有库存查看权限的角色仍看不到 BOM / 生产中心
     inventory_only = menu_for(lambda perm: perm == "inventory:view")

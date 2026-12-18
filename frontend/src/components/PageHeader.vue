@@ -42,6 +42,8 @@ defineProps({
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -51,6 +53,7 @@ defineProps({
   }
   .header-actions {
     width: 100%;
+    justify-content: flex-start;
   }
 }
 </style>

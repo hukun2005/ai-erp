@@ -3,9 +3,12 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import PageHeader from '../components/PageHeader.vue'
+import CenterWorkbench from '../components/CenterWorkbench.vue'
+import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
+  workbenchKey: { type: String, default: '' },
 })
 
 const route = useRoute()
@@ -57,6 +60,7 @@ function runAction(action) {
   <div class="business-center">
     <PageHeader :title="centerTitle" :description="centerDescription">
       <template #actions>
+        <CenterQuickSearch />
         <el-button
           v-for="action in activeActions"
           :key="action.label"
@@ -68,6 +72,7 @@ function runAction(action) {
         </el-button>
       </template>
     </PageHeader>
+    <CenterWorkbench v-if="workbenchKey" :center-key="workbenchKey" />
     <el-empty v-if="availableTabs.length === 0" description="当前账号没有可访问的业务页面" />
     <el-tabs v-else v-model="active" class="center-tabs">
       <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name">

@@ -12,11 +12,13 @@ def test_money_field_audit_classifies_float_columns():
     rows = scan_float_columns()
     summary = summarize(rows)
 
-    assert summary["total"] == 251
+    # PR #81 新增 production_step_reports.std_hours / actual_hours 两列（工时测量值）。
+    # 已核对模型列类型和工序报工业务含义，归入 rate_or_measurement，不是金额。
+    assert summary["total"] == 253
     assert summary["counts"] == {
         "money": 108,
         "quantity": 82,
-        "rate_or_measurement": 57,
+        "rate_or_measurement": 59,
         "ambiguous": 4,
         "other_float": 0,
     }
@@ -32,3 +34,5 @@ def test_money_field_classification_keeps_rate_and_quantity_separate():
     assert classify_float_column("production_sales_profit", "margin") == "rate_or_measurement"
     assert classify_float_column("prediction_snapshots", "predicted") == "ambiguous"
     assert classify_float_column("decision_records", "accuracy") == "rate_or_measurement"
+    assert classify_float_column("production_step_reports", "std_hours") == "rate_or_measurement"
+    assert classify_float_column("production_step_reports", "actual_hours") == "rate_or_measurement"

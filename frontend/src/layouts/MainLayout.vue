@@ -49,12 +49,19 @@ async function loadUnread() {
   }
 }
 
+const baseRoutes = computed(() => visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm))
 const routes = computed(() => {
-  const base = visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm)
-  // 后端菜单是权威来源：只渲染当前账号被授权的页面，防止前端缓存旧权限
+  const base = baseRoutes.value
+  // 后端菜单是导航权威：旧系统地址仅保留直达兼容，不重复出现在侧栏。
   const allowed = userStore.menuPageNames
   if (!allowed.length) return base
   return base.filter((item) => allowed.includes(item.name))
+})
+const accessibleRoutes = computed(() => {
+  const base = baseRoutes.value
+  const allowed = userStore.menuPageNames
+  if (!allowed.length) return base
+  return base.filter((item) => allowed.includes(item.name) || item.meta.legacy)
 })
 const groups = computed(() => buildNavGroups(routes.value))
 const tabs = computed(() => tabsStore.tabs)
@@ -62,7 +69,9 @@ const recent = computed(() => {
   recentVersion.value
   return recentNavItems(routes.value)
 })
-const currentRoute = computed(() => routes.value.find((item) => `/${item.path}` === route.path))
+const currentRoute = computed(() =>
+  accessibleRoutes.value.find((item) => `/${item.path}` === route.path),
+)
 const currentGroupName = computed(() => currentRoute.value?.meta.group || '经营工作台')
 const currentTitle = computed(() => route.meta.title || currentRoute.value?.meta.title || '经营看板')
 
@@ -161,7 +170,11 @@ async function refreshPermissions() {
   try {
     await userStore.refresh()
     // 已打开的无权限页面立即重新检查授权
-    if (route.name && routes.value.length && !routes.value.some((item) => item.name === route.name)) {
+    if (
+      route.name &&
+      accessibleRoutes.value.length &&
+      !accessibleRoutes.value.some((item) => item.name === route.name)
+    ) {
       await router.replace('/dashboard')
     }
   } catch {

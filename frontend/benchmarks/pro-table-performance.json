@@ -1,0 +1,97 @@
+{
+  "capturedAt": "2026-12-18T08:07:59.983Z",
+  "environment": {
+    "browser": "Playwright Chromium 1259",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "note": "合成行仅用于表格性能基准，不代表业务数据；超过 2000 行自动启用虚拟滚动。"
+  },
+  "results": [
+    {
+      "rows": 1000,
+      "firstRenderMs": 1517.3,
+      "search": {
+        "queryMs": 0,
+        "totalMs": 62,
+        "rows": 10
+      },
+      "sortMs": 943.4,
+      "filter": {
+        "totalMs": 764.9,
+        "rows": 857
+      },
+      "scroll": {
+        "frames": 12,
+        "totalMs": 168.9,
+        "averageFrameMs": 14.1
+      },
+      "memoryMb": 242,
+      "virtualized": false
+    },
+    {
+      "rows": 5000,
+      "firstRenderMs": 33.2,
+      "search": {
+        "queryMs": 0.2,
+        "totalMs": 26.1,
+        "rows": 10
+      },
+      "sortMs": 33.6,
+      "filter": {
+        "totalMs": 33.3,
+        "rows": 4285
+      },
+      "scroll": {
+        "frames": 12,
+        "totalMs": 199.9,
+        "averageFrameMs": 16.7
+      },
+      "memoryMb": 242,
+      "virtualized": true
+    },
+    {
+      "rows": 10000,
+      "firstRenderMs": 20.3,
+      "search": {
+        "queryMs": 0.2,
+        "totalMs": 24.2,
+        "rows": 10
+      },
+      "sortMs": 32.9,
+      "filter": {
+        "totalMs": 33.5,
+        "rows": 8571
+      },
+      "scroll": {
+        "frames": 12,
+        "totalMs": 200.3,
+        "averageFrameMs": 16.7
+      },
+      "memoryMb": 242,
+      "virtualized": true
+    },
+    {
+      "rows": 50000,
+      "firstRenderMs": 21.7,
+      "search": {
+        "queryMs": 1.1,
+        "totalMs": 30.4,
+        "rows": 10
+      },
+      "sortMs": 32.4,
+      "filter": {
+        "totalMs": 33.3,
+        "rows": 42857
+      },
+      "scroll": {
+        "frames": 12,
+        "totalMs": 197.1,
+        "averageFrameMs": 16.4
+      },
+      "memoryMb": 242,
+      "virtualized": true
+    }
+  ]
+}

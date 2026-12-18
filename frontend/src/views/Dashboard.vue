@@ -6,12 +6,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
-import { aiApi, approvalApi, dashboardApi } from '../api'
+import { aiApi, approvalApi, dashboardApi, financeApi } from '../api'
 import { useUserStore } from '../stores/user'
 import WorkflowBoard from '../components/WorkflowBoard.vue'
 import PageHeader from '../components/PageHeader.vue'
 import MetricCard from '../components/MetricCard.vue'
 import ChartContainer from '../components/ChartContainer.vue'
+import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -28,6 +29,9 @@ const trendLoading = ref(false)
 const categoryData = ref([])
 const categoryError = ref('')
 const categoryLoading = ref(false)
+const financeTrend = ref([])
+const financeTrendError = ref('')
+const financeTrendLoading = ref(false)
 const summaryLoading = ref(false)
 const insightsError = ref('')
 const ordersError = ref('')
@@ -35,13 +39,16 @@ const approvalError = ref('')
 const summaryError = ref('')
 let trendRequestId = 0
 let categoryRequestId = 0
+let financeRequestId = 0
 let approvalRequestId = 0
 const dashboardSectionIds = { summary: 0, insights: 0, orders: 0 }
 
 const trendRef = ref()
 const pieRef = ref()
+const financeRef = ref()
 let trendChart = null
 let pieChart = null
+let financeChart = null
 
 const todayLabel = new Intl.DateTimeFormat('zh-CN', {
   month: 'long',
@@ -305,6 +312,62 @@ async function loadTrend() {
   }
 }
 
+function renderFinanceTrend() {
+  if (!financeRef.value) return
+  if (!financeChart) financeChart = echarts.init(financeRef.value)
+  const dates = financeTrend.value.map((item) => String(item.date || '').slice(5))
+  financeChart.setOption({
+    tooltip: { trigger: 'axis', valueFormatter: (value) => money(value) },
+    legend: { data: ['收入', '成本', '毛利'], top: 0, right: 4, itemWidth: 10, itemHeight: 10 },
+    grid: { left: 8, right: 16, top: 36, bottom: 4, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: dates,
+      axisLabel: { color: '#9ca3af', fontSize: 11 },
+      axisLine: { lineStyle: { color: '#e5e7eb' } },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { color: '#9ca3af', fontSize: 11, formatter: (value) => compactMoney(value) },
+      splitLine: { lineStyle: { color: '#f1f5f9' } },
+    },
+    series: [
+      { name: '收入', type: 'line', smooth: true, showSymbol: false, data: financeTrend.value.map((item) => item.revenue), lineStyle: { color: '#6366f1', width: 2 } },
+      { name: '成本', type: 'line', smooth: true, showSymbol: false, data: financeTrend.value.map((item) => item.cost), lineStyle: { color: '#f59e0b', width: 2 } },
+      { name: '毛利', type: 'line', smooth: true, showSymbol: false, data: financeTrend.value.map((item) => item.profit), lineStyle: { color: '#10b981', width: 2 } },
+    ],
+  })
+}
+
+async function loadFinanceTrend() {
+  if (!userStore.hasPerm('finance:view')) {
+    financeTrend.value = []
+    financeTrendError.value = ''
+    return
+  }
+  const requestId = ++financeRequestId
+  financeTrendLoading.value = true
+  financeTrendError.value = ''
+  try {
+    const result = await financeApi.trend(trendDays.value)
+    if (requestId !== financeRequestId) return
+    financeTrend.value = Array.isArray(result) ? result : []
+    await nextTick()
+    if (requestId === financeRequestId) renderFinanceTrend()
+  } catch (error) {
+    if (requestId === financeRequestId) {
+      financeTrendError.value = error?.response?.data?.detail || '收入成本毛利趋势加载失败'
+    }
+  } finally {
+    if (requestId === financeRequestId) financeTrendLoading.value = false
+  }
+}
+
+function onTrendDaysChange() {
+  loadTrend()
+  loadFinanceTrend()
+}
+
 async function loadCategoryDistribution() {
   const requestId = ++categoryRequestId
   categoryLoading.value = true
@@ -327,6 +390,7 @@ async function loadCategoryDistribution() {
 function resize() {
   trendChart?.resize()
   pieChart?.resize()
+  financeChart?.resize()
 }
 
 async function loadApprovalCount() {
@@ -374,6 +438,7 @@ const sectionLoaders = {
   trend: loadTrend,
   category: loadCategoryDistribution,
   approvals: loadApprovalCount,
+  finance: loadFinanceTrend,
 }
 
 async function loadAll() {
@@ -414,6 +479,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
   trendChart?.dispose()
   pieChart?.dispose()
+  financeChart?.dispose()
 })
 </script>
 
@@ -424,6 +490,7 @@ onBeforeUnmount(() => {
       :description="dashboardDescription"
     >
       <template #actions>
+        <CenterQuickSearch />
         <el-button :loading="refreshing" @click="refresh">
           <el-icon><Refresh /></el-icon>&nbsp;刷新
         </el-button>
@@ -497,7 +564,7 @@ onBeforeUnmount(() => {
         @retry="loadTrend"
       >
         <template #actions>
-          <el-radio-group v-model="trendDays" size="small" @change="loadTrend">
+          <el-radio-group v-model="trendDays" size="small" @change="onTrendDaysChange">
             <el-radio-button :value="7">7 天</el-radio-button>
             <el-radio-button :value="30">30 天</el-radio-button>
           </el-radio-group>
@@ -542,6 +609,19 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <ChartContainer
+      v-if="userStore.hasPerm('finance:view')"
+      title="收入、成本与毛利趋势"
+      subtitle="来自财务趋势接口；成本按销售订单商品当前成本价统计"
+      :loading="financeTrendLoading"
+      :error="financeTrendError"
+      :empty="!financeTrend.length && !financeTrendLoading && !financeTrendError"
+      empty-text="这段时间还没有财务趋势数据"
+      @retry="loadFinanceTrend"
+    >
+      <div ref="financeRef" class="chart finance-chart"></div>
+    </ChartContainer>
 
     <div class="row row-secondary">
       <div class="card">
@@ -804,6 +884,11 @@ onBeforeUnmount(() => {
 
 .pie-chart {
   height: 268px;
+}
+
+.finance-chart {
+  height: 300px;
+  margin-bottom: 14px;
 }
 
 /* 没数据时用浮层盖住空坐标系，而不是把图表容器藏起来（隐藏后 ECharts 会按 0 宽度初始化） */

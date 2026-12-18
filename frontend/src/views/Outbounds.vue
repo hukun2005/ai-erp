@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { outboundApi } from '../api'
 import PrintDialog from '../components/PrintDialog.vue'
@@ -15,6 +16,18 @@ const amountSum = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const query = reactive({ keyword: '', status: '', sort: 'created_desc' })
+const route = useRoute()
+if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
+if (typeof route.query.status === 'string') query.status = route.query.status
+watch(
+  () => [route.query.keyword, route.query.status],
+  ([keyword, status]) => {
+    query.keyword = typeof keyword === 'string' ? keyword : ''
+    query.status = typeof status === 'string' ? status : ''
+    page.value = 1
+    load()
+  },
+)
 const dateRange = ref(null)
 const busyId = ref(null)
 const printVisible = ref(false)
@@ -418,5 +431,4 @@ onMounted(load)
   font-size: 13px;
 }
 </style>
-
 

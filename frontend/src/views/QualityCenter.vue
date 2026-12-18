@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { productApi, qualityApi } from '../api'
 import { useRoute, useRouter } from 'vue-router'
+import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -745,9 +746,12 @@ onMounted(() => {
           检验登记、不合格品隔离与处理、CAPA 整改闭环，以及供应商来料质量与批次追溯。
         </p>
       </div>
-      <el-button :loading="overviewLoading" @click="refreshOverview">
-        <el-icon><Refresh /></el-icon>&nbsp;刷新指标
-      </el-button>
+      <div class="quality-header-actions">
+        <CenterQuickSearch />
+        <el-button :loading="overviewLoading" @click="refreshOverview">
+          <el-icon><Refresh /></el-icon>&nbsp;刷新指标
+        </el-button>
+      </div>
     </div>
 
     <div class="metric-grid" v-loading="overviewLoading">
@@ -1769,6 +1773,14 @@ onMounted(() => {
   margin-top: 14px;
 }
 
+.quality-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 1100px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1776,6 +1788,13 @@ onMounted(() => {
 
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .quality-header-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 }
 </style>

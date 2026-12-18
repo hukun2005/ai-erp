@@ -7,9 +7,10 @@
  * 首次进入按当前用户生效视图渲染，保存时写回个人视图（有个人视图则更新版本）。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { viewConfigApi } from '../api'
 import { useBreakpoint } from '../composables/useBreakpoint'
+import { useUserStore } from '../stores/user'
 import StatusTag from './StatusTag.vue'
 
 const props = defineProps({
@@ -33,6 +34,21 @@ const props = defineProps({
   height: { type: [Number, String], default: '' },
   // 分组字段：当前页数据按该字段分组并插入分组小标题，服务端分页口径不变
   groupBy: { type: String, default: '' },
+  // 全局搜索：只负责收集条件并交给父页面调用后端接口，不在前端篡改服务端分页结果
+  searchable: { type: Boolean, default: false },
+  searchPlaceholder: { type: String, default: '搜索关键字' },
+  keyword: { type: String, default: '' },
+  /**
+   * 高级筛选项：{ key, label, type: 'text'|'select'|'daterange'|'numberrange',
+   * options, startKey, endKey, placeholder }
+   * daterange 默认映射 `${key}_start` / `${key}_end`，numberrange 默认 `${key}_min` / `${key}_max`。
+   */
+  filterFields: { type: Array, default: () => [] },
+  exportable: { type: Boolean, default: false },
+  exportLoading: { type: Boolean, default: false },
+  // 只有客户端确实把大数据集一次性交给表格时才自动切换；常规业务表仍由服务端分页。
+  virtual: { type: Boolean, default: false },
+  virtualThreshold: { type: Number, default: 2000 },
 })
 
 const emit = defineEmits([
@@ -43,9 +59,12 @@ const emit = defineEmits([
   'selection-change',
   'refresh',
   'row-click',
+  'update:keyword',
+  'query-change',
 ])
 
-const density = ref(localStorage.getItem('pro-table-density') || 'compact')
+const userStore = useUserStore()
+const density = ref('compact')
 const densitySize = computed(
   () => ({ compact: 'small', standard: 'default', loose: 'large' }[density.value] || 'small'),
 )
@@ -58,6 +77,57 @@ const selectedRows = ref([])
 const tableRef = ref()
 const newSortField = ref('')
 const newSortDirection = ref('asc')
+const virtualSelectedKeys = ref(new Set())
+const keyword = ref(props.keyword || '')
+const filterVisible = ref(false)
+const filterValues = reactive({})
+const savedSchemes = ref([])
+const schemeName = ref('')
+
+function storageIdentity() {
+  const user = userStore.user || {}
+  const tenant = user.tenant_id || user.company_id || user.tenant || 'default'
+  const identity = user.id ?? user.username ?? 'anonymous'
+  const role = user.role || user.role_name || 'none'
+  return `${tenant}:${identity}:${role}:${userStore.permVersion || 0}`
+}
+
+function densityStorageKey() {
+  return `erp.protable.density.v2:${storageIdentity()}`
+}
+
+function schemeStorageKey() {
+  const fieldSignature = (props.filterFields || []).map((field) => field.key).join(',')
+  return `erp.protable.schemes.v1:${storageIdentity()}:${props.moduleKey || 'local'}:${fieldSignature}`
+}
+
+function readDensity() {
+  try {
+    const value = localStorage.getItem(densityStorageKey())
+    density.value = ['compact', 'standard', 'loose'].includes(value) ? value : 'compact'
+  } catch (error) {
+    density.value = 'compact'
+  }
+}
+
+function readSchemes() {
+  try {
+    const value = JSON.parse(localStorage.getItem(schemeStorageKey()) || '[]')
+    savedSchemes.value = Array.isArray(value)
+      ? value.filter((item) => item && typeof item.name === 'string' && typeof item.filters === 'object')
+      : []
+  } catch (error) {
+    savedSchemes.value = []
+  }
+}
+
+function persistSchemes() {
+  try {
+    localStorage.setItem(schemeStorageKey(), JSON.stringify(savedSchemes.value))
+  } catch (error) {
+    ElMessage.warning('浏览器未允许保存筛选方案')
+  }
+}
 
 const visibleColumns = computed(() => columnState.value.filter((column) => column.visible !== false))
 
@@ -71,6 +141,49 @@ const mobileColumns = computed(() =>
   visibleColumns.value
     .filter((column) => column.key !== primaryColumn.value?.key && column.key !== statusColumn.value?.key)
     .slice(0, 8),
+)
+
+const useVirtual = computed(
+  () => !isMobile.value && (props.virtual || props.data.length > props.virtualThreshold),
+)
+const virtualRowHeight = computed(
+  () => ({ compact: 32, standard: 40, loose: 50 }[density.value] || 36),
+)
+const virtualHeight = computed(() => {
+  const parsed = Number.parseInt(String(props.height || ''), 10)
+  return Number.isFinite(parsed) && parsed >= 180 ? parsed : 520
+})
+const virtualColumns = computed(() => {
+  const columns = visibleColumns.value.map((column) => ({
+    key: column.key,
+    dataKey: column.key,
+    title: column.label,
+    width: Number(column.width) || 120,
+    align: column.align || 'left',
+    sortable: !!column.sortable,
+    fixed: column.fixed === 'right' ? 'right' : column.fixed ? 'left' : undefined,
+  }))
+  if (props.selectable) {
+    columns.unshift({
+      key: '__selection',
+      title: '',
+      width: 44,
+      fixed: 'left',
+      align: 'center',
+    })
+  }
+  return columns
+})
+const virtualTableWidth = computed(() =>
+  Math.max(
+    720,
+    virtualColumns.value.reduce((sum, column) => sum + Number(column.width || 120), 0),
+  ),
+)
+const virtualAllSelected = computed(
+  () =>
+    props.data.length > 0 &&
+    props.data.every((row) => virtualSelectedKeys.value.has(String(row[props.rowKey]))),
 )
 
 // 分组：仅对当前页数据分组并插入小标题行，不改变服务端分页/排序
@@ -112,7 +225,11 @@ const defaultSort = computed(() => {
 
 function setDensity(value) {
   density.value = value
-  localStorage.setItem('pro-table-density', value)
+  try {
+    localStorage.setItem(densityStorageKey(), value)
+  } catch (error) {
+    // 存储不可用时仍允许当前会话切换密度
+  }
 }
 
 function normalizeColumns() {
@@ -208,6 +325,50 @@ function onHeaderSort({ prop, order }) {
   emit('sorts-change', sortByParam.value)
 }
 
+function onVirtualSort({ key, order }) {
+  if (!key) return
+  onHeaderSort({ prop: key, order: order ? (order === 'desc' ? 'descending' : 'ascending') : null })
+}
+
+function toggleVirtualRow(row, checked) {
+  const next = new Set(virtualSelectedKeys.value)
+  const key = String(row[props.rowKey])
+  if (checked) next.add(key)
+  else next.delete(key)
+  virtualSelectedKeys.value = next
+  selectedRows.value = props.data.filter((item) => next.has(String(item[props.rowKey])))
+  emit('selection-change', selectedRows.value)
+}
+
+function toggleVirtualAll(checked) {
+  const next = checked ? new Set(props.data.map((row) => String(row[props.rowKey]))) : new Set()
+  virtualSelectedKeys.value = next
+  selectedRows.value = checked ? [...props.data] : []
+  emit('selection-change', selectedRows.value)
+}
+
+function isVirtualSelected(row) {
+  return virtualSelectedKeys.value.has(String(row[props.rowKey]))
+}
+
+function virtualColumn(key) {
+  return visibleColumns.value.find((column) => column.key === key)
+}
+
+function virtualCellClass(key, value) {
+  const column = virtualColumn(key)
+  return column ? cellClass(column, value) : ''
+}
+
+function virtualCellValue(key, value) {
+  const column = virtualColumn(key)
+  return column ? formatValue(column, value) : value
+}
+
+function onVirtualRowClick({ rowData }) {
+  emit('row-click', rowData)
+}
+
 async function saveView() {
   if (!props.moduleKey) {
     ElMessage.warning('该页面未登记视图模块，列设置仅在本机生效')
@@ -231,8 +392,9 @@ async function saveView() {
       sorts: sorts.value.map((item) => ({ field: item.field, order: item.direction })),
       is_default: true,
     }
-    if (personalViewId.value) payload.id = personalViewId.value
-    const saved = await viewConfigApi.create(payload)
+    const saved = personalViewId.value
+      ? await viewConfigApi.update(personalViewId.value, payload)
+      : await viewConfigApi.create(payload)
     personalViewId.value = saved.id
     ElMessage.success('列设置已保存为个人默认视图')
     settingsVisible.value = false
@@ -256,8 +418,132 @@ function onSelectionChange(rows) {
 
 function clearSelection() {
   tableRef.value?.clearSelection()
+  virtualSelectedKeys.value = new Set()
   selectedRows.value = []
   emit('selection-change', [])
+}
+
+function isBlank(value) {
+  return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)
+}
+
+function buildQuery() {
+  const query = { keyword: keyword.value.trim() }
+  for (const field of props.filterFields) {
+    const value = filterValues[field.key]
+    if (field.type === 'numberrange') {
+      const max = filterValues[`${field.key}__max`]
+      if (isBlank(value) && isBlank(max)) continue
+      if (!isBlank(value)) query[field.startKey || `${field.key}_min`] = value
+      if (!isBlank(max)) query[field.endKey || `${field.key}_max`] = max
+    } else if (isBlank(value)) {
+      continue
+    } else if (field.type === 'daterange' && Array.isArray(value)) {
+      if (value[0]) query[field.startKey || `${field.key}_start`] = value[0]
+      if (value[1]) query[field.endKey || `${field.key}_end`] = value[1]
+    } else {
+      query[field.key] = value
+    }
+  }
+  return query
+}
+
+function emitQuery() {
+  const query = buildQuery()
+  emit('update:keyword', query.keyword)
+  emit('query-change', query)
+}
+
+function submitSearch() {
+  emitQuery()
+}
+
+function applyFilters() {
+  filterVisible.value = false
+  emitQuery()
+}
+
+function clearFilters() {
+  keyword.value = ''
+  for (const key of Object.keys(filterValues)) delete filterValues[key]
+  emitQuery()
+}
+
+function activeFilterCount() {
+  let count = keyword.value.trim() ? 1 : 0
+  for (const field of props.filterFields) {
+    if (field.type === 'numberrange') {
+      if (!isBlank(filterValues[field.key]) || !isBlank(filterValues[`${field.key}__max`])) count += 1
+    } else if (!isBlank(filterValues[field.key])) {
+      count += 1
+    }
+  }
+  return count
+}
+
+function normalizeOptions(field) {
+  return (field.options || []).map((option) =>
+    typeof option === 'object' ? option : { label: String(option), value: option },
+  )
+}
+
+function syncFilterFields() {
+  for (const key of Object.keys(filterValues)) {
+    if (!props.filterFields.some((field) => field.key === key)) delete filterValues[key]
+  }
+  for (const field of props.filterFields) {
+    if (field.type !== 'numberrange') delete filterValues[`${field.key}__max`]
+  }
+}
+
+function saveScheme() {
+  const name = schemeName.value.trim()
+  if (!name) {
+    ElMessage.warning('请先填写方案名称')
+    return
+  }
+  const scheme = { name, keyword: keyword.value.trim(), filters: { ...filterValues } }
+  savedSchemes.value = [scheme, ...savedSchemes.value.filter((item) => item.name !== name)]
+  persistSchemes()
+  schemeName.value = ''
+  ElMessage.success('筛选方案已保存到当前账号')
+}
+
+function applyScheme(scheme) {
+  keyword.value = scheme.keyword || ''
+  for (const key of Object.keys(filterValues)) delete filterValues[key]
+  for (const field of props.filterFields) {
+    if (!isBlank(scheme.filters?.[field.key])) {
+      filterValues[field.key] = Array.isArray(scheme.filters[field.key])
+        ? [...scheme.filters[field.key]]
+        : scheme.filters[field.key]
+    }
+    if (field.type === 'numberrange' && !isBlank(scheme.filters?.[`${field.key}__max`])) {
+      filterValues[`${field.key}__max`] = scheme.filters[`${field.key}__max`]
+    }
+  }
+  filterVisible.value = false
+  emitQuery()
+}
+
+function deleteScheme(name) {
+  savedSchemes.value = savedSchemes.value.filter((item) => item.name !== name)
+  persistSchemes()
+}
+
+async function saveSchemeAs() {
+  try {
+    const result = await ElMessageBox.prompt('为当前搜索与筛选条件起一个名称', '保存筛选方案', {
+      inputValue: schemeName.value,
+      inputValidator: (value) => (value && value.trim() ? true : '名称不能为空'),
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+    })
+    schemeName.value = result.value
+    saveScheme()
+  } catch (error) {
+    // 用户取消
+  }
 }
 
 function onPageChange(value) {
@@ -324,25 +610,153 @@ watch(
   { deep: true },
 )
 
-onMounted(loadColumnConfig)
+watch(
+  () => props.keyword,
+  (value) => {
+    keyword.value = value || ''
+  },
+)
+watch(
+  () => props.filterFields,
+  () => {
+    syncFilterFields()
+    readSchemes()
+  },
+  { deep: true },
+)
+watch(
+  () => storageIdentity(),
+  () => {
+    readDensity()
+    readSchemes()
+    loadColumnConfig()
+  },
+)
 
-defineExpose({ sortByParam, selectedRows, resetColumns, clearSelection })
+onMounted(() => {
+  readDensity()
+  readSchemes()
+  loadColumnConfig()
+})
+
+defineExpose({
+  sortByParam,
+  selectedRows,
+  resetColumns,
+  clearSelection,
+  submitSearch,
+  clearFilters,
+  applyFilters,
+  buildQuery,
+})
 </script>
 
 <template>
   <div class="pro-table">
     <div class="pro-toolbar">
+      <el-input
+        v-if="searchable"
+        v-model="keyword"
+        :placeholder="searchPlaceholder"
+        clearable
+        size="small"
+        class="table-search"
+        @keyup.enter="submitSearch"
+        @clear="submitSearch"
+      />
       <slot name="filters" />
+      <el-button
+        v-if="filterFields.length"
+        size="small"
+        :type="filterVisible || activeFilterCount() ? 'primary' : 'default'"
+        plain
+        @click="filterVisible = !filterVisible"
+      >
+        高级筛选{{ activeFilterCount() ? `（${activeFilterCount()}）` : '' }}
+      </el-button>
       <div class="spacer" />
+      <el-button v-if="searchable" size="small" type="primary" @click="submitSearch">查询</el-button>
       <el-radio-group :model-value="density" size="small" @change="setDensity">
         <el-radio-button value="compact">紧凑</el-radio-button>
         <el-radio-button value="standard">标准</el-radio-button>
         <el-radio-button value="loose">宽松</el-radio-button>
       </el-radio-group>
       <el-button size="small" @click="settingsVisible = true">列设置（{{ visibleColumns.length }}）</el-button>
+      <el-button v-if="exportable" size="small" :loading="exportLoading" @click="emit('export')">
+        导出当前筛选
+      </el-button>
       <el-button size="small" @click="emit('refresh')">刷新</el-button>
       <slot name="actions" />
     </div>
+
+    <section v-if="filterFields.length && filterVisible" class="filter-panel" aria-label="高级筛选">
+      <div class="filter-grid">
+        <label v-for="field in filterFields" :key="field.key" class="filter-field">
+          <span>{{ field.label || field.key }}</span>
+          <el-select
+            v-if="field.type === 'select'"
+            v-model="filterValues[field.key]"
+            :placeholder="field.placeholder || '请选择'"
+            clearable
+            filterable
+          >
+            <el-option
+              v-for="option in normalizeOptions(field)"
+              :key="String(option.value)"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-date-picker
+            v-else-if="field.type === 'daterange'"
+            v-model="filterValues[field.key]"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            unlink-panels
+          />
+          <div v-else-if="field.type === 'numberrange'" class="number-range">
+            <el-input-number
+              v-model="filterValues[field.key]"
+              :controls="false"
+              :min="field.min"
+              :max="field.max"
+              placeholder="最小值"
+            />
+            <span>—</span>
+            <el-input-number
+              v-model="filterValues[`${field.key}__max`]"
+              :controls="false"
+              :min="field.min"
+              :max="field.max"
+              placeholder="最大值"
+            />
+          </div>
+          <el-input
+            v-else
+            v-model="filterValues[field.key]"
+            :placeholder="field.placeholder || '请输入'"
+            clearable
+            @keyup.enter="applyFilters"
+          />
+        </label>
+      </div>
+      <div v-if="savedSchemes.length" class="saved-schemes">
+        <span>我的方案</span>
+        <span v-for="scheme in savedSchemes" :key="scheme.name" class="scheme-chip">
+          <button type="button" @click="applyScheme(scheme)">{{ scheme.name }}</button>
+          <button type="button" class="scheme-remove" :aria-label="`删除方案 ${scheme.name}`" @click="deleteScheme(scheme.name)">
+            ×
+          </button>
+        </span>
+      </div>
+      <div class="filter-actions">
+        <el-button size="small" @click="clearFilters">清空条件</el-button>
+        <el-button size="small" @click="saveSchemeAs">保存当前方案</el-button>
+        <el-button size="small" type="primary" @click="applyFilters">应用筛选</el-button>
+      </div>
+    </section>
 
     <div v-if="selectedRows.length" class="batch-bar">
       <span>已选 {{ selectedRows.length }} 条</span>
@@ -391,6 +805,60 @@ defineExpose({ sortByParam, selectedRows, resetColumns, clearSelection })
         </dl>
       </article>
       <el-empty v-if="!data.length && !loading" :description="emptyText" :image-size="72" />
+    </div>
+
+    <div v-else-if="useVirtual" v-loading="loading" class="virtual-table-wrap">
+      <el-table-v2
+        :columns="virtualColumns"
+        :data="displayData"
+        :width="virtualTableWidth"
+        :height="virtualHeight"
+        :row-height="virtualRowHeight"
+        :header-height="36"
+        :row-key="rowKey"
+        fixed
+        class="grid virtual-grid"
+        @column-sort="onVirtualSort"
+        @row-click="onVirtualRowClick"
+      >
+        <template #cell="{ column, rowData }">
+          <template v-if="column.key === '__selection'">
+            <el-checkbox
+              :model-value="isVirtualSelected(rowData)"
+              aria-label="选择当前行"
+              @change="(checked) => toggleVirtualRow(rowData, checked)"
+            />
+          </template>
+          <slot
+            v-else
+            :name="`cell-${column.key}`"
+            :row="rowData"
+            :value="rowData[column.key]"
+          >
+            <StatusTag
+              v-if="virtualColumn(column.key)?.type === 'status'"
+              :value="rowData[column.key]"
+              :module="module"
+              size="small"
+            />
+            <span v-else :class="virtualCellClass(column.key, rowData[column.key])">
+              {{ virtualCellValue(column.key, rowData[column.key]) }}
+            </span>
+          </slot>
+        </template>
+        <template #header-cell="{ column }">
+          <el-checkbox
+            v-if="column.key === '__selection'"
+            :model-value="virtualAllSelected"
+            aria-label="选择全部当前数据"
+            @change="toggleVirtualAll"
+          />
+          <span v-else>{{ column.title }}</span>
+        </template>
+        <template #empty>
+          <el-empty :description="emptyText" :image-size="72" />
+        </template>
+      </el-table-v2>
     </div>
 
     <el-table
@@ -544,6 +1012,80 @@ defineExpose({ sortByParam, selectedRows, resetColumns, clearSelection })
 .spacer {
   flex: 1;
 }
+.table-search {
+  width: min(280px, 100%);
+}
+.filter-panel {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-bg-subtle);
+}
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px 14px;
+  align-items: end;
+}
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--erp-text-secondary);
+  font-size: 12px;
+}
+.filter-field > .el-select,
+.filter-field > .el-date-editor,
+.filter-field > .el-input {
+  width: 100%;
+}
+.number-range {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.number-range > .el-input-number {
+  flex: 1;
+  min-width: 0;
+}
+.saved-schemes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--erp-text-tertiary);
+  font-size: 12px;
+}
+.scheme-chip {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--erp-border-subtle);
+  border-radius: 999px;
+  background: var(--erp-bg-canvas);
+}
+.scheme-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--erp-text-secondary);
+  font-size: 12px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.scheme-chip .scheme-remove {
+  padding-left: 2px;
+  color: var(--erp-text-tertiary);
+}
+.filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
 .batch-bar {
   display: flex;
   align-items: center;
@@ -559,6 +1101,15 @@ defineExpose({ sortByParam, selectedRows, resetColumns, clearSelection })
 }
 .grid {
   width: 100%;
+}
+.virtual-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+}
+.virtual-grid {
+  min-width: 100%;
 }
 /* 手机端卡片列表：与表格共用同一份行数据与列格式化 */
 .pro-cards {
@@ -697,5 +1248,20 @@ defineExpose({ sortByParam, selectedRows, resetColumns, clearSelection })
   gap: 8px;
   padding: 4px 0;
   font-size: 13px;
+}
+@media (max-width: 640px) {
+  .pro-toolbar {
+    align-items: stretch;
+  }
+  .table-search {
+    width: 100%;
+  }
+  .filter-grid {
+    grid-template-columns: 1fr;
+  }
+  .pager {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
 }
 </style>

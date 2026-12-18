@@ -67,6 +67,33 @@ const columns = [
   },
 ]
 
+const filterFields = computed(() => [
+  {
+    key: 'warehouse_id',
+    label: '仓库',
+    type: 'select',
+    options: warehouses.value.map((item) => ({ label: item.name || item.label, value: item.id })),
+  },
+  {
+    key: 'category',
+    label: '物料组别',
+    type: 'select',
+    options: categories.value.map((item) => ({ label: item, value: item })),
+  },
+  { key: 'batch_no', label: '批次号', type: 'text', placeholder: '精确批次关键字' },
+  {
+    key: 'stock_status',
+    label: '库存状态',
+    type: 'select',
+    options: [
+      { label: '有库存', value: 'in_stock' },
+      { label: '已冻结', value: 'frozen' },
+      { label: '零库存', value: 'zero' },
+      { label: '全部', value: 'all' },
+    ],
+  },
+])
+
 const summary = computed(() => {
   const data = payload.value.summary || {}
   return {
@@ -110,6 +137,15 @@ async function load() {
 function search() {
   page.value = 1
   load()
+}
+
+function onQueryChange(next) {
+  query.keyword = next.keyword || ''
+  query.warehouse_id = next.warehouse_id ?? null
+  query.category = next.category || ''
+  query.batch_no = next.batch_no || ''
+  query.stock_status = next.stock_status || ''
+  search()
 }
 
 function reset() {
@@ -225,7 +261,6 @@ onMounted(async () => {
           待入库与在途为商品级口径，独立成列且不并入实际库存。
         </p>
       </div>
-      <el-button :loading="exporting" @click="exportRows">导出当前筛选</el-button>
     </div>
 
     <ProTable
@@ -240,49 +275,21 @@ onMounted(async () => {
       v-model:page="page"
       v-model:page-size="pageSize"
       selectable
+      searchable
+      exportable
+      :export-loading="exporting"
+      :filter-fields="filterFields"
+      search-placeholder="物料代码 / 名称 / 规格 / 型号 / 客户料号 / 批次"
       :summary="summary"
       summary-note="行级预留按库存行数量分摊，商品级预留合计以汇总为准；待入库/在途不参与行合计。"
       @change="load"
       @refresh="load"
+      @query-change="onQueryChange"
+      @export="exportRows"
       @sorts-change="onSortsChange"
       @selection-change="onSelectionChange"
     >
-      <template #filters>
-        <el-input
-          v-model="query.keyword"
-          placeholder="物料代码 / 名称 / 规格 / 型号 / 客户料号 / 批次"
-          clearable
-          style="width: 280px"
-          @keyup.enter="search"
-          @clear="search"
-        />
-        <el-select v-model="query.warehouse_id" placeholder="仓库" clearable style="width: 150px" @change="search">
-          <el-option
-            v-for="item in warehouses"
-            :key="item.id || item.code"
-            :label="item.name || item.label"
-            :value="item.id"
-          />
-        </el-select>
-        <el-select v-model="query.category" placeholder="物料组别" clearable style="width: 150px" @change="search">
-          <el-option v-for="item in categories" :key="item" :label="item" :value="item" />
-        </el-select>
-        <el-input
-          v-model="query.batch_no"
-          placeholder="批次号"
-          clearable
-          style="width: 140px"
-          @keyup.enter="search"
-          @clear="search"
-        />
-        <el-select v-model="query.stock_status" placeholder="库存状态" clearable style="width: 130px" @change="search">
-          <el-option label="有库存" value="in_stock" />
-          <el-option label="已冻结" value="frozen" />
-          <el-option label="零库存" value="zero" />
-          <el-option label="全部" value="all" />
-        </el-select>
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
+      <template #actions>
         <el-select v-model="groupBy" placeholder="分组" clearable style="width: 130px">
           <el-option label="按仓库分组" value="warehouse_code" />
           <el-option label="按物料组别分组" value="category" />

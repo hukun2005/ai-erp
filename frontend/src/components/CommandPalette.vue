@@ -43,7 +43,13 @@ function rememberKeyword(text) {
 let debounceTimer = null
 let requestSeq = 0
 
-const routes = computed(() => visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm))
+const routes = computed(() => {
+  const base = visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm)
+  // 与侧栏共用后端菜单授权，旧系统地址不在命令面板重复出现。
+  const allowed = userStore.menuPageNames
+  if (!allowed.length) return base
+  return base.filter((item) => allowed.includes(item.name))
+})
 const navPool = computed(() => routes.value.map(toNavItem))
 const quickPool = computed(() => availableQuickActions(userStore.hasPerm))
 const recent = computed(() => recentNavItems(routes.value).filter((item) => item.path !== route.path))

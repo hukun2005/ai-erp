@@ -68,6 +68,11 @@ function compact(value) {
 const metrics = computed(() => overview.value.metrics || {})
 const finance = computed(() => metrics.value.finance || {})
 const health = computed(() => overview.value.health || { dimensions: [] })
+const comparison = computed(() => metrics.value.comparison || {})
+const inventoryHealth = computed(() =>
+  (health.value.dimensions || []).find((item) => item.key === 'inventory'),
+)
+const inventoryTurnover = computed(() => inventoryHealth.value?.evidence?.annual_turnover)
 const healthColor = computed(() => {
   const score = health.value.overall
   if (score == null) return '#9ca3af'
@@ -79,11 +84,45 @@ const healthColor = computed(() => {
 
 const kpis = computed(() => [
   { key: 'revenue', label: '销售额', value: compact(metrics.value.sales?.revenue), hint: `${metrics.value.sales?.orders || 0} 单`, tone: 'primary', to: '/sales-orders' },
+  {
+    key: 'sales-growth',
+    label: '销售环比增长',
+    value: `${comparison.value.sales_growth ?? 0}%`,
+    hint: `上期销售额 ${compact(comparison.value.sales_revenue)}`,
+    tone: Number(comparison.value.sales_growth || 0) < 0 ? 'danger' : 'success',
+    unavailable: !Object.prototype.hasOwnProperty.call(comparison.value, 'sales_growth'),
+    to: '/sales-orders',
+  },
   { key: 'profit', label: '毛利', value: compact(finance.value.gross_profit), hint: `毛利率 ${finance.value.gross_margin || 0}%`, tone: 'success', unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'gross_profit'), to: '/reports' },
   { key: 'purchase', label: '采购额', value: compact(metrics.value.purchase?.amount), hint: `${metrics.value.purchase?.orders || 0} 单`, tone: 'primary', to: '/purchase-orders' },
   { key: 'inventory', label: '库存资金', value: compact(metrics.value.inventory?.value), hint: `${metrics.value.inventory?.sku_count || 0} 个商品`, tone: 'warning', to: '/inventory' },
   { key: 'receivable', label: '应收余额', value: compact(finance.value.receivable), hint: '未核销', tone: 'neutral', unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'receivable'), to: '/receivables' },
   { key: 'payable', label: '应付余额', value: compact(finance.value.payable), hint: '未核销', tone: 'neutral', unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'payable'), to: '/payables' },
+  {
+    key: 'cash',
+    label: '现金余额',
+    value: compact(finance.value.cash),
+    hint: finance.value.cash_label || '后端资金余额',
+    tone: 'success',
+    unavailable: !Object.prototype.hasOwnProperty.call(finance.value, 'cash'),
+    to: '/finance-center?tab=finance',
+  },
+  {
+    key: 'inventory-turnover',
+    label: '年化库存周转',
+    value: inventoryTurnover.value == null ? '—' : `${Number(inventoryTurnover.value).toFixed(2)} 次`,
+    hint: '近 30 天销货成本 ÷ 库存价值 × 12',
+    tone: 'primary',
+    unavailable: inventoryTurnover.value == null,
+    to: '/inventory-center?tab=detail',
+  },
+  {
+    key: 'risk',
+    label: '经营异常',
+    value: Number(anomalySummary.value.total || 0),
+    hint: `${anomalySummary.value.high || 0} 项高风险 · ${anomalySummary.value.medium || 0} 项中风险`,
+    tone: Number(anomalySummary.value.high || 0) ? 'danger' : 'warning',
+  },
 ])
 
 const anomalySummary = computed(() => overview.value.anomaly_summary || {})
