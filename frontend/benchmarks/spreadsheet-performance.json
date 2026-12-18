@@ -1,0 +1,89 @@
+{
+  "capturedAt": "2026-12-18T13:53:35.730Z",
+  "environment": {
+    "browser": "Playwright Chromium 1259",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "note": "合成行仅用于网格性能基准，不代表业务数据；当前不做行虚拟化，实测 5000 行以内编辑/粘贴表现后决定。"
+  },
+  "results": [
+    {
+      "rows": 100,
+      "firstRenderMs": 63.4,
+      "singleCellUpdateMs": 36,
+      "paste": {
+        "rows": 100,
+        "cells": 600,
+        "totalMs": 22.3,
+        "changedRows": 100
+      },
+      "undoMs": 19.9,
+      "scroll": {
+        "frames": 12,
+        "totalMs": 193.9,
+        "averageFrameMs": 16.2
+      },
+      "domCells": 600,
+      "memoryMb": 10
+    },
+    {
+      "rows": 500,
+      "firstRenderMs": 136.1,
+      "singleCellUpdateMs": 23,
+      "paste": {
+        "rows": 500,
+        "cells": 3000,
+        "totalMs": 87.8,
+        "changedRows": 500
+      },
+      "undoMs": 62.3,
+      "scroll": {
+        "frames": 12,
+        "totalMs": 179.4,
+        "averageFrameMs": 14.9
+      },
+      "domCells": 3000,
+      "memoryMb": 10
+    },
+    {
+      "rows": 1000,
+      "firstRenderMs": 218.8,
+      "singleCellUpdateMs": 43.1,
+      "paste": {
+        "rows": 1000,
+        "cells": 6000,
+        "totalMs": 148.4,
+        "changedRows": 1000
+      },
+      "undoMs": 137.7,
+      "scroll": {
+        "frames": 12,
+        "totalMs": 171.4,
+        "averageFrameMs": 14.3
+      },
+      "domCells": 6000,
+      "memoryMb": 10
+    },
+    {
+      "rows": 5000,
+      "firstRenderMs": 1129.9,
+      "singleCellUpdateMs": 253.6,
+      "paste": {
+        "rows": 5000,
+        "cells": 30000,
+        "totalMs": 1917.4,
+        "changedRows": 5000
+      },
+      "undoMs": 742.1,
+      "scroll": {
+        "frames": 12,
+        "totalMs": 194.1,
+        "averageFrameMs": 16.2
+      },
+      "domCells": 30000,
+      "memoryMb": 10
+    }
+  ]
+}
