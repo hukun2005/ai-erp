@@ -1,7 +1,7 @@
 # AI-ERP 企业级混合式交互架构审计
 
-审计日期：2026-12-18  
-审计基线：`origin/main` = `9ae173e0315357947e45d1683887f46af9a13ee3`  
+审计日期：2026-12-18
+审计基线：`origin/main` = `9ae173e0315357947e45d1683887f46af9a13ee3`
 独立开发分支：`feat/hybrid-erp-interaction`（从最新 main 新建 worktree，不改动 UI/UX 2.0 分支）
 
 ## 1. GitHub 与开放 PR 审计
