@@ -1,6 +1,6 @@
 {
   "name": "ai-erp-desktop",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "AI-ERP 智能管理系统桌面版",
   "private": true,
   "main": "electron/main.js",

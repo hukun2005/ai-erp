@@ -119,4 +119,17 @@ test.describe.serial('UI/UX 2.0 业务工作台与企业表格', () => {
     await page.getByRole('tab', { name: '审计日志' }).click()
     await expect(page).toHaveURL(/system-center\?tab=audit-logs/)
   })
+
+  test('登录页演示账号仅显示管理员和仓管员', async ({ page }) => {
+    await page.goto('/#/login')
+    const buttons = page.locator('.demo-item')
+    await expect(buttons).toHaveCount(2)
+    await expect(buttons.nth(0)).toContainText('管理员')
+    await expect(buttons.nth(0)).toContainText('admin')
+    await expect(buttons.nth(1)).toContainText('仓管员')
+    await expect(buttons.nth(1)).toContainText('wh01')
+    await buttons.nth(1).click()
+    await expect(page.getByPlaceholder('用户名')).toHaveValue('wh01')
+    await expect(page.getByPlaceholder('密码')).toHaveValue('123456')
+  })
 })

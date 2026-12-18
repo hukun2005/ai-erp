@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 import httpx
@@ -13,6 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
+# 现有后端回归依赖演示数据基线；仅在测试进程显式开启，产品默认仍是空白初始化。
+os.environ.setdefault("AI_ERP_SEED_DEMO", "1")
 
 from app import audit
 from app.config import settings
