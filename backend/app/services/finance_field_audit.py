@@ -39,6 +39,11 @@ AMBIGUOUS = {
     ("decision_records", "actual_effect"),
 }
 QUANTITY_EXTRA = {("production_policies", "reorder_point")}
+# PR #81 的工序报工新增工时列：单位是小时，不是金额；保持为测量值并固定分类。
+TIME_MEASUREMENT_EXTRA = {
+    ("production_step_reports", "std_hours"),
+    ("production_step_reports", "actual_hours"),
+}
 
 CATEGORIES = ("money", "quantity", "rate_or_measurement", "ambiguous", "other_float")
 
@@ -61,6 +66,8 @@ def classify_float_column(table: str, column: str) -> str:
         return "ambiguous"
     if key in QUANTITY_EXTRA or QUANTITY.search(column):
         return "quantity"
+    if key in TIME_MEASUREMENT_EXTRA:
+        return "rate_or_measurement"
     if RATE_OR_MEASUREMENT.search(column):
         return "rate_or_measurement"
     if MONEY.search(column):
