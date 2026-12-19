@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { purchaseApi, returnsApi, salesApi, templateApi } from '../api'
 import { printDocument } from '../utils/print'
 import { useUserStore } from '../stores/user'
+import ReturnEntryWorkspace from './warehouse/ReturnEntryWorkspace.vue'
 
 const userStore = useUserStore()
 const salesPrintTemplate = ref(null)
@@ -20,6 +21,8 @@ const query = reactive({ keyword: '', status: '' })
 
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
+const workspaceVisible = ref(false)
+const workspaceKind = ref('sales')
 const submitting = ref(false)
 const current = ref(null)
 const orders = ref([])
@@ -74,15 +77,8 @@ async function loadOrderOptions() {
 async function openCreate() {
   if (!canSales.value && kind.value === 'sales') return ElMessage.warning('当前角色无销售订单查看权限')
   if (!canPurchase.value && kind.value === 'purchase') return ElMessage.warning('当前角色无采购订单查看权限')
-  Object.assign(form, { order_id: null, reason: '', items: [] })
-  available.value = []
-  orderInfo.value = null
-  await loadOrderOptions()
-  if (!orders.value.length) {
-    ElMessage.warning(kind.value === 'sales' ? '暂无可退货的已确认销售订单' : '暂无可退货的已入库采购订单')
-    return
-  }
-  dialogVisible.value = true
+  workspaceKind.value = kind.value
+  workspaceVisible.value = true
 }
 
 async function onOrderChange(orderId) {
@@ -356,6 +352,12 @@ onMounted(() => {
         <p v-if="current.confirmed_at" class="detail-remark">确认时间：{{ datetime(current.confirmed_at) }}</p>
       </div>
     </el-drawer>
+    <ReturnEntryWorkspace
+      v-if="workspaceVisible"
+      :kind="workspaceKind"
+      @close="workspaceVisible = false; load()"
+      @changed="load"
+    />
   </div>
 </template>
 
