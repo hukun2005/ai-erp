@@ -825,6 +825,12 @@ export const documentImportApi = {
   mappings: (params) => http.get('/document-import/mappings', { params }),
 }
 
+/** 网格文件 IO：真实 XLSX 上传解析（只读首表）与按列映射导出；不直接写业务数据。 */
+export const spreadsheetIoApi = {
+  parse: (file) => upload('/spreadsheet-io/parse', file),
+  export: (payload) => http.post('/spreadsheet-io/export', payload, { responseType: 'blob', timeout: 60000 }),
+}
+
 export const backupApi = {
   list: () => http.get('/backups'),
   create: () => http.post('/backups'),

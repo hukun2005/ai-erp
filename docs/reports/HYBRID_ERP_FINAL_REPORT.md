@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十四交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十五交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上十四个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁（row_version + expected_version → 409 冲突不覆盖）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码与五类草稿的版本保护已接入。其余财务明细（应收/应付/发票/银行/税务等）、文件导入、AI 识别置信度、虚拟滚动等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十五个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁；阶段十五：真实 XLSX 文件导入字段映射与导出（后端 openpyxl 解析/生成，采购+销售工作空间入口）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码、五类草稿版本保护与采购/销售 XLSX 文件映射已接入。其余财务明细（应收/应付/发票/银行/税务等）、AI 识别置信度、虚拟滚动等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十四；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十五；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -106,6 +106,7 @@ SKU-1003    A-01    1    E-01
 | 质量检验 | **COMPLETED（第十一阶段追加）** | 检验单表格登记抽检/合格/不合格/备注/不合格原因；后端判定 pass/partial/fail、自动 NCR 与冻结隔离；原质量中心其他功能保留；见第 30 节 |
 | 财务明细（总账手工凭证） | **COMPLETED（第十二阶段追加，财务子集）** | 真实会计科目补全、借贷分录网格、平衡校验、凭证过账 posted、作废留痕；见第 31 节；其他财务明细仍原页面保留、未接入新网格 |
 | 服务器草稿并发版本保护 | **COMPLETED（第十四阶段追加，五类草稿）** | 销售订单/采购订单/入库单/盘点单/出库单新增 `row_version`（老库补列默认1），带 expected_version 更新校验、成功版本+1、过期 409 不覆盖；见第 33 节；转调拨无 PUT 等不在覆盖范围 |
+| Excel 文件导入导出映射 | **COMPLETED（第十五阶段追加，采购+销售）** | 新增后端真实 XLSX 解析/导出（openpyxl）；公共 SpreadsheetFileIo 上传→自定义表头字段映射→TSV 交网格真实补全/校验→可保存后端；导出当前列 XLSX 可用后端重新解析；见第 34 节；其他模块未全部放按钮 |
 
 没有为了统一界面重写稳定后端业务逻辑或数据库结构。
 
@@ -186,7 +187,8 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-ledger.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十二阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-camera-scan.spec.js` | 1/1 PASS（真实后端 + 真实浏览器 + 假媒体流/BarcodeDetector 接口，第十三阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-versioning.spec.js` | 1/1 PASS（真实后端 PUT/POST 返回 409 与版本递增，第十四阶段追加） |
-| 全量前端 E2E | 40 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `npm run test:e2e -- e2e/hybrid-excel-io.spec.js` | 1/1 PASS（真实 XLSX 上传/字段映射/保存/导出/后端重新解析，第十五阶段追加） |
+| 全量前端 E2E | 41 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -238,6 +240,10 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/camera-scan-filled.png`：摄像头扫码识别 SKU-1001 查真实商品回填调拨网格
 - `docs/qa/HYBRID_ERP/camera-scan-fallback.png`：浏览器无 BarcodeDetector 时的能力不足降级提示
 - `docs/qa/HYBRID_ERP/version-conflict-purchase.png`：采购草稿并发冲突 409、本地输入保留提示
+- `docs/qa/HYBRID_ERP/excel-import-mapping.png`：真实 XLSX 上传后的自定义表头字段映射弹窗
+- `docs/qa/HYBRID_ERP/excel-import-applied.png`：映射应用到采购网格并真实商品补全、金额合计 284
+- `docs/qa/HYBRID_ERP/purchase-order-items.xlsx`：由当前采购网格导出的真实 XLSX（6列/2数据行，openpyxl 回读验证）
+- `frontend/e2e/fixtures/purchase-items-import.xlsx`：E2E 上传的真实 XLSX 输入（自定义表头 4 列 2 行）
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
@@ -268,6 +274,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 手工总账凭证借贷平衡、借贷分录行、保存即过账 posted、作废后不计报表的财务口径是否接受；未做审批制凭证与真实报表数值比对。
 - 摄像头扫码需手动在真实手机/笔记本上验收：HTTPS/localhost + 权限授权 + 原生 BarcodeDetector 支持；本轮 E2E 用假 canvas 媒体流和假 BarcodeDetector 验证接口接线，不是实体摄像头实拍。
 - 草稿并发版本保护是否允许旧 API 调用方不传 expected_version 继续兼容（新工作空间全部带令牌）；若要求强制拒绝旧调用方需另做兼容评估。
+- XLSX 导入导出目前只在采购订单与销售订单工作空间提供入口；入库/盘点/调拨等仍只有原 Excel 可复制粘贴文本入口，未接入文件映射弹窗；导出只含当前网格已填数据与当前列，不含后端未保存计算结果/审核状态。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -749,6 +756,41 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 调拨单无 PUT；BOM/生产/质量/财务等其他写接口未统一接入 row_version。
 - 未做强制 If-Match/旧调用方拒绝策略；未做冲突自动合并、版本历史表或真实并发事务压力测试；仅顺序模拟两用户（先成功提交再旧版本提交）。
 - 仍需完成：Excel 文件导入导出映射、AI 识别逐字段置信度进网格、大规模虚拟滚动、其他财务明细新工作空间等。
+
+## 34. 第十五阶段追加交付：真实 XLSX 文件导入导出映射
+
+### 34.1 范围与代码
+
+- 新增后端 `backend/app/routers/spreadsheet_io.py`（main.py 注册 `/api/spreadsheet-io`）：
+  - `POST /parse`：仅接收真实 `.xlsx`（非 CSV 改后缀），大小≤5MB、≤2000 数据行、≤100列、只读首个工作表；openpyxl 解析表头与二维标量数据，日期转 ISO、数字保留；
+  - `POST /export`：按前端列映射（key/label）与行数据用 openpyxl 生成真实 XLSX，加粗表头/冻结首行；用户文本以 `= + - @` 开头加单引号防公式注入；返回附件下载；
+  - 两个接口都仅登录依赖 `get_current_user`，只处理文件，不写业务单据/不改库存，权限仍由后续既有业务 API 校验。
+- 前端 API `spreadsheetIoApi.parse/export`；新增 `SpreadsheetFileIo.vue`（`Excel 导入` / `导出 Excel` 按钮、隐藏 file input、字段映射对话框、映射预览、必填缺失拦截）；
+- 已接入 **采购订单工作空间** 与 **销售订单工作空间**：导入把映射后的数据生成 TSV，含网格列标题行，交 `gridRef.applyPaste(text)` 走公共网格真实自动补全/类型转换/校验/撤销历史，不直接伪造 product_id；最终仍需用户保存草稿，经原后端保存（并带乐观锁 expected_version）。
+- 导出只取当前网格非空已填行，映射所有可见列（包括只读名称/金额等），调用后端生成 XLSX 并浏览器下载。
+
+### 34.2 真实 E2E 证据
+
+- 输入 fixture `frontend/e2e/fixtures/purchase-items-import.xlsx` 是用 openpyxl 生成的真实 XLSX，工作表“采购原始数据”，自定义表头 4 列：物料编号/订购数量/含税单价/备注，2 行 RM-1001×4@42、RM-2001×2@58。
+- 管理员新建采购工作空间→点击 Excel 导入→filechooser 上传 fixture（真实 multipart 后端 parse）：
+  - 映射弹窗显示文件名、2 行数据、4 列；目标可编辑网格列 3 个（物料编码/数量/单价）
+  - 手动映射：物料编码←物料编号、数量←订购数量、单价←含税单价；截图 `excel-import-mapping.png`
+  - 应用后公共网格 2 行：SKU RM-1001/RM-2001，名称真实补全冷轧钢板 Q235/原木浆纸张 70g，数量 4/2、单价 42/58、金额 168.00/116.00，汇总金额 ¥284.00、错误0；截图 `excel-import-applied.png`
+- 点击导出 Excel → 下载文件名匹配 `purchase-order-items-<14位时间>.xlsx`；保存 `docs/qa/HYBRID_ERP/purchase-order-items.xlsx`；用后端 `/parse` 重新读取该下载：
+  - 工作表名采购订单明细；2 行数据；headers 精确为 [物料编码,物料名称,单位,数量,单价,金额]
+  - 回读行 [RM-1001,4,42]、[RM-2001,2,58]
+  - 另用 openpyxl 本地回读确认 3 行 6 列（表头+2数据）
+- 再点保存草稿 → POST `/api/purchase-orders` 成功生成真实草稿：items 名称/数量/单价 为冷轧钢板 Q235 4 42、原木浆纸张 70g 2 58，total_amount=284，`.workspace-no` 显示真实 order_no。
+- 全量前端 E2E：41 passed / 1 skipped（仅 spreadsheet-performance 显式跳过）；新增 XLSX IO 1 条通过，全部既有回归通过。
+- 回归修复：CI 曾出现入库测试在供应商下拉加载中的抖动（等待选项被重渲染），入库工作空间给供应商 select 增加 `loading` 禁用与 `data-options-ready`，测试等待 ready；后续 CI 需要重新验证。
+
+### 34.3 第十五阶段仍未完成 / 注意
+
+- 文件导入导出入口只加在采购订单、销售订单两个工作空间；入库、盘点、调拨、BOM、生产、质量、总账等没有全部添加文件映射按钮，仍可用原剪贴板粘贴或原页面导入。
+- 只解析首个工作表；不支持 `.xls` 旧格式、CSV 改后缀、公式计算（data_only=true 若未缓存则空）、合并单元格解码、多表选择或错误行报告；导入超出上限会被拒。
+- 导入会把映射数据从当前选中起始行写入（可能覆盖当前网格已有内容），没有单独追加/去重/逐行提交预览；行数上限遵守网格 maxRows；最终需人工保存业务单据。
+- 导出只含当前网格已填数据/当前列，不包含审核状态/后端计算但未显示字段；没有导出审计日志/文件权限新模型。
+- 仍剩：AI 识别逐字段置信度进网格、大规模虚拟滚动、其他财务明细新工作空间及质量高级路径等。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 

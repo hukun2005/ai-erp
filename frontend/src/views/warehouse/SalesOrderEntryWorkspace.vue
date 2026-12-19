@@ -16,6 +16,7 @@ import DocRecognize from '../../components/DocRecognize.vue'
 import QuickPartnerDialog from '../../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../../components/QuickProductDialog.vue'
 import EnterpriseSpreadsheetGrid from '../../components/spreadsheet/EnterpriseSpreadsheetGrid.vue'
+import SpreadsheetFileIo from '../../components/spreadsheet/SpreadsheetFileIo.vue'
 import { photoFields } from '../../utils/recognize'
 
 const props = defineProps({
@@ -567,6 +568,10 @@ async function saveDraft() {
   }
 }
 
+async function applyExcelText(payload) {
+  await gridRef.value?.applyPaste(payload.text)
+}
+
 async function confirmAction(message, title, confirmText = '确定') {
   try {
     await ElMessageBox.confirm(message, title, { type: 'warning', confirmButtonText: confirmText, cancelButtonText: '返回' })
@@ -737,6 +742,14 @@ onBeforeUnmount(() => {
         <el-button v-if="editable && (form.photo_path || form.photo_paths.length)" link type="danger" size="small" @click="form.photo_path = ''; form.photo_name = ''; form.photo_paths = []">移除照片</el-button>
         <el-button v-if="editable" size="small" type="primary" plain @click="openQuickProduct">新建成品商品</el-button>
         <el-button v-if="editable" size="small" @click="addRow">添加一行</el-button>
+        <SpreadsheetFileIo
+          v-if="editable"
+          :columns="columns"
+          :rows="form.items"
+          file-base="sales-order-items"
+          sheet-name="销售订单明细"
+          @apply-text="applyExcelText"
+        />
       </div>
       <el-collapse v-if="form.ocr_raw" class="ocr-raw">
         <el-collapse-item title="查看识别原文（用于核对）"><pre>{{ form.ocr_raw }}</pre></el-collapse-item>
