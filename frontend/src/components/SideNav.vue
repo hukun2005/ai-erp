@@ -38,7 +38,9 @@ function persist() {
 
 function isOpen(name) {
   if (keyword.value.trim()) return true
-  return openGroups.value.has(name)
+  // 当前页面所在分组始终展开：菜单刚由后端刷新/权限刚变更时不会因
+  // localStorage 折叠快照而把当前页藏起来。
+  return openGroups.value.has(name) || name === activeGroup.value
 }
 
 function toggle(name) {
