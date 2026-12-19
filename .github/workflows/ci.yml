@@ -35,80 +35,10 @@ jobs:
         working-directory: backend
         run: python -m pytest -q
 
-  backend-win7:
-    name: 后端测试（Python 3.8 / Win7 兼容关键路径）
-    runs-on: windows-2022
-    # 该 runner 上单进程全量套件约需 2.5 小时以上（每个用例建库约 30 秒），
-    # 因此这里只跑 3.8 静态检查与关键路径用例；全量套件由 Linux job 覆盖。
-    timeout-minutes: 60
-    env:
-      SCHEDULER_ENABLED: "0"
-      JWT_SECRET: ci-test-secret
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.8"
-          cache: pip
-          cache-dependency-path: backend/requirements-win7.txt
-      - name: 安装依赖（Windows 7 锁定版本）
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev-win7.txt
-          pip check
-      - name: Python 3.8 兼容静态检查
-        working-directory: backend
-        run: python scripts/check_py38_compat.py --verbose
-      - name: 运行测试
-        working-directory: backend
-        # 关键路径：3.8 语法契约 + 本轮新增的收件箱/任务引擎/安全用例
-        run: >-
-          python -m pytest -q
-          tests/test_py38_compat.py
-          tests/test_autonomous_engine.py
-          tests/test_autonomous_security.py
-          tests/test_autonomous_reliability.py
-          tests/test_order_intake.py
-          tests/test_order_workflow.py
-          tests/test_order_knowledge.py
-          tests/test_dynamic_view.py
-          tests/test_dynamic_field_center.py
-          tests/test_template_bridge.py
-          tests/test_business_tags_batch.py
-          tests/test_bom_management.py
-          tests/test_inventory_center.py
-          tests/test_purchase_receipts.py
-          tests/test_workflow_overview.py
 
-  frontend-win7:
-    name: 前端构建（Win7 / Chromium 108）
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: 安装依赖
-        working-directory: frontend
-        run: npm ci
-      - name: 构建目标检查（必须为 chrome108）
-        working-directory: frontend
-        run: npm run check:win7
-      - name: Win7 兼容构建
-        working-directory: frontend
-        run: npm run build:win7
-      - name: 校验产物
-        working-directory: frontend
-        run: test -f dist/index.html
 
   desktop-config:
-    name: 桌面端双运行环境配置检查
+    name: 桌面端配置检查
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

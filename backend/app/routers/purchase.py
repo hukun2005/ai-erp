@@ -13,7 +13,7 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier, User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..schemas import PurchaseOrderCreate, PurchaseOrderUpdate, StatusUpdate
 from ..scoping import ensure_owner
 from ..services import alerts, approvals
@@ -398,7 +398,7 @@ def change_status(
     }.get(action, "purchase:manage")
     # 审批/驳回的级别权限由审批规则判定（默认仍是 purchase:approve），
     # 这样才能把第二级交给财务等其它角色
-    if action not in ("approve", "reject") and not has_permission(user.role, required):
+    if action not in ("approve", "reject") and not user_has_permission(user, required):
         raise HTTPException(status_code=403, detail=f"当前角色无此操作权限（{required}）")
 
     if action == "submit":

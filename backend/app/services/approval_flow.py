@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import ApprovalDelegation, ApprovalLog, ApprovalRule, Customer, User
-from ..permissions import has_permission
+from ..permissions import has_permission, user_has_permission
 from . import approvals
 
 DOC_LABELS = {
@@ -283,9 +283,16 @@ def _has_level_access(db: Session, doc_type: str, user, rule: Optional[ApprovalR
     if approvers:
         return _approver_principal(db, doc_type, user, approvers) is not None
     principals = resolve_principals(db, doc_type, user)
+    from . import access_control
+
     for principal in principals:
-        role = user.role if principal == user.username else _role_of(db, principal)
-        if role and has_permission(role, permission):
+        if principal == user.username:
+            # 当前用户按最终有效权限判定（多角色 + 用户级授权/回收）
+            if user_has_permission(user, permission):
+                return True
+            continue
+        delegate = db.scalar(select(User).where(User.username == principal))
+        if delegate is not None and access_control.has_permission(db, delegate, permission):
             return True
     return False
 
@@ -341,8 +348,10 @@ def _other_approver_exists(
         return (
             db.scalar(select(User.id).where(User.username.in_(names)).limit(1)) is not None
         )
+    from . import access_control
+
     others = db.scalars(select(User).where(User.username != user.username)).all()
-    return any(has_permission(row.role, permission) for row in others)
+    return any(access_control.has_permission(db, row, permission) for row in others)
 
 
 def perform_approval(db: Session, doc_type: str, order, user, comment: str = "") -> dict:

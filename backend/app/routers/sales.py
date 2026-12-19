@@ -14,9 +14,9 @@ from ..config import settings
 from ..database import get_db
 from ..deps import require_perm
 from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..schemas import SalesOrderCreate, SalesOrderUpdate, StatusUpdate
-from ..scoping import ensure_owner, own_scope
+from ..scoping import ensure_owner, is_own_scope
 from ..services import alerts, approvals
 from ..services import approval_flow, credit_policy
 from ..services import data_scope as data_scope_service
@@ -285,7 +285,7 @@ STATUS_ACTION_LABELS = {
 
 
 def _require(action: str, permission: str, user: User) -> None:
-    if not has_permission(user.role, permission):
+    if not user_has_permission(user, permission):
         raise HTTPException(status_code=403, detail=f"当前角色无此操作权限（{permission}）")
 
 
@@ -483,7 +483,7 @@ def update_order(
         customer = db.get(Customer, data["customer_id"])
         if not customer:
             raise HTTPException(status_code=400, detail="客户不存在")
-        if own_scope(user.role) and customer.owner and customer.owner != user.username:
+        if is_own_scope(user) and customer.owner and customer.owner != user.username:
             raise HTTPException(status_code=403, detail="数据范围限制：该客户由其他销售负责")
         order.customer_id = customer.id
     if data.get("order_date"):

@@ -29,9 +29,9 @@ from ...models import (
     SalesOrderItem,
     Supplier,
 )
-from ...permissions import has_permission
 from ...scoping import own_scope
 from ...utils import gen_order_no
+from .. import access_control
 from . import mapping, matching, normalize, registry, validation
 from ..stock import apply_stock_change, default_location, default_warehouse
 
@@ -74,12 +74,13 @@ def _master_fields(module: str, values: Dict[str, object]) -> Dict[str, object]:
     return data
 
 
-def _ensure_permission(user, module: str) -> None:
+def _ensure_permission(db: Session, user, module: str) -> None:
+    """按账号最终有效权限（角色模板 + 多角色 + 用户级 allow/deny）校验目标模块。"""
     meta = registry.module_meta(module)
     if not meta.get("supported"):
         raise DispatchError(meta.get("reason") or "该模块暂不支持导入")
     permission = meta.get("permission")
-    if permission and not has_permission(user.role, permission):
+    if permission and not access_control.has_permission(db, user, permission):
         raise PermissionDenied(
             "当前角色无「%s」导入权限（%s）" % (meta.get("label"), permission)
         )
@@ -522,7 +523,7 @@ def _commit_inventory(
 def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[dict] = None) -> dict:
     """执行导入；返回统计结果。调用方负责提交事务与写审计日志。"""
     module = task.module
-    _ensure_permission(user, module)
+    _ensure_permission(db, user, module)
     if task.status in ("IMPORTING",):
         raise DispatchError("任务正在导入中，请勿重复提交")
     if task.status not in ("PREVIEW_READY", "COMPLETED", "PARTIALLY_COMPLETED", "FAILED"):
@@ -739,7 +740,7 @@ def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
     """
     if task.status not in ("COMPLETED", "PARTIALLY_COMPLETED", "FAILED"):
         raise DispatchError("当前任务状态不可撤销")
-    _ensure_permission(user, task.module)
+    _ensure_permission(db, user, task.module)
     undone = 0
     blocked: List[dict] = []
     details: List[dict] = []

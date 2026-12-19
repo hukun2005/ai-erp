@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...models import BusinessViewConfig, BusinessViewVersion, User
-from ...permissions import can_manage_view_config, has_permission
+from ...permissions import user_has_permission
 from ..field_registry import catalog, service as field_service
 
 LEVELS = ("enterprise", "department", "position", "personal")
@@ -48,7 +48,7 @@ def invalidate_cache() -> None:
 
 
 def is_enterprise_admin(user: User) -> bool:
-    return has_permission(user.role, "user:manage")
+    return user_has_permission(user, "user:manage")
 
 
 def _view_dict(row: BusinessViewConfig) -> dict:
@@ -208,7 +208,7 @@ def _resolve_level(user: User, payload: dict) -> tuple:
         if not is_enterprise_admin(user):
             raise PermissionError("只有企业管理员可以维护企业级视图")
         return level_type, ""
-    if not can_manage_view_config(user.role) and not is_enterprise_admin(user):
+    if not user_has_permission(user, "view:config:manage") and not is_enterprise_admin(user):
         raise PermissionError("当前角色不能维护部门/岗位视图")
     if not level_key:
         if level_type == "department":
@@ -258,7 +258,7 @@ def _can_edit(user: User, level_type: str, level_key: str) -> bool:
         return level_key == user.username
     if level_type == "enterprise":
         return is_enterprise_admin(user)
-    if not can_manage_view_config(user.role) and not is_enterprise_admin(user):
+    if not user_has_permission(user, "view:config:manage") and not is_enterprise_admin(user):
         return False
     if is_enterprise_admin(user):
         return True

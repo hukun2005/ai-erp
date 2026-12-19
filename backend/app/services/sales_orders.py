@@ -74,9 +74,9 @@ def learn_aliases(db: Session, rows, raw_customer_name: str, customer: Optional[
 
 def check_customer_scope(customer: Customer, user: User) -> None:
     """数据范围：销售员只能给本人负责的客户下单；公海客户可领取。"""
-    from ..scoping import own_scope
+    from ..scoping import is_own_scope
 
-    if not own_scope(user.role):
+    if not is_own_scope(user):
         return
     if customer.owner and customer.owner != user.username:
         raise HTTPException(status_code=403, detail="数据范围限制：该客户由其他销售负责")

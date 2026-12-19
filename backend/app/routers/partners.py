@@ -13,7 +13,7 @@ from ..deps import require_perm
 from ..models import Customer, SalesOrder, Supplier, PurchaseOrder, User
 from ..services.importer import XLSX_MEDIA_TYPE, build_template, parse_number, parse_workbook
 from ..services import data_scope as data_scope_service
-from ..scoping import ensure_owner_or_public, own_scope
+from ..scoping import ensure_owner_or_public, is_own_scope
 from ..schemas import (
     CustomerCreate,
     CustomerOut,
@@ -44,7 +44,7 @@ def list_customers(
         stmt = data_scope_service.apply(
             db, user, "customer", stmt, owner_col=Customer.owner, customer_col=Customer.id
         )
-    elif own_scope(user.role):
+    elif is_own_scope(user):
         # 仅本人负责的客户 + 公海客户
         stmt = stmt.where(or_(Customer.owner == user.username, Customer.owner == ""))
     if keyword:
@@ -68,7 +68,7 @@ def all_customers(db: Session = Depends(get_db), user: User = Depends(require_pe
             select(Customer).order_by(Customer.name),
             owner_col=Customer.owner, customer_col=Customer.id,
         )
-    elif own_scope(user.role):
+    elif is_own_scope(user):
         stmt = select(Customer).where(or_(Customer.owner == user.username, Customer.owner == "")).order_by(Customer.name)
     rows = db.scalars(stmt).all()
     return [{"id": c.id, "name": c.name, "level": c.level} for c in rows]
@@ -82,7 +82,7 @@ def create_customer(
 ):
     customer = Customer(**payload.model_dump())
     # 销售员新建客户自动归为本人负责
-    customer.owner = user.username if own_scope(user.role) else ""
+    customer.owner = user.username if is_own_scope(user) else ""
     db.add(customer)
     db.commit()
     db.refresh(customer)
@@ -101,7 +101,7 @@ def update_customer(
         raise HTTPException(status_code=404, detail="客户不存在")
     ensure_owner_or_public(customer.owner, user, "编辑")
     data_scope_service.ensure(db, user, "customer", action="编辑", owner=customer.owner, customer_id=customer.id)
-    if own_scope(user.role) and not customer.owner:
+    if is_own_scope(user) and not customer.owner:
         customer.owner = user.username  # 编辑公海客户即视为领取
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(customer, key, value)
@@ -226,7 +226,7 @@ def import_customers(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     existing = set(db.scalars(select(Customer.name)).all())
-    owner = user.username if own_scope(user.role) else ""
+    owner = user.username if is_own_scope(user) else ""
     created = 0
     skipped = 0
     errors: List[dict] = []

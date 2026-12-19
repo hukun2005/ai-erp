@@ -8,6 +8,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { bomApi, productApi, proDataApi, warehouseApi } from '../api'
 import ProTable from '../components/ProTable.vue'
+import BomTreeExplorer from '../components/bom/BomTreeExplorer.vue'
+import BomImpactPanel from '../components/bom/BomImpactPanel.vue'
+import BomMaterialDrawer from '../components/bom/BomMaterialDrawer.vue'
 
 const loading = ref(false)
 const error = ref('')
@@ -46,12 +49,15 @@ const compareResult = ref(null)
 const versionOptions = ref([])
 
 const impactVisible = ref(false)
-const impactLoading = ref(false)
-const impactData = ref(null)
+const impactBomId = ref(null)
+const impactBomNo = ref('')
+const impactBomVersion = ref('')
 
 const treeVisible = ref(false)
-const treeLoading = ref(false)
-const treeData = ref(null)
+const treeBomId = ref(null)
+
+const productDrawerVisible = ref(false)
+const selectedMaterial = ref(null)
 
 const columns = [
   { key: 'bom_no', label: 'BOM 编号', width: 150, type: 'code', sortable: true, fixed: 'left' },
@@ -158,6 +164,19 @@ function fmtMoney(value) {
   return Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+function safeError(err, fallback) {
+  const detail = err?.response?.data?.detail
+  if (
+    typeof detail === 'string' &&
+    detail.length > 0 &&
+    detail.length <= 160 &&
+    !/[{}]|Traceback|Exception|Error:/i.test(detail)
+  ) {
+    return detail
+  }
+  return fallback
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -174,7 +193,7 @@ async function load() {
     if (selectedId.value) await loadDetail(selectedId.value)
     else detail.value = null
   } catch (err) {
-    error.value = err?.response?.data?.detail || 'BOM 主表加载失败'
+    error.value = safeError(err, 'BOM 主表加载失败，请稍后重试')
   } finally {
     loading.value = false
   }
@@ -186,7 +205,7 @@ async function loadDetail(id) {
     detail.value = await proDataApi.bomMasterDetail(id)
   } catch (err) {
     detail.value = null
-    ElMessage.error(err?.response?.data?.detail || 'BOM 明细加载失败')
+    ElMessage.error(safeError(err, 'BOM 明细加载失败，请稍后重试'))
   } finally {
     detailLoading.value = false
   }
@@ -363,7 +382,7 @@ async function saveDraft() {
     selectedId.value = saved.id
     await load()
   } catch (err) {
-    ElMessage.error(err?.response?.data?.detail || '保存失败，请检查物料与库位')
+    ElMessage.error(safeError(err, '保存失败，请检查物料与库位'))
   } finally {
     saving.value = false
   }
@@ -376,7 +395,7 @@ async function submitAudit() {
     ElMessage.success('已提交审核')
     await load()
   } catch (err) {
-    ElMessage.error(err?.response?.data?.detail || '提交审核失败')
+    ElMessage.error(safeError(err, '提交审核失败，请稍后重试'))
   }
 }
 
@@ -387,7 +406,7 @@ async function approve() {
     ElMessage.success('审核通过，历史版本已自动标记为停用')
     await load()
   } catch (err) {
-    ElMessage.error(err?.response?.data?.detail || '审核失败')
+    ElMessage.error(safeError(err, '审核失败，请稍后重试'))
   }
 }
 
@@ -399,7 +418,7 @@ async function publishVersion() {
     selectedId.value = created.id
     await load()
   } catch (err) {
-    ElMessage.error(err?.response?.data?.detail || '版本发布失败')
+    ElMessage.error(safeError(err, '版本发布失败，请稍后重试'))
   }
 }
 
@@ -425,36 +444,29 @@ async function runCompare() {
       right_id: compareRight.value,
     })
   } catch (err) {
-    ElMessage.error(err?.response?.data?.detail || '版本对比失败')
+    ElMessage.error(safeError(err, '版本对比失败，请稍后重试'))
   } finally {
     compareLoading.value = false
   }
 }
 
-async function openImpact() {
+function openImpact() {
   if (!selectedId.value) return
+  impactBomId.value = selectedId.value
+  impactBomNo.value = selectedItem.value?.bom_no || ''
+  impactBomVersion.value = selectedItem.value?.version || ''
   impactVisible.value = true
-  impactLoading.value = true
-  try {
-    impactData.value = await bomApi.impact(selectedId.value)
-  } catch (err) {
-    impactData.value = null
-  } finally {
-    impactLoading.value = false
-  }
 }
 
-async function openTree() {
+function openTree() {
   if (!selectedId.value) return
+  treeBomId.value = selectedId.value
   treeVisible.value = true
-  treeLoading.value = true
-  try {
-    treeData.value = await bomApi.tree(selectedId.value, { max_levels: 5 })
-  } catch (err) {
-    treeData.value = null
-  } finally {
-    treeLoading.value = false
-  }
+}
+
+function openMaterial(row) {
+  selectedMaterial.value = row
+  productDrawerVisible.value = true
 }
 
 async function removeBom() {
@@ -465,7 +477,7 @@ async function removeBom() {
     selectedId.value = null
     await load()
   } catch (err) {
-    if (err !== 'cancel') ElMessage.error(err?.response?.data?.detail || '删除失败')
+    if (err !== 'cancel') ElMessage.error(safeError(err, '删除失败，请稍后重试'))
   }
 }
 
@@ -491,14 +503,14 @@ onMounted(async () => {
         </p>
       </div>
       <div class="header-actions">
-        <el-button @click="openCreate">新建 BOM</el-button>
-        <el-button :disabled="!selectedId" @click="openEdit">编辑</el-button>
-        <el-button :disabled="!selectedId" @click="submitAudit">提交审核</el-button>
-        <el-button type="primary" :disabled="!selectedId" @click="approve">审核通过</el-button>
-        <el-button :disabled="!selectedId" @click="publishVersion">版本发布</el-button>
-        <el-button :disabled="!selectedId" @click="openCompare">版本对比</el-button>
-        <el-button :disabled="!selectedId" @click="openImpact">影响分析</el-button>
-        <el-button :disabled="!selectedId" @click="openTree">多级展开</el-button>
+        <el-button data-testid="probom-create" @click="openCreate">新建 BOM</el-button>
+        <el-button :disabled="!selectedId" data-testid="probom-edit" @click="openEdit">编辑</el-button>
+        <el-button :disabled="!selectedId" data-testid="probom-submit" @click="submitAudit">提交审核</el-button>
+        <el-button type="primary" :disabled="!selectedId" data-testid="probom-approve" @click="approve">审核通过</el-button>
+        <el-button :disabled="!selectedId" data-testid="probom-new-version" @click="publishVersion">版本发布</el-button>
+        <el-button :disabled="!selectedId" data-testid="probom-compare" @click="openCompare">版本对比</el-button>
+        <el-button :disabled="!selectedId" data-testid="probom-impact" @click="openImpact">影响分析</el-button>
+        <el-button :disabled="!selectedId" type="primary" plain data-testid="probom-tree" @click="openTree">多级展开</el-button>
       </div>
     </div>
 
@@ -522,7 +534,7 @@ onMounted(async () => {
       @sorts-change="onSortsChange"
     >
       <template #cell-bom_no="{ row }">
-        <el-link type="primary" @click="selectRow(row)">{{ row.bom_no }}</el-link>
+        <el-link type="primary" :data-testid="`probom-select-${row.bom_no}`" @click="selectRow(row)">{{ row.bom_no }}</el-link>
       </template>
     </ProTable>
 
@@ -728,6 +740,13 @@ onMounted(async () => {
 
     <!-- 版本对比 -->
     <el-dialog v-model="compareVisible" title="BOM 版本对比" width="860px">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 10px"
+        title="版本对比仅用于未执行生产业务的改版评估；已开工、已领料、已完成工单按各自 BOM 快照与用料依据保留，不受新版本影响。"
+      />
       <div class="compare-bar">
         <el-select v-model="compareLeft" placeholder="对比前版本" style="width: 220px">
           <el-option v-for="item in versionOptions" :key="item.id" :label="`${item.version} ${item.bom_no}`" :value="item.id" />
@@ -736,7 +755,7 @@ onMounted(async () => {
         <el-select v-model="compareRight" placeholder="对比后版本" style="width: 220px">
           <el-option v-for="item in versionOptions" :key="item.id" :label="`${item.version} ${item.bom_no}`" :value="item.id" />
         </el-select>
-        <el-button type="primary" :loading="compareLoading" @click="runCompare">开始对比</el-button>
+        <el-button type="primary" :loading="compareLoading" data-testid="probom-compare-run" @click="runCompare">开始对比</el-button>
       </div>
       <div v-if="compareResult" v-loading="compareLoading">
         <div class="diff-summary">
@@ -760,18 +779,25 @@ onMounted(async () => {
     </el-dialog>
 
     <!-- 影响分析 -->
-    <el-drawer v-model="impactVisible" title="工程变更影响分析" size="640px">
-      <div v-loading="impactLoading">
-        <pre class="json">{{ JSON.stringify(impactData, null, 2) }}</pre>
-      </div>
-    </el-drawer>
+    <el-dialog v-model="impactVisible" title="工程变更影响分析" width="1280px" top="3vh" destroy-on-close>
+      <BomImpactPanel
+        v-if="impactVisible && impactBomId"
+        :bom-id="impactBomId"
+        :bom-no="impactBomNo"
+        :bom-version="impactBomVersion"
+      />
+    </el-dialog>
 
     <!-- 多级展开 -->
-    <el-dialog v-model="treeVisible" title="多级 BOM 展开" width="720px">
-      <div v-loading="treeLoading">
-        <pre class="json">{{ JSON.stringify(treeData, null, 2) }}</pre>
-      </div>
+    <el-dialog v-model="treeVisible" title="多级 BOM 展开" width="1280px" top="3vh" destroy-on-close>
+      <BomTreeExplorer
+        v-if="treeVisible && treeBomId"
+        :bom-id="treeBomId"
+        @select-product="openMaterial"
+      />
     </el-dialog>
+
+    <BomMaterialDrawer v-model="productDrawerVisible" :product="selectedMaterial" />
   </div>
 </template>
 
@@ -867,12 +893,5 @@ onMounted(async () => {
 .diff-item {
   margin-right: 10px;
   font-size: 12px;
-}
-.json {
-  font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
-  white-space: pre-wrap;
-  max-height: 60vh;
-  overflow: auto;
 }
 </style>

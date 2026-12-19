@@ -23,8 +23,8 @@ from ..models import (
     Supplier,
     User,
 )
-from ..permissions import has_permission
-from ..scoping import own_scope
+from ..permissions import user_has_permission
+from ..scoping import scope_owner
 
 router = APIRouter(prefix="/api/search", tags=["全局搜索"])
 
@@ -67,15 +67,14 @@ def global_search(
     if not keyword:
         return {"keyword": "", "groups": []}
     like = f"%{keyword}%"
-    role = user.role
-    owner = user.username if own_scope(role) else None
+    owner = scope_owner(user)
     groups: List[dict] = []
 
     def add(key: str, title: str, icon: str, items: List[dict]) -> None:
         if items:
             groups.append({"key": key, "title": title, "icon": icon, "items": items})
 
-    if has_permission(role, "product:view"):
+    if user_has_permission(user, "product:view"):
         rows = db.scalars(
             select(Product)
             .where(or_(Product.sku.like(like), Product.name.like(like), Product.spec.like(like)))
@@ -98,7 +97,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "customer:view"):
+    if user_has_permission(user, "customer:view"):
         stmt = select(Customer).where(
             or_(
                 Customer.name.like(like),
@@ -127,7 +126,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "supplier:view"):
+    if user_has_permission(user, "supplier:view"):
         rows = db.scalars(
             select(Supplier)
             .where(or_(Supplier.name.like(like), Supplier.contact.like(like), Supplier.phone.like(like)))
@@ -150,7 +149,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "sales:view"):
+    if user_has_permission(user, "sales:view"):
         stmt = select(SalesOrder).where(
             or_(SalesOrder.order_no.like(like), SalesOrder.remark.like(like))
         )
@@ -173,7 +172,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "purchase:view"):
+    if user_has_permission(user, "purchase:view"):
         order_rows = db.scalars(
             select(PurchaseOrder)
             .where(or_(PurchaseOrder.order_no.like(like), PurchaseOrder.remark.like(like)))
@@ -196,7 +195,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "inbound:view"):
+    if user_has_permission(user, "inbound:view"):
         rows = db.scalars(
             select(InboundOrder)
             .where(or_(InboundOrder.inbound_no.like(like), InboundOrder.remark.like(like)))
@@ -219,7 +218,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "production:view"):
+    if user_has_permission(user, "production:view"):
         rows = db.scalars(
             select(ProductionOrder)
             .where(ProductionOrder.order_no.like(like))
@@ -242,7 +241,7 @@ def global_search(
             ],
         )
 
-    if has_permission(role, "inventory:view"):
+    if user_has_permission(user, "inventory:view"):
         # 批次号在库存余额里存的是字符串，直接按前缀模糊匹配，仅返回仍有库存的批次
         rows = db.scalars(
             select(StockBalance)

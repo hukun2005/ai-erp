@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..models import DataScopeRule, User
 from ..permissions import data_scope
+from . import access_control
 
 RESOURCE_LABELS = {
     "sales": "销售订单",
@@ -26,6 +27,7 @@ RESOURCE_LABELS = {
     "inventory": "库存",
     "customer": "客户",
     "supplier": "供应商",
+    "bom": "BOM",
 }
 SCOPE_LABELS = {
     "all": "全企业",
@@ -42,6 +44,8 @@ SUPPORTED_SCOPES = {
     "inventory": ("all", "warehouse"),
     "customer": ("all", "own", "department", "customer"),
     "supplier": ("all", "supplier"),
+    # BOM 默认全部可见（沿用既有行为），显式配置后可按本人/部门收紧。
+    "bom": ("all", "own", "department"),
 }
 SCOPE_ID_FIELDS = {
     "warehouse": "warehouse_ids",
@@ -95,29 +99,17 @@ def _to_rule(row: DataScopeRule) -> dict:
 
 
 def load_rule(db: Session, user: User, resource: str) -> dict:
-    """解析用户在该资源上的实际数据范围：用户级 > 角色级 > 角色默认值。"""
-    user_row = _rule_row(db, user, "user", user.username, resource)
-    if user_row is not None:
-        return _to_rule(user_row)
-    role_row = _rule_row(db, user, "role", user.role, resource)
-    if role_row is not None:
-        return _to_rule(role_row)
-    return {
-        "scope_type": data_scope(user.role),
-        "warehouse_ids": [],
-        "customer_ids": [],
-        "supplier_ids": [],
-        "source": "default",
-        "subject": user.role,
-    }
+    """解析用户在该资源上的最终有效范围（委托 access_control 单一实现）。
+
+    覆盖：用户级规则 > 多角色中显式角色规则（取最宽松）> 多角色模板默认值；
+    任何角色 data_scope=all 都会放宽默认值，``bom`` 未显式配置时默认 all。
+    """
+    return access_control.effective_resource_scope(db, user, resource)
 
 
 def has_custom_rule(db: Session, user: User, resource: str) -> bool:
     """该用户/角色是否配置过数据范围规则（未配置时沿用原有 own 语义）。"""
-    return (
-        _rule_row(db, user, "user", user.username, resource) is not None
-        or _rule_row(db, user, "role", user.role, resource) is not None
-    )
+    return load_rule(db, user, resource).get("source") != "default"
 
 
 def describe(rule: dict) -> str:
@@ -180,6 +172,25 @@ def warehouse_scope(db: Session, user: User) -> Optional[List[int]]:
     if rule.get("scope_type") != "warehouse":
         return None
     return rule.get("warehouse_ids") or []
+
+
+def ensure_warehouse_access(
+    db: Session, user: User, warehouse_id: Optional[int], action: str = "查看"
+) -> Optional[int]:
+    """库存类出口的仓库范围校验（BOM 库存聚合等复用）。
+
+    - 未配置仓库范围：原样返回 warehouse_id（None 表示全部仓库）；
+    - 配置了仓库范围：必须显式指定且命中允许列表，否则 403，避免无参聚合绕过限制。
+    """
+    allowed = warehouse_scope(db, user)
+    if allowed is None:
+        return warehouse_id
+    if warehouse_id is None or int(warehouse_id) not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail=f"数据范围限制：只能{action}指定仓库的数据，请选择有权限的仓库",
+        )
+    return warehouse_id
 
 
 def customer_scope(db: Session, user: User) -> Optional[List[int]]:

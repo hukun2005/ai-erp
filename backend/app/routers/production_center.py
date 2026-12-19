@@ -61,7 +61,7 @@ from ..services.production_center import (
     simulator,
     traceability,
 )
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..services.production_center.common import (
     EVENT_LABELS,
     LINE_STATUS_LABELS,
@@ -1323,8 +1323,8 @@ def change_bom_version_status(
     user: User = Depends(require_perm("production:manage")),
 ):
     action = str(payload.get("action") or "")
-    if action in ("approve", "effective", "obsolete") and not has_permission(
-        user.role, "production:approve"
+    if action in ("approve", "effective", "obsolete") and not user_has_permission(
+        user, "production:approve"
     ):
         raise HTTPException(status_code=403, detail="版本批准与生效需要生产审批权限")
     row = db.get(ProductionBomVersion, version_id)
@@ -1384,8 +1384,8 @@ def change_route_status(
     user: User = Depends(require_perm("production:manage")),
 ):
     action = str(payload.get("action") or "")
-    if action in ("approve", "effective", "obsolete") and not has_permission(
-        user.role, "production:approve"
+    if action in ("approve", "effective", "obsolete") and not user_has_permission(
+        user, "production:approve"
     ):
         raise HTTPException(status_code=403, detail="版本批准与生效需要生产审批权限")
     row = db.get(ProductionRouteVersion, version_id)
@@ -1721,7 +1721,7 @@ def update_maintenance_task(
     row = db.get(ProductionMaintenanceTask, task_id)
     if not row:
         raise HTTPException(status_code=404, detail="维护任务不存在")
-    if payload.get("action") == "approve" and not has_permission(user.role, "production:approve"):
+    if payload.get("action") == "approve" and not user_has_permission(user, "production:approve"):
         raise HTTPException(status_code=403, detail="维护任务审批需要生产审批权限")
     result = equipment_service.update_task_status(db, row, payload, user)
     _audit(request, user, "维护任务流转", result.task_no, result.status)
@@ -1868,7 +1868,7 @@ def settle_cost(
     user: User = Depends(require_perm("production:manage")),
 ):
     order = _order(db, order_id)
-    if (payload or {}).get("final") and not has_permission(user.role, "production:approve"):
+    if (payload or {}).get("final") and not user_has_permission(user, "production:approve"):
         raise HTTPException(status_code=403, detail="最终成本核算需要生产审批权限")
     data = costing.settle(db, order, payload or {}, user)
     _audit(request, user, "成本结算", f"工单 {order.order_no}", data["status"])

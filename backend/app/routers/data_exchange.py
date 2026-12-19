@@ -19,7 +19,7 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import AuditLog, User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..services import exchange
 from ..services.importer import XLSX_MEDIA_TYPE
 
@@ -44,7 +44,7 @@ def _dataset(key: str) -> dict:
 
 
 def _require(user: User, permission: str) -> None:
-    if not has_permission(user.role, permission):
+    if not user_has_permission(user, permission):
         raise HTTPException(status_code=403, detail=f"当前角色无此操作权限（{permission}）")
 
 

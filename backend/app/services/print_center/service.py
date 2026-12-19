@@ -25,7 +25,7 @@ from ...models import (
     BusinessPrintTemplateVersion,
     User,
 )
-from ...permissions import can_manage_view_config, has_permission
+from ...permissions import user_has_permission
 from .. import pdf_render
 from ..dynamic_view import service as dynamic_service
 from ..field_registry import catalog, service as field_service
@@ -191,12 +191,12 @@ def _resolve_level(user: User, payload: dict) -> tuple:
         raise ValueError("level_type 只能是 enterprise / department / position / personal")
     if level_type == "personal":
         return level_type, user.username
-    is_admin = has_permission(user.role, "user:manage")
+    is_admin = user_has_permission(user, "user:manage")
     if level_type == "enterprise":
         if not is_admin:
             raise PermissionError("只有企业管理员可以维护企业级打印模板")
         return level_type, ""
-    if not can_manage_view_config(user.role) and not is_admin:
+    if not user_has_permission(user, "view:config:manage") and not is_admin:
         raise PermissionError("当前角色不能维护部门/岗位打印模板")
     level_key = str(payload.get("level_key") or "").strip()
     if not level_key:
@@ -213,9 +213,9 @@ def _resolve_level(user: User, payload: dict) -> tuple:
 def _can_edit(user: User, level_type: str, level_key: str) -> bool:
     if level_type == "personal":
         return level_key == user.username
-    if has_permission(user.role, "user:manage"):
+    if user_has_permission(user, "user:manage"):
         return True
-    if not can_manage_view_config(user.role):
+    if not user_has_permission(user, "view:config:manage"):
         return False
     own = user.department if level_type == "department" else user.position
     return own == level_key
@@ -477,7 +477,7 @@ def build_print_data(
 ) -> dict:
     if not catalog.module_of(module_key):
         raise ValueError("业务模块未注册")
-    if not has_permission(user.role, "view:print"):
+    if not user_has_permission(user, "view:print"):
         raise PermissionError("当前角色无打印权限（view:print）")
     template = resolve_template(db, user, module_key, template_id)
     fields = field_keys or (template or {}).get("fields") or {}

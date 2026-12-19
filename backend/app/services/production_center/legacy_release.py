@@ -21,7 +21,7 @@ from ...models import (
 )
 from .. import document_link as link_service
 from ..product_type import ensure_product_type
-from .mrp import active_bom
+from .mrp import active_bom, assert_bom_acyclic
 
 DEFAULT_PROCESSES = ["备料", "加工", "装配", "检验", "包装"]
 
@@ -43,6 +43,7 @@ def release_work_order_legacy(db: Session, order: ProductionOrder, user) -> Prod
     bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else active_bom(db, order.product_id)
     if not bom:
         raise HTTPException(status_code=400, detail="该成品没有启用的 BOM，请先在 BOM 清单中配置用料")
+    assert_bom_acyclic(db, bom.product_id, bom=bom, context="生产下达")
     ensure_product_type(order.product, "finished_good", "生产产出")
     ensure_product_type(bom.product, "finished_good", "BOM 成品")
     for item in bom.items:

@@ -435,6 +435,48 @@ def has_permission(role: str, permission: str) -> bool:
     return "*" in perms or permission in perms
 
 
+def user_permissions(user) -> List[str]:
+    """当前用户最终有效权限；优先使用认证时按数据库计算的快照（多角色+用户级授权）。
+
+    对未经过 ``get_current_user`` 的历史调用（后台服务/测试直接传入数据库 User），
+    回落到角色模板覆盖表，保持向后兼容；HTTP 请求路径一律使用快照，不再只认主角色。
+    """
+    cached = getattr(user, "_effective_permissions", None)
+    if cached is not None:
+        return list(cached)
+    return permissions_for(getattr(user, "role", "") or "")
+
+
+def user_has_permission(user, permission: str) -> bool:
+    """判断用户是否具备最终有效权限（与 ``access_control.has_permission`` 同源）。"""
+    if not permission:
+        return True
+    perms = user_permissions(user)
+    return "*" in perms or permission in perms
+
+
+def user_has_any_permission(user, permissions) -> bool:
+    return any(user_has_permission(user, permission) for permission in (permissions or []))
+
+
+def effective_role_keys(user) -> List[str]:
+    """认证时解析出的全部角色 key（主角色 + 多角色绑定）；缺省仅主角色。"""
+    keys = getattr(user, "_effective_role_keys", None)
+    if keys is not None:
+        return list(keys)
+    role = getattr(user, "role", "") or ""
+    return [role] if role else []
+
+
+def sensitive_baseline_ok_for_user(user, group: str) -> bool:
+    """敏感字段基线按「最终有效权限」判定：用户级 deny/多角色授权同样生效。"""
+    required = SENSITIVE_BASELINE.get(group or "", ())
+    if not required:
+        return True
+    perms = user_permissions(user)
+    return "*" in perms or any(permission in perms for permission in required)
+
+
 def can_view_cost(role: str) -> bool:
     """字段级权限：成本价/毛利属敏感字段，仅财务/采购/库存相关角色可见。
 

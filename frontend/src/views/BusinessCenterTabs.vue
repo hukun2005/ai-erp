@@ -5,6 +5,8 @@ import { useUserStore } from '../stores/user'
 import PageHeader from '../components/PageHeader.vue'
 import CenterWorkbench from '../components/CenterWorkbench.vue'
 import CenterQuickSearch from '../components/CenterQuickSearch.vue'
+import GlobalDocumentImportButton from '../components/GlobalDocumentImportButton.vue'
+import { centerDocImportContext } from '../utils/documentImportContext'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
@@ -14,6 +16,10 @@ const props = defineProps({
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+// 业务中心上下文入口：按 workbenchKey 预选 registry 中真实存在的业务类型，
+// 是否可用（权限/支持情况）由按钮读取后端 /document-import/status 后决定。
+const docContext = computed(() => centerDocImportContext(props.workbenchKey))
 
 const availableTabs = computed(() =>
   props.tabs.filter((tab) => {
@@ -60,6 +66,15 @@ function runAction(action) {
   <div class="business-center">
     <PageHeader :title="centerTitle" :description="centerDescription">
       <template #actions>
+        <GlobalDocumentImportButton
+          v-if="docContext"
+          :module="docContext.module"
+          :doc-type="docContext.docType"
+          :center="docContext.center"
+          :source="docContext.source"
+          :note-modules="docContext.noteModules"
+          :data-doc-center="workbenchKey"
+        />
         <CenterQuickSearch />
         <el-button
           v-for="action in activeActions"

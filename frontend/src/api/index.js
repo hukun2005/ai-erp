@@ -33,6 +33,7 @@ export const accessApi = {
   updateRole: (roleKey, data) => http.put(`/access/roles/${roleKey}`, data),
   deleteRole: (roleKey) => http.delete(`/access/roles/${roleKey}`),
   userAccess: (userId) => http.get(`/access/users/${userId}`),
+  previewUser: (userId) => http.get(`/access/users/${userId}/preview`),
   setUserRoles: (userId, roleKeys) => http.put(`/access/users/${userId}/roles`, { role_keys: roleKeys }),
   setUserGrants: (userId, grants) => http.put(`/access/users/${userId}/grants`, { grants }),
   changeLogs: (params) => http.get('/access/change-logs', { params }),
