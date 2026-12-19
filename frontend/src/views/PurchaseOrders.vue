@@ -16,6 +16,7 @@ import DocRecognize from '../components/DocRecognize.vue'
 import PrintDialog from '../components/PrintDialog.vue'
 import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../components/QuickProductDialog.vue'
+import PurchaseOrderEntryWorkspace from './warehouse/PurchaseOrderEntryWorkspace.vue'
 import { saveBlob } from '../utils/download'
 import {
   adoptCandidates,
@@ -80,6 +81,8 @@ const detailVisible = ref(false)
 const current = ref(null)
 const approvalLogs = ref([])
 const editingId = ref(null)
+const workspaceVisible = ref(false)
+const workspaceId = ref(null)
 const dialogTitle = computed(() => (editingId.value ? '编辑采购单' : '新建采购单'))
 
 const blankOrder = () => ({
@@ -217,35 +220,13 @@ function onSupplierCreated(supplier) {
 useQuickCreate(openCreate)
 
 function openCreate() {
-  editingId.value = null
-  Object.assign(form, blankOrder())
-  recognizeWarnings.value = []
-  recognizedPartner.value = null
-  dialogVisible.value = true
+  workspaceId.value = null
+  workspaceVisible.value = true
 }
 
 function openEdit(row) {
-  editingId.value = row.id
-  Object.assign(form, {
-    supplier_id: row.supplier_id,
-    tax_rate: row.tax_rate || 0,
-    remark: row.remark || '',
-    photo_path: row.photo_path || '',
-    photo_name: row.photo_name || '',
-    photo_paths: row.photo_paths || [],
-    ocr_status: row.ocr_status || 'manual',
-    ocr_raw: row.ocr_raw || '',
-    raw_supplier_name: '',
-    items: (row.items || []).map((item) => ({
-      product_id: item.product_id,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-    })),
-  })
-  recognizeWarnings.value = []
-  recognizedPartner.value = null
-  if (!form.items.length) form.items = [{ product_id: null, quantity: 10, unit_price: 0 }]
-  dialogVisible.value = true
+  workspaceId.value = row.id
+  workspaceVisible.value = true
 }
 
 async function submit() {
@@ -635,6 +616,12 @@ onMounted(async () => {
       @created="onSupplierCreated"
     />
   </div>
+    <PurchaseOrderEntryWorkspace
+      v-if="workspaceVisible"
+      :order-id="workspaceId"
+      @close="workspaceVisible = false; load()"
+      @changed="load"
+    />
     <el-dialog v-model="receiptVisible" title="到货进度（多次入库累计）" width="760px">
       <div v-loading="receiptLoading">
         <template v-if="receiptData">
