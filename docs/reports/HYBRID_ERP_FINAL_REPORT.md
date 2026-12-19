@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十一交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上十个连续交付切片：**阶段一：公共 EnterpriseSpreadsheetGrid + 库存调拨；阶段二：库存盘点；阶段三：入库单；阶段四：库存调整单；阶段五：采购订单；阶段六：销售订单；阶段七：销售出库单；阶段八：销售/采购退货；阶段九：BOM 主从管理；阶段十：生产订单执行（BOM 计划预览、草稿下达、网格部分领料真实扣库存/流水、工序报工下一步）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM 与生产订单执行已接入同一工作表引擎与工作空间。其余业务模块、文件导入、识别、摄像头扫码等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十一个连续交付切片：**阶段一：公共 EnterpriseSpreadsheetGrid + 库存调拨；阶段二：库存盘点；阶段三：入库单；阶段四：库存调整单；阶段五：采购订单；阶段六：销售订单；阶段七：销售出库单；阶段八：销售/采购退货；阶段九：BOM 主从管理；阶段十：生产订单执行；阶段十一：质量检验登记（自动 IQC、网格登记部分合格、后端判定 NCR/冻结隔离）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行与质量检验登记已接入同一工作表引擎与工作空间。其余业务模块、文件导入、识别、摄像头扫码等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十一；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -102,7 +102,7 @@ SKU-1003    A-01    1    E-01
 | 采购订单 | **COMPLETED（第五阶段追加）** | 新工作空间 + 真实草稿新建/PUT 更新 + 提交审批 + 跨角色财务审批 + 确认入库库存增加；见第 24 节 |
 | BOM 工程 | **COMPLETED（第九阶段追加）** | 新表格工作空间：成品/版本/子件单位用量、草稿新建与 PUT、已审核修改后端新版本、提交审核/审批生效；见第 28 节 |
 | 生产领料 / 报工 | **COMPLETED（第十阶段追加）** | 新生产执行工作空间：成品/数量/仓库、BOM 计划用料预览、草稿、下达、网格部分领料真实扣库存/流水、幂等键、逐道工序报工并触发 IPQC；见第 29 节 |
-| 质量检验 | 未开始 | 审计完成；放行/处置沿用原服务 |
+| 质量检验 | **COMPLETED（第十一阶段追加）** | 检验单表格登记抽检/合格/不合格/备注/不合格原因；后端判定 pass/partial/fail、自动 NCR 与冻结隔离；原质量中心其他功能保留；见第 30 节 |
 | 财务明细 | 未开始 | 审计完成；未触碰记账/审批/过账 |
 
 没有为了统一界面重写稳定后端业务逻辑或数据库结构。
@@ -180,7 +180,8 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-return.spec.js` | 2/2 PASS（真实后端 + 真实浏览器，第八阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-bom.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第九阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-production.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十阶段追加） |
-| 全量前端 E2E | 36 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `npm run test:e2e -- e2e/hybrid-quality.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十一阶段追加） |
+| 全量前端 E2E | 37 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -225,12 +226,14 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/production-planned.png`：生产订单选择成品/数量后的 BOM 计划用料预览
 - `docs/qa/HYBRID_ERP/production-issue-grid.png`：已下达生产订单的可编辑领料网格（部分领料 2/4）
 - `docs/qa/HYBRID_ERP/production-progress.png`：部分领料过账并工序报工后的生产中状态
+- `docs/qa/HYBRID_ERP/quality-inspection-filled.png`：质量检验工作空间粘贴一行部分合格结果
+- `docs/qa/HYBRID_ERP/quality-inspection-submitted.png`：提交后部分合格、不合格报告 NCR 与隔离提示
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
 ## 17. 未完成项目
 
-- 除仓储中心四类单据（调拨、盘点、入库、库存调整）、采购订单、销售订单、销售出库、两类退货、BOM 与生产订单执行外的其余业务中心尚未接入新网格；没有完成质量检验、财务明细的完整闭环。
+- 除仓储中心四类单据（调拨、盘点、入库、库存调整）、采购订单、销售订单、销售出库、两类退货、BOM、生产订单执行与质量检验登记外的其余业务中心尚未接入新网格；没有完成财务明细的完整闭环。
 - Excel 文件导入任务/字段映射/导出模板接入网格未完成；只有剪贴板复制粘贴与已有后端能力审计。
 - AI 照片/Excel/PDF 识别结果进入网格草稿及逐字段置信度未完成。
 - 摄像头/手机扫码、扫码时间/操作人持久化、误扫码撤销 UI 未完成。
@@ -251,6 +254,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 销售退货入“退货仓 RTN”、采购退货扣减默认仓库存、草稿与确认的库存/往来时点是否接受；审批规则、取消已确认退货回滚、超额/零可退明细未在本轮 E2E 覆盖。
 - BOM 子件单位用量可小数、损耗率 0–1、已审核修改自动生成新版本、审核通过使旧有效版本停用的业务口径是否接受。
 - 生产订单计划需求按 BOM 前端预览（实际下达后后端按 ceil 取整展开）、部分领料按待领上限校验、报工下一步由当前账号记录并触发 IPQC 的业务口径是否接受。
+- 质量检验只登记整单汇总数量（不逐条标准指标），部分合格会生成 NCR 并冻结/隔离不合格数量；该口径是否接受。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -572,6 +576,46 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 未单独 E2E 覆盖：缺料后端拒绝、幂等重复提交、无 BOM 下达失败、全部领齐后完工入库回写成本、工序全部完成、质检 IPQC 检验闭环。
 - 新生产工作空间无本地草稿恢复、无服务器草稿并发版本令牌。
 - 质量检验、财务明细、Excel 文件导入导出、AI 识别置信度进网格、摄像头/移动扫码、虚拟滚动、草稿并发版本令牌仍未完成。
+
+## 30. 第十一阶段追加交付：质量检验结果登记
+
+### 30.1 范围与代码
+
+- 新增 `frontend/src/views/warehouse/QualityInspectionWorkspace.vue`；
+- 改造 `frontend/src/views/QualityCenter.vue`：保留原质量中心全部概览、检验单列表、登记结果弹窗、质量放行、NCR 处置、CAPA、供应商质量、批次追溯、检验标准库等；检验单行操作新增“表格检验”进入工作空间；
+- 复用 `DocumentEntryWorkspace`、`EnterpriseSpreadsheetGrid`；调用既有 `qualityApi.inspectionDetail`、`qualityApi.submitInspection`；未新增/绕过质量后端，未改质量放行/NCR 处置逻辑。
+
+### 30.2 真实能力
+
+- 工作空间读取既有检验单：检验类型 IQC/IPQC/FQC/OQC、来源单号、到货数量、批次、检验模式、放行状态、标准/AQL 等只读展示。
+- 待检且非免检时，可编辑一行检验结果网格：抽检数量、合格数量、不合格数量、检验备注、不合格原因；支持一行多列粘贴、本地撤销重做、即时校验。
+- 前置校验：抽检>0 且≤到货；合格/不合格≥0；合格+不合格≤抽检且合计>0；不合格>0 时不合格原因必填。
+- `POST /api/quality/inspections/{id}/submit`：只发送既有 `sample_qty/qualified_qty/unqualified_qty/remark/ncr_reason`，由原后端：
+  - 判定 pass（released）/fail（held）/partial（held）
+  - 记录 inspector/时间
+  - 释放/重冻结库存隔离
+  - 不合格自动生成 NCR（qty/remaining_qty/isolation_status）
+- 已登记/免检单只读，不能重复提交；不合格处置、质量授权放行、CAPA 等继续走原质量中心界面。
+
+### 30.3 E2E 证据
+
+- API 准备隔离入库单（供应商、MAIN 仓、RM-1001×5 @42），确认入库：原后端自动创建 pending IQC 检验单（source_no=入库单号）；未用直接采购订单接收绕过 IQC。
+- 管理员进入 `/#/quality` 检验单列表，按来源单号定位行：来料检验/待检；点击“表格检验”进入工作空间，单号/待检/一行网格。
+- 网格默认抽检 5、合格 5、不合格 0；粘贴一行 `5 / 3 / 2 / E2E 抽检外观 / E2E 外观划伤`，回读各列、汇总与错误 0。
+- 点击“提交检验结果”：
+  - API 响应 inspection.result=partial、release_status=held、sample=5、qualified=3、unqualified=2、inspector=admin、inspected_at 有值
+  - 响应 ncr 存在：qty=2、remaining_qty=2、isolation_status 有值
+  - 详情回读同结果；`/quality/ncrs` 回读 NCR 存在，qty=2/remaining=2/source_no=入库单号
+  - UI 状态标签部分合格，显示 NCR 单号提示，提交按钮消失
+- 全量前端 E2E：37 passed / 1 skipped；新增质量检验 1 条通过，全部既有 hybrid 与回归通过。
+
+### 30.4 第十一阶段仍未完成
+
+- 新工作空间只登记整单汇总的抽检/合格/不合格数量与备注/不合格原因，不提供逐条检验标准指标（item_name/standard/method/逐项合格等）的网格编辑；这些高级指标仍在原检验标准库/后端能力中，未逐项 E2E。
+- 已登记结果的查看用同工作空间只读呈现；NCR 处置、CAPA、质量授权放行、供应商质量、批次追溯、检验标准库未迁入新网格，仍由原质量中心处理。
+- 未单独 E2E：pass/fail 分支、免检、重复提交被拒、抽检超到货、NCR 后续处置/关闭、hold 模式下实际冻结核对、库存隔离后的出库拦截。
+- 质量工作空间无本地草稿恢复/并发版本令牌。
+- 财务明细、Excel 文件导入导出、AI 识别置信度进网格、摄像头/移动扫码、虚拟滚动、草稿并发版本令牌仍未完成。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 
