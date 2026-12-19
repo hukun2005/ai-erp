@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { productApi, qualityApi } from '../api'
+import QualityInspectionWorkspace from './warehouse/QualityInspectionWorkspace.vue'
 
 const KIND_OPTIONS = [
   { key: 'iqc', label: '来料检验 IQC' },
@@ -65,6 +66,8 @@ const METHOD_OPTIONS = [
 const overview = ref(null)
 const overviewLoading = ref(false)
 const activeTab = ref('inspections')
+const qualityWorkspaceVisible = ref(false)
+const qualityWorkspaceId = ref(null)
 const products = ref([])
 
 // ── 检验单 ──────────────────────────────────────────────
@@ -285,6 +288,11 @@ function onTabChange(name) {
   else if (name === 'suppliers') loadSuppliers()
   else if (name === 'standards') loadStandards()
   else if (name === 'metrics') loadMetrics()
+}
+
+function openQualityWorkspace(row) {
+  qualityWorkspaceId.value = row.id
+  qualityWorkspaceVisible.value = true
 }
 
 function openSubmit(row) {
@@ -773,6 +781,14 @@ onMounted(() => {
                   @click="openSubmit(row)"
                 >
                   登记结果
+                </el-button>
+                <el-button
+                  v-perm="'quality:manage'"
+                  link
+                  type="success"
+                  @click="openQualityWorkspace(row)"
+                >
+                  表格检验
                 </el-button>
                 <el-button
                   v-if="row.kind === 'oqc' && row.release_status !== 'waived'"
@@ -1545,6 +1561,12 @@ onMounted(() => {
         <el-button type="primary" :loading="closingCapa" @click="submitCloseCapa">确认关闭</el-button>
       </template>
     </el-dialog>
+    <QualityInspectionWorkspace
+      v-if="qualityWorkspaceVisible"
+      :inspection-id="qualityWorkspaceId"
+      @close="qualityWorkspaceVisible = false; loadInspections()"
+      @changed="loadInspections(); loadOverview(); loadNcrs()"
+    />
   </div>
 </template>
 

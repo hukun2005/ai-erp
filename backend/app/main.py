@@ -94,6 +94,7 @@ from .routers import (
     wms,
     workflow,
 )
+from .routers import spreadsheet_io
 
 
 @asynccontextmanager
@@ -151,6 +152,7 @@ app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(access.router)
 app.include_router(data_scope.router)
+app.include_router(spreadsheet_io.router)
 app.include_router(products.router)
 app.include_router(units.router)
 app.include_router(vision.router)

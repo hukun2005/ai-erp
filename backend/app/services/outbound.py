@@ -390,6 +390,7 @@ def serialize(outbound: OutboundOrder, *, with_items: bool = True) -> dict:
     order = outbound.sales_order
     customer = outbound.customer
     data = {
+        "row_version": int(getattr(outbound, "row_version", 1) or 1),
         "id": outbound.id,
         "outbound_no": outbound.outbound_no,
         "sales_order_id": outbound.sales_order_id,

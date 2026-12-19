@@ -309,6 +309,8 @@ def update_order(
     if order.status != "draft":
         raise HTTPException(status_code=400, detail="只有草稿采购单可以编辑，已下单的请先取消")
 
+    from ..versioning import ensure_version, bump_version
+    ensure_version(order, payload.expected_version)
     data = payload.model_dump(exclude_unset=True)
 
     supplier = db.get(Supplier, order.supplier_id)
@@ -361,6 +363,7 @@ def update_order(
         )
     db.flush()
     order.total_amount = round(sum(item.amount for item in order.items), 2)
+    bump_version(order)
     db.commit()
     db.refresh(order)
     record(

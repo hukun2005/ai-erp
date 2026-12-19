@@ -125,7 +125,7 @@ export const stocktakeApi = {
   detail: (id, params) => http.get(`/stocktakes/${id}`, { params }),
   create: (data) => http.post('/stocktakes', data),
   generate: (data) => http.post('/stocktakes/generate', data),
-  saveItems: (id, items) => http.post(`/stocktakes/${id}/items`, { items }),
+  saveItems: (id, items, options = {}) => http.post(`/stocktakes/${id}/items`, { items, ...options }),
   changeStatus: (id, action, remark = '') => http.post(`/stocktakes/${id}/status`, { action, remark }),
   generateAdjustment: (id) => http.post(`/stocktakes/${id}/adjustment`),
   remove: (id) => http.delete(`/stocktakes/${id}`),
@@ -823,6 +823,12 @@ export const documentImportApi = {
   reportXlsx: (id) =>
     http.get(`/document-import/tasks/${id}/report.xlsx`, { responseType: 'blob' }),
   mappings: (params) => http.get('/document-import/mappings', { params }),
+}
+
+/** 网格文件 IO：真实 XLSX 上传解析（只读首表）与按列映射导出；不直接写业务数据。 */
+export const spreadsheetIoApi = {
+  parse: (file) => upload('/spreadsheet-io/parse', file),
+  export: (payload) => http.post('/spreadsheet-io/export', payload, { responseType: 'blob', timeout: 60000 }),
 }
 
 export const backupApi = {

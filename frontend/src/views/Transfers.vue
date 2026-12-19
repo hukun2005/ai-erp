@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { transferApi, warehouseApi } from '../api'
+import { transferApi } from '../api'
 import DocDetailDrawer from '../components/DocDetailDrawer.vue'
+import TransferEntryWorkspace from './warehouse/TransferEntryWorkspace.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -10,15 +11,12 @@ const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
 const stats = ref({ in_transit_orders: 0, in_transit_qty: 0 })
-// 后端配置了调拨审批规则时，草稿单必须走「提交审批」，不能直接发出
+// 后端配置了调拨审批规则时，草稿单必须走“提交审批”，不能直接发出。
 const approvalEnabled = ref(false)
 
-const warehouses = ref([])
-const sourceStock = ref([])
-const dialogVisible = ref(false)
 const detailVisible = ref(false)
 const detailId = ref(null)
-const submitting = ref(false)
+const workspaceVisible = ref(false)
 
 const statusMap = {
   draft: { text: '草稿', type: 'info' },
@@ -27,20 +25,6 @@ const statusMap = {
   completed: { text: '已完成', type: 'success' },
   cancelled: { text: '已取消', type: 'danger' },
 }
-
-const blankForm = () => ({
-  from_warehouse_id: null,
-  to_warehouse_id: null,
-  remark: '',
-  items: [{ key: '', product_id: null, from_location_id: null, quantity: 1, to_location_id: null }],
-})
-const form = reactive(blankForm())
-
-const activeWarehouses = computed(() => warehouses.value.filter((w) => w.is_active))
-const toWarehouse = computed(() => warehouses.value.find((w) => w.id === form.to_warehouse_id))
-const toLocations = computed(() =>
-  (toWarehouse.value?.locations || []).filter((loc) => loc.is_active)
-)
 
 async function load() {
   loading.value = true
@@ -63,101 +47,8 @@ function search() {
   load()
 }
 
-async function loadSourceStock() {
-  sourceStock.value = []
-  if (!form.from_warehouse_id) return
-  sourceStock.value = await transferApi.sourceStock({ warehouse_id: form.from_warehouse_id })
-}
-
-async function onFromChange() {
-  if (form.to_warehouse_id === form.from_warehouse_id) form.to_warehouse_id = null
-  form.items = [{ key: '', product_id: null, from_location_id: null, quantity: 1, to_location_id: null }]
-  await loadSourceStock()
-}
-
-function onToChange() {
-  const defaultLoc = toLocations.value[0]?.id || null
-  form.items.forEach((item) => {
-    if (!toLocations.value.some((loc) => loc.id === item.to_location_id)) {
-      item.to_location_id = defaultLoc
-    }
-  })
-}
-
-function onSourceSelect(item) {
-  const [pid, lid] = (item.key || '').split(':')
-  item.product_id = pid ? Number(pid) : null
-  item.from_location_id = lid ? Number(lid) : null
-  const row = findStock(item)
-  if (row && item.quantity > row.quantity) item.quantity = row.quantity
-}
-
-function findStock(item) {
-  return sourceStock.value.find(
-    (s) => s.product_id === item.product_id && s.location_id === item.from_location_id
-  )
-}
-
-function availableOf(item) {
-  return findStock(item)?.quantity || 0
-}
-
-function addItem() {
-  form.items.push({
-    key: '',
-    product_id: null,
-    from_location_id: null,
-    quantity: 1,
-    to_location_id: toLocations.value[0]?.id || null,
-  })
-}
-
-function removeItem(index) {
-  if (form.items.length === 1) return
-  form.items.splice(index, 1)
-}
-
-async function openCreate() {
-  Object.assign(form, blankForm())
-  sourceStock.value = []
-  dialogVisible.value = true
-  if (!warehouses.value.length) warehouses.value = await warehouseApi.options()
-}
-
-async function submit() {
-  if (!form.from_warehouse_id || !form.to_warehouse_id) {
-    return ElMessage.warning('请选择调出与调入仓库')
-  }
-  if (form.from_warehouse_id === form.to_warehouse_id) {
-    return ElMessage.warning('调出仓库与调入仓库不能相同')
-  }
-  for (const item of form.items) {
-    if (!item.key || !item.product_id) return ElMessage.warning('请完整填写调拨商品')
-    if (item.quantity <= 0) return ElMessage.warning('调拨数量必须大于 0')
-    if (item.quantity > availableOf(item)) {
-      return ElMessage.warning(`「${findStock(item)?.product_name}」该库位仅剩 ${availableOf(item)} 件`)
-    }
-    if (!item.to_location_id) return ElMessage.warning('请选择调入库位')
-  }
-  submitting.value = true
-  try {
-    await transferApi.create({
-      from_warehouse_id: form.from_warehouse_id,
-      to_warehouse_id: form.to_warehouse_id,
-      remark: form.remark,
-      items: form.items.map((i) => ({
-        product_id: i.product_id,
-        quantity: i.quantity,
-        from_location_id: i.from_location_id,
-        to_location_id: i.to_location_id,
-      })),
-    })
-    ElMessage.success('调拨单已创建（草稿），确认无误后点「发出」')
-    dialogVisible.value = false
-    load()
-  } finally {
-    submitting.value = false
-  }
+function openCreate() {
+  workspaceVisible.value = true
 }
 
 function viewDetail(row) {
@@ -217,10 +108,7 @@ function fmtTime(value) {
   return value ? value.replace('T', ' ').slice(0, 16) : ''
 }
 
-onMounted(async () => {
-  load()
-  warehouses.value = await warehouseApi.options()
-})
+onMounted(load)
 </script>
 
 <template>
@@ -230,7 +118,7 @@ onMounted(async () => {
         <h1 class="page-title">库存调拨</h1>
         <p class="page-subtitle">仓库之间的库位级调拨：发出扣减源仓，到达确认后进入目标仓</p>
       </div>
-      <el-button v-perm="'transfer:manage'" type="primary" @click="openCreate">
+      <el-button v-perm="'transfer:manage'" type="primary" data-test="new-transfer" @click="openCreate">
         <el-icon><Plus /></el-icon>&nbsp;新建调拨单
       </el-button>
     </div>
@@ -340,72 +228,13 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-dialog v-model="dialogVisible" title="新建调拨单" width="800px" top="6vh">
-      <el-form :model="form" label-width="90px">
-        <el-form-item label="调出仓库" required>
-          <el-select v-model="form.from_warehouse_id" filterable placeholder="选择调出仓库" style="width: 100%" @change="onFromChange">
-            <el-option v-for="w in activeWarehouses" :key="w.id" :label="`${w.name}（${w.code}）`" :value="w.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="调入仓库" required>
-          <el-select v-model="form.to_warehouse_id" filterable placeholder="选择调入仓库" style="width: 100%" @change="onToChange">
-            <el-option
-              v-for="w in activeWarehouses.filter((x) => x.id !== form.from_warehouse_id)"
-              :key="w.id"
-              :label="`${w.name}（${w.code}）`"
-              :value="w.id"
-            />
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="调拨明细">
-          <div class="items-box">
-            <div class="item-head">
-              <span class="col-product">商品 / 源库位（现有）</span>
-              <span class="col-num">数量</span>
-              <span class="col-num">调入库位</span>
-              <span class="col-op"></span>
-            </div>
-            <div class="empty-tip" v-if="!form.from_warehouse_id">请先选择调出仓库</div>
-            <div v-else-if="!sourceStock.length" class="empty-tip">该仓库暂无可调拨库存</div>
-            <div v-for="(item, index) in form.items" :key="index" class="item-row">
-              <el-select
-                v-model="item.key"
-                filterable
-                placeholder="选择商品与源库位"
-                class="col-product"
-                @change="onSourceSelect(item)"
-              >
-                <el-option
-                  v-for="s in sourceStock"
-                  :key="`${s.product_id}:${s.location_id}`"
-                  :label="`${s.product_name} · ${s.location_code} 现有 ${s.quantity} ${s.unit}`"
-                  :value="`${s.product_id}:${s.location_id}`"
-                />
-              </el-select>
-              <el-input-number v-model="item.quantity" :min="1" :max="availableOf(item) || 1" class="col-num" />
-              <el-select v-model="item.to_location_id" placeholder="调入库位" class="col-num">
-                <el-option v-for="loc in toLocations" :key="loc.id" :label="`${loc.code} ${loc.name}`" :value="loc.id" />
-              </el-select>
-              <el-button class="col-op" link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
-                <el-icon><Delete /></el-icon>
-              </el-button>
-            </div>
-            <el-button link type="primary" :disabled="!form.from_warehouse_id" @click="addItem">
-              <el-icon><Plus /></el-icon>&nbsp;添加明细
-            </el-button>
-          </div>
-        </el-form-item>
-
-        <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">保存为草稿</el-button>
-      </template>
-    </el-dialog>
-
     <DocDetailDrawer v-model="detailVisible" doc-type="transfer" :doc-id="detailId" />
+    <TransferEntryWorkspace
+      v-if="workspaceVisible"
+      :approval-enabled="approvalEnabled"
+      @close="workspaceVisible = false"
+      @changed="load"
+    />
   </div>
 </template>
 
@@ -419,43 +248,5 @@ onMounted(async () => {
 .stat-line b {
   color: #f59e0b;
   font-size: 15px;
-}
-
-.items-box {
-  width: 100%;
-}
-
-.item-head,
-.item-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.item-head span {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.item-row {
-  margin-bottom: 8px;
-}
-
-.empty-tip {
-  padding: 8px 0 12px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.col-product {
-  flex: 1;
-}
-
-.col-num {
-  width: 150px;
-}
-
-.col-op {
-  width: 32px;
 }
 </style>

@@ -174,12 +174,15 @@ def update_outbound(
     outbound = _load(db, outbound_id)
     if outbound.status != "draft":
         raise HTTPException(status_code=400, detail="只有待发货状态可以修改")
+    from ..versioning import ensure_version, bump_version
+    ensure_version(outbound, payload.expected_version)
     data = payload.model_dump(exclude_unset=True)
     for field in ("logistics_company", "logistics_no", "remark"):
         if field in data and data[field] is not None:
             setattr(outbound, field, data[field])
     if data.get("ship_date"):
         outbound.ship_date = data["ship_date"]
+    bump_version(outbound)
     db.commit()
     db.refresh(outbound)
     record(
