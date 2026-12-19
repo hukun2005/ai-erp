@@ -441,6 +441,7 @@ class SalesOrderUpdate(BaseModel):
     ocr_raw: Optional[str] = None
     raw_customer_name: Optional[str] = None
     items: Optional[List[OrderItemIn]] = None
+    expected_version: Optional[int] = Field(default=None, ge=1)
 
 
 class SalesOrderOut(ORMBase):
@@ -521,6 +522,9 @@ class PurchaseOrderUpdate(BaseModel):
 
 
 # ---------- AI ----------
+    expected_version: Optional[int] = Field(default=None, ge=1)
+
+
 class ChatMessage(BaseModel):
     role: str
     content: str
@@ -676,6 +680,7 @@ class StocktakeItemUpdate(BaseModel):
 
 class StocktakeSave(BaseModel):
     items: List[StocktakeItemUpdate]
+    expected_version: Optional[int] = Field(default=None, ge=1)
 
 
 class StocktakeAction(BaseModel):
@@ -814,6 +819,7 @@ class InboundCreate(BaseModel):
     ocr_raw: str = ""
     raw_supplier_name: str = ""
     items: List[InboundItemIn]
+    expected_version: Optional[int] = Field(default=None, ge=1)
 
 
 class InboundAction(BaseModel):
@@ -1169,6 +1175,7 @@ class OutboundUpdate(BaseModel):
     logistics_no: Optional[str] = None
     ship_date: Optional[datetime] = None
     remark: Optional[str] = None
+    expected_version: Optional[int] = Field(default=None, ge=1)
 
 
 class OutboundAction(BaseModel):

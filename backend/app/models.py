@@ -432,6 +432,7 @@ class AuditLog(Base):
 
 class SalesOrder(Base):
     __tablename__ = "sales_orders"
+    row_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
@@ -549,6 +550,7 @@ class OutboundItem(Base):
 
 class PurchaseOrder(Base):
     __tablename__ = "purchase_orders"
+    row_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
@@ -1149,6 +1151,7 @@ class StocktakeOrder(Base):
     """盘点单：建单时冻结账面数量，录入实盘后一次性生成差异调整。"""
 
     __tablename__ = "stocktake_orders"
+    row_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     stocktake_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
@@ -1233,6 +1236,7 @@ class InboundOrder(Base):
     """入库单：草稿 → 确认入库；可由照片识别生成，照片与原始识别结果一并留存。"""
 
     __tablename__ = "inbound_orders"
+    row_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     inbound_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)

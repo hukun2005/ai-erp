@@ -125,7 +125,7 @@ export const stocktakeApi = {
   detail: (id, params) => http.get(`/stocktakes/${id}`, { params }),
   create: (data) => http.post('/stocktakes', data),
   generate: (data) => http.post('/stocktakes/generate', data),
-  saveItems: (id, items) => http.post(`/stocktakes/${id}/items`, { items }),
+  saveItems: (id, items, options = {}) => http.post(`/stocktakes/${id}/items`, { items, ...options }),
   changeStatus: (id, action, remark = '') => http.post(`/stocktakes/${id}/status`, { action, remark }),
   generateAdjustment: (id) => http.post(`/stocktakes/${id}/adjustment`),
   remove: (id) => http.delete(`/stocktakes/${id}`),

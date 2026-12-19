@@ -316,7 +316,9 @@ async function saveServerDraft() {
   saving.value = true
   try {
     suppressWatch = true
-    const data = await stocktakeApi.saveItems(detail.value.id, items)
+    const data = await stocktakeApi.saveItems(detail.value.id, items, {
+      expected_version: detail.value.row_version ?? undefined,
+    })
     applyServerDetail(data)
     suppressWatch = false
     clearLocalDraft()

@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十三交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十四交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上十三个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码（getUserMedia + 原生 BarcodeDetector，真实商品查询回填网格，能力不足降级提示）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证与摄像头扫码已接入工作表引擎/公共扫码组件。其余财务明细（应收/应付/发票/银行/税务等）、文件导入、AI 识别置信度等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十四个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁（row_version + expected_version → 409 冲突不覆盖）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码与五类草稿的版本保护已接入。其余财务明细（应收/应付/发票/银行/税务等）、文件导入、AI 识别置信度、虚拟滚动等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十三；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十四；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -105,6 +105,7 @@ SKU-1003    A-01    1    E-01
 | 生产领料 / 报工 | **COMPLETED（第十阶段追加）** | 新生产执行工作空间：成品/数量/仓库、BOM 计划用料预览、草稿、下达、网格部分领料真实扣库存/流水、幂等键、逐道工序报工并触发 IPQC；见第 29 节 |
 | 质量检验 | **COMPLETED（第十一阶段追加）** | 检验单表格登记抽检/合格/不合格/备注/不合格原因；后端判定 pass/partial/fail、自动 NCR 与冻结隔离；原质量中心其他功能保留；见第 30 节 |
 | 财务明细（总账手工凭证） | **COMPLETED（第十二阶段追加，财务子集）** | 真实会计科目补全、借贷分录网格、平衡校验、凭证过账 posted、作废留痕；见第 31 节；其他财务明细仍原页面保留、未接入新网格 |
+| 服务器草稿并发版本保护 | **COMPLETED（第十四阶段追加，五类草稿）** | 销售订单/采购订单/入库单/盘点单/出库单新增 `row_version`（老库补列默认1），带 expected_version 更新校验、成功版本+1、过期 409 不覆盖；见第 33 节；转调拨无 PUT 等不在覆盖范围 |
 
 没有为了统一界面重写稳定后端业务逻辑或数据库结构。
 
@@ -184,7 +185,8 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-quality.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十一阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-ledger.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十二阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-camera-scan.spec.js` | 1/1 PASS（真实后端 + 真实浏览器 + 假媒体流/BarcodeDetector 接口，第十三阶段追加） |
-| 全量前端 E2E | 39 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `npm run test:e2e -- e2e/hybrid-versioning.spec.js` | 1/1 PASS（真实后端 PUT/POST 返回 409 与版本递增，第十四阶段追加） |
+| 全量前端 E2E | 40 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -235,6 +237,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/voucher-posted.png`：后端过账 posted 后的凭证
 - `docs/qa/HYBRID_ERP/camera-scan-filled.png`：摄像头扫码识别 SKU-1001 查真实商品回填调拨网格
 - `docs/qa/HYBRID_ERP/camera-scan-fallback.png`：浏览器无 BarcodeDetector 时的能力不足降级提示
+- `docs/qa/HYBRID_ERP/version-conflict-purchase.png`：采购草稿并发冲突 409、本地输入保留提示
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
@@ -264,6 +267,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 质量检验只登记整单汇总数量（不逐条标准指标），部分合格会生成 NCR 并冻结/隔离不合格数量；该口径是否接受。
 - 手工总账凭证借贷平衡、借贷分录行、保存即过账 posted、作废后不计报表的财务口径是否接受；未做审批制凭证与真实报表数值比对。
 - 摄像头扫码需手动在真实手机/笔记本上验收：HTTPS/localhost + 权限授权 + 原生 BarcodeDetector 支持；本轮 E2E 用假 canvas 媒体流和假 BarcodeDetector 验证接口接线，不是实体摄像头实拍。
+- 草稿并发版本保护是否允许旧 API 调用方不传 expected_version 继续兼容（新工作空间全部带令牌）；若要求强制拒绝旧调用方需另做兼容评估。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -705,6 +709,46 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 目前只支持浏览器原生 BarcodeDetector 可解码的条码格式；未见原生接口的浏览器没有引入第三方 JS 解码库，只显示降级提示。
 - 没有独立扫码日志、操作人持久化、误扫撤销 UI、手电筒/切换摄像头/变焦控制；扫码结果仍需人工确认后保存。
 - 剩余大项：Excel 文件导入导出映射、AI 识别逐字段置信度进网格、大规模虚拟滚动、服务器草稿并发版本令牌/乐观锁、其他财务明细新工作空间。
+
+## 33. 第十四阶段追加交付：服务器草稿乐观锁
+
+### 33.1 范围与代码
+
+- 数据库/模型：`SalesOrder`、`PurchaseOrder`、`OutboundOrder`、`StocktakeOrder`、`InboundOrder` 新增 `row_version` 整型默认 1；`database.py::_ensure_hybrid_row_versions` 为老 SQLite 库 `ALTER TABLE ... ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1`，不重建/不删旧数据；
+- 新 `backend/app/versioning.py`：`ensure_version(obj, expected)` 不匹配返回 HTTP 409（含服务器/客户端版本提示，未写入任何数据），`bump_version(obj)` 成功更新版本 +1；
+- 请求 schema：`SalesOrderUpdate`、`PurchaseOrderUpdate`、`InboundCreate`（PUT 用）、`StocktakeSave`、`OutboundUpdate` 增加可选 `expected_version`；
+- 后端 PUT/POST 更新处理：`purchase.py update_order`、`sales.py update_order`、`inbounds.py update_inbound`、`stocktakes.py save_items`、`outbounds.py update_outbound`；在状态/权限检查后、任何字段修改前检查版本；成功后 bump；序列化 sales/purchase/inbound/stocktake/outbound 返回 `row_version`；
+- 前端新工作空间：采购、销售、入库草稿 PUT/POST payload 带 `expected_version: detail.row_version`；盘点 `stocktakeApi.saveItems` 接收 options 并传 `expected_version`；成功响应回填新的 `row_version`，失败保留本地未保存草稿供恢复；旧 API 未传 expected_version 保持兼容（可选，不强制），但一旦带旧版本即 409。
+
+### 33.2 真实能力
+
+- 典型两用户场景：A/B 读取同一草稿 v1；A 用 v1 成功更新 → 服务器 v2；B 提交 v1 → 409 且服务器保持 A 数据，不覆盖；B 本地输入保留，可刷新/恢复后基于最新版本重试。
+- 版本范围：销售订单、采购订单、入库单、盘点单、出库单；均以真实数据库行 `row_version` 为准，不依赖前端时间/本地状态。
+- 兼容性与边界：
+  - 旧客户端不传 expected_version 仍可更新（为了不破坏既有调用）；新工作空间（采购/销售/入库/盘点）全部带令牌。因此不是对任意旧 API 客户端的强制锁。
+  - 调拨单后端仍无“更新已保存草稿 PUT”，调拨并发保护仍不可用；
+  - BOM（版本/审核流）、库存调整单（无 PUT）、生产订单成本等未纳入本阶段 row_version；
+  - 未做自动合并/字段级合并，冲突统一 409 提示刷新重试。
+
+### 33.3 E2E 证据
+
+- 采购 UI 冲突：
+  - API 创建采购草稿 v1（row_version=1）→ 管理员采购订单列表点“编辑”进入工作空间，网格数量 2。
+  - UI 将数量改为 3（未保存）；另一用户/客户端用 expected_version=1 PUT 同草稿成功（remark 竞争者更新、数量5、金额210、row_version=2）。
+  - UI 点击保存 → PUT 返回 **409**，detail 包含“已被其他用户更新”；UI 出现错误提示。
+  - 服务器回读仍为竞争者的 remark、数量5、金额210、row_version=2；UI 网格仍保留自己的未保存数量3，未被服务器覆盖；localStorage 保留该草稿的未保存本地草稿（含数量3，供恢复）。
+- API 直接验证：
+  - 销售订单：创建 v1 → expected1 PUT 成功 v2；expected1 再 PUT → 409；详情仍 remark=成功更新、数量2、total178、row_version2。
+  - 入库单：创建 v1 → expected1 PUT 成功 v2；expected1 再 PUT → 409；详情仍 remark=成功更新、row_version2。
+  - 盘点单：创建 v1 → saveItems expected1 成功 v2（actual_qty 按预期变化）→ 旧 expected1 再提交 → 409；详情实盘数量仍为 v2 的目标值、row_version2。
+- 全量前端 E2E：40 passed / 1 skipped；新增乐观锁 1 条通过，全部既有 hybrid 与回归通过。
+
+### 33.4 第十四阶段仍未完成 / 注意
+
+- 出库单 PUT 的 expected_version 校验已接入后端并有序列化版本，但本轮未单独 E2E 出库单 PUT 冲突（现有新出库工作空间只创建新草稿；旧 Outbounds 更新接口无 UI 编辑入口）。
+- 调拨单无 PUT；BOM/生产/质量/财务等其他写接口未统一接入 row_version。
+- 未做强制 If-Match/旧调用方拒绝策略；未做冲突自动合并、版本历史表或真实并发事务压力测试；仅顺序模拟两用户（先成功提交再旧版本提交）。
+- 仍需完成：Excel 文件导入导出映射、AI 识别逐字段置信度进网格、大规模虚拟滚动、其他财务明细新工作空间等。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 

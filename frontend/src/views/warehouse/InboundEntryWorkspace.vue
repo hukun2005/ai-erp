@@ -782,6 +782,7 @@ function validateBeforeSubmit() {
 
 function buildPayload() {
   return {
+    expected_version: detail.value?.row_version ?? undefined,
     supplier_id: form.supplier_id,
     warehouse_id: form.warehouse_id,
     location_id: form.location_id,

@@ -53,6 +53,7 @@ def serialize_stocktake(
         diff_count = len(diffs)
         diff_quantity = sum(abs(item.diff_qty) for item in diffs)
     return {
+        "row_version": int(getattr(stocktake, "row_version", 1) or 1),
         "id": stocktake.id,
         "stocktake_no": stocktake.stocktake_no,
         "warehouse_id": stocktake.warehouse_id,
@@ -368,6 +369,8 @@ def save_items(
     stocktake = _get(db, stocktake_id)
     if stocktake.status != "draft":
         raise HTTPException(status_code=400, detail="只有草稿盘点单可以录入实盘")
+    from ..versioning import ensure_version, bump_version
+    ensure_version(stocktake, payload.expected_version)
     item_map = {item.id: item for item in stocktake.items}
     for row in payload.items:
         item = item_map.get(row.item_id)
@@ -375,6 +378,7 @@ def save_items(
             raise HTTPException(status_code=400, detail=f"盘点明细 {row.item_id} 不存在")
         item.actual_qty = row.actual_qty
         item.diff_qty = row.actual_qty - item.book_qty
+    bump_version(stocktake)
     db.commit()
     db.refresh(stocktake)
     return serialize_stocktake(stocktake, with_items=True)

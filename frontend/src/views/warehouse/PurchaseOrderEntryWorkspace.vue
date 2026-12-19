@@ -521,6 +521,7 @@ function validateBeforeSubmit() {
 
 function buildPayload() {
   return {
+    expected_version: detail.value?.row_version ?? undefined,
     supplier_id: form.supplier_id,
     order_date: form.order_date ? `${form.order_date}T00:00:00` : null,
     tax_rate: Number(form.tax_rate) || 0,
