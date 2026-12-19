@@ -197,10 +197,17 @@ def recognize_images(
         if not page_items:
             warnings.append(f"第 {page.index} 页没有识别到商品明细")
             continue
+        page_uncertain = [
+            str(value).strip()
+            for value in (page.data.get("uncertain") or [])
+            if isinstance(value, (str, int, float)) and str(value).strip()
+        ]
         for raw_item in page_items:
             if not isinstance(raw_item, dict):
                 continue
-            item = _normalize_item(len(items) + 1, raw_item, catalog, product_aliases)
+            item = _normalize_item(
+                len(items) + 1, raw_item, catalog, product_aliases, page_uncertain
+            )
             if item:
                 items.append(item)
 
@@ -250,6 +257,7 @@ def recognize_images(
             "ok": total_ok,
         },
         "items": items,
+        "confidence_basis": "heuristic_v1：商品匹配分来自候选评分，字段置信度为模型 uncertain 标记与字段/推导状态的启发式估算，不是校准概率；低分仅提示核对，不阻止保存",
         "warnings": warnings,
         "pages": [
             {
@@ -309,6 +317,7 @@ def _normalize_item(
     raw: dict,
     catalog: List[matching.ProductRow],
     aliases: Dict[str, int],
+    uncertain_tokens: Optional[List[str]] = None,
 ) -> Optional[dict]:
     """把模型返回的一行明细整理成可入库的字段，并给出商品候选。"""
     name = str(raw.get("name") or "").strip()
@@ -318,10 +327,16 @@ def _normalize_item(
     quantity = _to_float(raw.get("quantity"))
     price = _to_float(raw.get("unit_price"))
     amount = _to_float(raw.get("amount"))
+    raw_quantity = quantity
+    raw_price = price
+    derived_quantity = False
+    derived_price = False
     if amount > 0 and quantity <= 0 and price > 0:
         quantity = amount / price
+        derived_quantity = True
     if amount > 0 and price <= 0 and quantity > 0:
         price = round(amount / quantity, 2)
+        derived_price = True
     quantity_int = int(round(quantity)) if quantity > 0 else 0
     if not name and not sku and quantity_int <= 0 and amount <= 0:
         return None
@@ -344,6 +359,19 @@ def _normalize_item(
         product_id = None
         product_name = name or sku
         product_sku = sku
+    confidence = _item_confidence(
+        line_no=line_no,
+        raw=raw,
+        name=name,
+        sku=sku,
+        raw_quantity=raw_quantity,
+        raw_price=raw_price,
+        derived_quantity=derived_quantity,
+        derived_price=derived_price,
+        candidates=candidates,
+        best=best,
+        uncertain_tokens=uncertain_tokens or [],
+    )
     return {
         "line_no": line_no,
         "product_id": product_id,
@@ -358,7 +386,70 @@ def _normalize_item(
         "amount": round(amount, 2),
         "match_status": status,
         "candidates": candidates,
+        "confidence": confidence,
         "remark": str(raw.get("remark") or "").strip()[:200],
+    }
+
+
+def _item_confidence(
+    *,
+    line_no: int,
+    raw: dict,
+    name: str,
+    sku: str,
+    raw_quantity: float,
+    raw_price: float,
+    derived_quantity: bool,
+    derived_price: bool,
+    candidates: List[dict],
+    best: Optional[dict],
+    uncertain_tokens: List[str],
+) -> dict:
+    """逐行置信度（启发式 0-100）：候选匹配分 + 模型 uncertain 标记 + 字段/推导状态。
+
+    模型当前不输出校准概率，因此本函数只把已有真实信号转成可核对的分数；
+    低分用于前端警告，绝不当作已确认或自动阻止保存。
+    """
+    fields = set()
+    for token in uncertain_tokens:
+        text = str(token).strip().lower().replace("_", "")
+        line_match = re.search(
+            r"items?\s*\[\s*(\d+)\s*\]|第\s*(\d+)\s*行|line\s*(\d+)|item\s*(\d+)",
+            text,
+        )
+        if line_match:
+            numbers = [int(value) for value in line_match.groups() if value is not None]
+            if numbers and not any(number in (line_no, line_no - 1) for number in numbers):
+                continue
+        if any(term in text for term in ("name", "名称", "品名", "商品", "sku", "规格")):
+            fields.add("name")
+        if any(term in text for term in ("quantity", "数量", "qty")):
+            fields.add("quantity")
+        if any(term in text for term in ("unitprice", "price", "单价", "价格")):
+            fields.add("unit_price")
+    match_score = round(
+        float(best["score"] if best else (candidates[0]["score"] if candidates else 0)), 1
+    )
+    name_conf = 44 if "name" in fields else (95 if (name or sku) else 45)
+    quantity_conf = (
+        44 if "quantity" in fields else (70 if derived_quantity else (95 if raw_quantity > 0 else 45))
+    )
+    price_conf = (
+        44 if "unit_price" in fields else (70 if derived_price else (95 if raw_price > 0 else 45))
+    )
+    if best:
+        overall = round(match_score * 0.4 + name_conf * 0.25 + quantity_conf * 0.2 + price_conf * 0.15)
+    else:
+        overall = min(round((name_conf + quantity_conf + price_conf) / 3 * 0.7), 59 if candidates else 50)
+    if fields:
+        overall = min(overall, 55)
+    overall = max(0, min(100, overall))
+    return {
+        "product_match": match_score,
+        "fields": {"name": name_conf, "quantity": quantity_conf, "unit_price": price_conf},
+        "overall": overall,
+        "uncertain_fields": sorted(fields),
+        "basis": "heuristic_v1",
     }
 
 

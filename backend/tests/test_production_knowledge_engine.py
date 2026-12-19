@@ -570,7 +570,10 @@ def test_self_correction_low_risk_auto_high_risk_approval(api):
         row = db.get(ProductionOrder, low["id"])
         row.line_id = line["id"]
         row.plan_start = datetime.now() - timedelta(days=3)
-        row.plan_end = datetime.now() + timedelta(days=2)
+        # 低风险自动顺延基线：截止日期需落在当前班次日历的预计完工之后。
+        # 仅 +2 天时若测试恰逢周五下午/周末，place_forward 会跳过周末并超过 1.5 天阈值，
+        # 使同一低风险场景因 CI 运行时刻不同被判为 medium；改用跨完整一周的截止日期。
+        row.plan_end = datetime.now() + timedelta(days=7)
         row.status = "planned"
         db.commit()
     finally:
@@ -737,4 +740,3 @@ def test_end_to_end_knowledge_flow(api):
     assert overview["products_modeled"] >= 1
     assert overview["samples_valid"] >= 1
     assert overview["data_completeness"] > 0
-

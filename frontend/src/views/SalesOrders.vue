@@ -16,6 +16,7 @@ import DocRecognize from '../components/DocRecognize.vue'
 import PrintDialog from '../components/PrintDialog.vue'
 import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../components/QuickProductDialog.vue'
+import SalesOrderEntryWorkspace from './warehouse/SalesOrderEntryWorkspace.vue'
 import { saveBlob } from '../utils/download'
 import {
   adoptCandidates,
@@ -71,6 +72,8 @@ const current = ref(null)
 const approvalLogs = ref([])
 const formRef = ref()
 const editingId = ref(null)
+const workspaceVisible = ref(false)
+const workspaceId = ref(null)
 const originalDate = ref('')
 const submitting = ref(false)
 const busyId = ref(null)
@@ -386,41 +389,13 @@ function onCustomerCreated(customer) {
 useQuickCreate(openCreate)
 
 function openCreate() {
-  editingId.value = null
-  originalDate.value = ''
-  Object.assign(form, blankOrder())
-  recognizeWarnings.value = []
-  recognizedPartner.value = null
-  dialogVisible.value = true
-  nextTick(() => formRef.value?.clearValidate())
+  workspaceId.value = null
+  workspaceVisible.value = true
 }
 
 function openEdit(row) {
-  editingId.value = row.id
-  originalDate.value = String(row.order_date || '').slice(0, 10)
-  Object.assign(form, {
-    customer_id: row.customer_id,
-    order_date: originalDate.value || todayString(),
-    discount_amount: row.discount_amount || 0,
-    tax_rate: row.tax_rate || 0,
-    remark: row.remark || '',
-    photo_path: row.photo_path || '',
-    photo_name: row.photo_name || '',
-    photo_paths: row.photo_paths || [],
-    ocr_status: row.ocr_status || 'manual',
-    ocr_raw: row.ocr_raw || '',
-    raw_customer_name: '',
-    items: (row.items || []).map((item) => ({
-      product_id: item.product_id,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-    })),
-  })
-  recognizeWarnings.value = []
-  recognizedPartner.value = null
-  if (!form.items.length) form.items = [{ product_id: null, quantity: 1, unit_price: 0 }]
-  dialogVisible.value = true
-  nextTick(() => formRef.value?.clearValidate())
+  workspaceId.value = row.id
+  workspaceVisible.value = true
 }
 
 // 以现有订单为模板快速开单，减少重复录入
@@ -1270,6 +1245,12 @@ onMounted(async () => {
       @created="onCustomerCreated"
     />
   </div>
+    <SalesOrderEntryWorkspace
+      v-if="workspaceVisible"
+      :order-id="workspaceId"
+      @close="workspaceVisible = false; load()"
+      @changed="load"
+    />
   </div>
 </template>
 

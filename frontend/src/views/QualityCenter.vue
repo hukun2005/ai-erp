@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { productApi, qualityApi } from '../api'
 import { useRoute, useRouter } from 'vue-router'
 import CenterQuickSearch from '../components/CenterQuickSearch.vue'
+import QualityInspectionWorkspace from './warehouse/QualityInspectionWorkspace.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -81,6 +82,8 @@ const activeTab = computed({
     }
   },
 })
+const qualityWorkspaceVisible = ref(false)
+const qualityWorkspaceId = ref(null)
 const products = ref([])
 
 // ── 检验单 ──────────────────────────────────────────────
@@ -335,6 +338,11 @@ function onTabChange(name) {
 watch(activeTab, (name, previous) => {
   if (previous !== undefined) onTabChange(name)
 })
+
+function openQualityWorkspace(row) {
+  qualityWorkspaceId.value = row.id
+  qualityWorkspaceVisible.value = true
+}
 
 function openSubmit(row) {
   Object.assign(submitForm, {
@@ -869,6 +877,14 @@ onMounted(() => {
                   @click="openSubmit(row)"
                 >
                   登记结果
+                </el-button>
+                <el-button
+                  v-perm="'quality:manage'"
+                  link
+                  type="success"
+                  @click="openQualityWorkspace(row)"
+                >
+                  表格检验
                 </el-button>
                 <el-button
                   v-if="row.kind === 'oqc' && row.release_status !== 'waived'"
@@ -1641,6 +1657,12 @@ onMounted(() => {
         <el-button type="primary" :loading="closingCapa" @click="submitCloseCapa">确认关闭</el-button>
       </template>
     </el-dialog>
+    <QualityInspectionWorkspace
+      v-if="qualityWorkspaceVisible"
+      :inspection-id="qualityWorkspaceId"
+      @close="qualityWorkspaceVisible = false; loadInspections()"
+      @changed="loadInspections(); loadOverview(); loadNcrs()"
+    />
   </div>
 </template>
 

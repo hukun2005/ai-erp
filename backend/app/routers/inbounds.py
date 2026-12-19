@@ -40,6 +40,7 @@ def _serialize(row: InboundOrder) -> dict:
     values = {column.name: getattr(row, column.name) for column in InboundOrder.__table__.columns}
     values["photo_paths"] = photo_pages(row.photo_paths)
     payload = InboundOut.model_validate(values).model_dump()
+    payload["row_version"] = int(getattr(row, "row_version", 1) or 1)
     payload.update(
         supplier_name=row.supplier.name if row.supplier else "",
         warehouse_name=row.warehouse.name if row.warehouse else "",
@@ -346,6 +347,8 @@ def update_inbound(
     ensure_owner(row.created_by, user)
     if row.status != "draft":
         raise HTTPException(status_code=400, detail="只有草稿状态的入库单可以修改")
+    from ..versioning import ensure_version, bump_version
+    ensure_version(row, payload.expected_version)
     supplier = db.get(Supplier, payload.supplier_id)
     if not supplier:
         raise HTTPException(status_code=404, detail="供应商不存在")
@@ -368,6 +371,7 @@ def update_inbound(
     row.total_amount = total
     row.items = items
     _learn_aliases(db, payload, supplier)
+    bump_version(row)
     db.commit()
     row = _get(db, inbound_id)
     record(

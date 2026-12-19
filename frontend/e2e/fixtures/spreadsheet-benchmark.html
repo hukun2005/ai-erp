@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EnterpriseSpreadsheetGrid 性能基准</title>
+  </head>
+  <body>
+    <div id="bench-root" style="padding: 16px"></div>
+    <script type="module">
+      import { createApp, h, nextTick, ref } from 'vue'
+      import EnterpriseSpreadsheetGrid from '/src/components/spreadsheet/EnterpriseSpreadsheetGrid.vue'
+
+      const root = document.querySelector('#bench-root')
+      const columns = [
+        { key: 'sku', label: '物料编码', width: 140, editable: true },
+        { key: 'name', label: '物料名称', width: 180, editable: true },
+        { key: 'unit', label: '单位', width: 70, editable: true },
+        { key: 'location', label: '库位', width: 110, editable: true },
+        { key: 'quantity', label: '数量', width: 100, type: 'integer', editable: true },
+        { key: 'remark', label: '备注', width: 160, editable: true },
+      ]
+      let app = null
+      let currentRows = ref([])
+      const gridRef = ref(null)
+
+      function makeRow(index) {
+        return {
+          _key: `bench-${index}`,
+          sku: `SKU-${String(index + 1).padStart(6, '0')}`,
+          name: `基准物料 ${index + 1}`,
+          unit: '件',
+          location: `A-${String((index % 20) + 1).padStart(2, '0')}`,
+          quantity: (index % 1000) + 1,
+          remark: `合成基准行 ${index + 1}`,
+        }
+      }
+
+      function nextFrame() {
+        return new Promise((resolve) => requestAnimationFrame(() => resolve()))
+      }
+
+      async function settle() {
+        await nextTick()
+        await nextFrame()
+        await nextFrame()
+      }
+
+      async function mountRows(count) {
+        if (app) app.unmount()
+        currentRows = ref(Array.from({ length: count }, (_, index) => makeRow(index)))
+        app = createApp({
+          render() {
+            return h(EnterpriseSpreadsheetGrid, {
+              ref: gridRef,
+              columns,
+              rows: currentRows.value,
+              editable: true,
+              minHeight: '520px',
+              createRow: () => makeRow(currentRows.value.length),
+            })
+          },
+        })
+        const started = performance.now()
+        app.mount(root)
+        await settle()
+        return started
+      }
+
+      window.__spreadsheetBench = {
+        async render(count) {
+          const started = await mountRows(count)
+          return Math.round((performance.now() - started) * 10) / 10
+        },
+        async edit(rowIndex, value) {
+          const row = currentRows.value[rowIndex]
+          const started = performance.now()
+          row.quantity = value
+          await settle()
+          return Math.round((performance.now() - started) * 10) / 10
+        },
+        async paste(rows) {
+          const text = Array.from(
+            { length: rows },
+            (_, index) => `SKU-P-${index + 1}\t粘贴物料 ${index + 1}\t件\tB-01\t${index + 1}\t本轮粘贴`,
+          ).join('\n')
+          const started = performance.now()
+          await gridRef.value.applyPaste(text)
+          await settle()
+          return {
+            rows,
+            cells: rows * 6,
+            totalMs: Math.round((performance.now() - started) * 10) / 10,
+            changedRows: currentRows.value.filter((row) => String(row.sku).startsWith('SKU-P-')).length,
+          }
+        },
+        async undo() {
+          const started = performance.now()
+          gridRef.value.undo()
+          await settle()
+          return Math.round((performance.now() - started) * 10) / 10
+        },
+        async scroll(frames = 12) {
+          const body = root.querySelector('.spreadsheet-scroll')
+          if (!body) return { frames: 0, totalMs: 0, averageFrameMs: 0 }
+          const started = performance.now()
+          for (let index = 0; index < frames; index += 1) {
+            body.scrollTop = index * 180
+            await nextFrame()
+          }
+          const totalMs = performance.now() - started
+          return {
+            frames,
+            totalMs: Math.round(totalMs * 10) / 10,
+            averageFrameMs: Math.round((totalMs / frames) * 10) / 10,
+          }
+        },
+        metrics() {
+          return {
+            domCells: root.querySelectorAll('.spreadsheet-cell').length,
+            domRows: root.querySelectorAll('.spreadsheet-table tbody tr[role="row"]').length,
+            spacerRows: root.querySelectorAll('.virtual-spacer').length,
+            totalRows: currentRows.value.length,
+            memoryMb: window.performance.memory
+              ? Math.round(window.performance.memory.usedJSHeapSize / 1048576)
+              : null,
+          }
+        },
+      }
+      window.__spreadsheetBenchReady = true
+    </script>
+  </body>
+</html>

@@ -45,6 +45,7 @@ def gen_order_no(db: Session, model, prefix: str, field: str = "order_no") -> st
 def serialize_sales_order(order: SalesOrder) -> dict:
     customer = order.customer
     return {
+        "row_version": int(getattr(order, "row_version", 1) or 1),
         "id": order.id,
         "order_no": order.order_no,
         "customer_id": order.customer_id,
@@ -96,6 +97,7 @@ def serialize_sales_order(order: SalesOrder) -> dict:
 
 def serialize_purchase_order(order: PurchaseOrder) -> dict:
     return {
+        "row_version": int(getattr(order, "row_version", 1) or 1),
         "id": order.id,
         "order_no": order.order_no,
         "supplier_id": order.supplier_id,

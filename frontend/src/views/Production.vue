@@ -11,6 +11,7 @@ function toggleDynMode() {
 }
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { bomApi, productionApi, productApi, warehouseApi } from '../api'
+import ProductionEntryWorkspace from './warehouse/ProductionEntryWorkspace.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -34,6 +35,8 @@ const products = ref([])
 const warehouses = ref([])
 
 const dialogVisible = ref(false)
+const productionWorkspaceVisible = ref(false)
+const productionWorkspaceId = ref(null)
 const detailVisible = ref(false)
 const current = ref(null)
 const tab = ref('materials')
@@ -83,17 +86,14 @@ function search() {
   load()
 }
 
-async function openCreate() {
-  Object.assign(form, {
-    product_id: null,
-    quantity: 1,
-    warehouse_id: warehouses.value.find((w) => w.is_default)?.id || warehouses.value[0]?.id || null,
-    plan_start: null,
-    plan_end: null,
-    remark: '',
-  })
-  bomPreview.value = null
-  dialogVisible.value = true
+function openCreate() {
+  productionWorkspaceId.value = null
+  productionWorkspaceVisible.value = true
+}
+
+function openWorkspace(row) {
+  productionWorkspaceId.value = row.id
+  productionWorkspaceVisible.value = true
 }
 
 async function onProductChange() {
@@ -306,6 +306,7 @@ onMounted(async () => {
         <el-table-column label="操作" width="360" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
+            <el-button v-perm="'production:manage'" link type="primary" @click="openWorkspace(row)">表格执行</el-button>
             <el-button v-if="row.status === 'draft'" v-perm="'production:manage'" link type="success" @click="act(row, 'release', '下达生产')">下达</el-button>
             <el-button v-if="['released', 'in_progress'].includes(row.status)" v-perm="'production:manage'" link type="warning" @click="issue(row)">领料</el-button>
             <el-button v-if="['released', 'in_progress'].includes(row.status)" v-perm="'production:manage'" link type="success" @click="act(row, 'complete', '完工入库')">完工</el-button>
@@ -518,6 +519,12 @@ onMounted(async () => {
         <el-button type="primary" :loading="issueSaving" @click="submitIssue">确认领料过账</el-button>
       </template>
     </el-dialog>
+    <ProductionEntryWorkspace
+      v-if="productionWorkspaceVisible"
+      :order-id="productionWorkspaceId"
+      @close="productionWorkspaceVisible = false; load()"
+      @changed="load"
+    />
   </div>
   </div>
 </template>

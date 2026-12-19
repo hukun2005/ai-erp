@@ -525,6 +525,15 @@ def backup_before_upgrade(version: str, data_dir: Path | None = None) -> Path | 
     return target
 
 
+def _ensure_hybrid_row_versions(conn, tables: Set[str]) -> None:
+    """工作空间服务器草稿的乐观锁版本列：老库升级时补列，默认 1。"""
+    for table in ("sales_orders", "purchase_orders", "inbound_orders", "stocktake_orders", "outbound_orders"):
+        if table not in tables:
+            continue
+        if "row_version" not in _columns(conn, tables, table):
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1"))
+
+
 def ensure_schema(target_engine=None) -> None:
     """建表 + 给老库补齐新增字段与索引。
 
@@ -549,6 +558,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_quality_columns(conn, tables)
         _ensure_system_setting_columns(conn, tables)
         _ensure_open_api_columns(conn, tables)
+        _ensure_hybrid_row_versions(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

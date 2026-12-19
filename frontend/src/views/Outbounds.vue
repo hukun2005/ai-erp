@@ -6,6 +6,7 @@ import { outboundApi } from '../api'
 import PrintDialog from '../components/PrintDialog.vue'
 import ScanInput from '../components/ScanInput.vue'
 import { useUserStore } from '../stores/user'
+import OutboundEntryWorkspace from './warehouse/OutboundEntryWorkspace.vue'
 
 const userStore = useUserStore()
 
@@ -32,6 +33,11 @@ const dateRange = ref(null)
 const busyId = ref(null)
 const printVisible = ref(false)
 const printIds = ref([])
+const workspaceVisible = ref(false)
+
+function openCreate() {
+  workspaceVisible.value = true
+}
 
 function openPrint(ids) {
   const rows = (Array.isArray(ids) ? ids : [ids]).filter(Boolean)
@@ -202,7 +208,10 @@ onMounted(load)
           确认出库才扣库存，支持一张销售单分多次发货；签收只留交付凭证，不重复动库存
         </p>
       </div>
-      <el-tag v-if="!canManage" size="small" type="info" effect="plain">仅查看</el-tag>
+      <div>
+        <el-button v-if="canManage" type="primary" data-test="new-outbound" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建出库单</el-button>
+        <el-tag v-if="!canManage" size="small" type="info" effect="plain">仅查看</el-tag>
+      </div>
     </div>
 
     <div class="card">
@@ -391,6 +400,11 @@ onMounted(load)
     </el-drawer>
 
     <PrintDialog v-model="printVisible" doc-type="outbound" :ids="printIds" title="打印销售出库单" />
+    <OutboundEntryWorkspace
+      v-if="workspaceVisible"
+      @close="workspaceVisible = false; load()"
+      @changed="load"
+    />
   </div>
 </template>
 

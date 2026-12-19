@@ -3,12 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ledgerApi, periodApi } from '../api'
 import { useUserStore } from '../stores/user'
+import LedgerVoucherWorkspace from './warehouse/LedgerVoucherWorkspace.vue'
 
 const userStore = useUserStore()
 const canManage = computed(() => userStore.hasPerm('ledger:manage'))
 const canClose = computed(() => userStore.hasPerm('period:manage'))
 
 const activeTab = ref('accounts')
+const ledgerWorkspaceVisible = ref(false)
 const period = ref(new Date().toISOString().slice(0, 7))
 const accounts = ref([])
 const vouchers = ref([])
@@ -124,7 +126,11 @@ async function onVoid(row) {
   await loadStatements()
 }
 
-// 手工凭证
+function openVoucherWorkspace() {
+  ledgerWorkspaceVisible.value = true
+}
+
+// 原手工凭证对话框保留兼容（入口已切换到 LedgerVoucherWorkspace）
 const voucherDialog = ref(false)
 const voucherForm = ref({ summary: '', voucher_date: new Date().toISOString().slice(0, 10), lines: [{ account_code: '', summary: '', debit: 0, credit: 0 }] })
 
@@ -173,7 +179,7 @@ onMounted(refresh)
       <el-tab-pane label="会计科目" name="accounts">
         <div class="panel-head">
           <h3>科目余额表（{{ period }}）</h3>
-          <el-button v-if="canManage" size="small" type="primary" @click="voucherDialog = true"><el-icon><Plus /></el-icon>&nbsp;记一笔</el-button>
+          <el-button v-if="canManage" size="small" type="primary" @click="openVoucherWorkspace"><el-icon><Plus /></el-icon>&nbsp;记一笔</el-button>
         </div>
         <el-table :data="accounts" size="small">
           <el-table-column prop="code" label="编码" width="90" />
@@ -196,7 +202,7 @@ onMounted(refresh)
           <h3>凭证列表（{{ period }}）</h3>
           <div>
             <el-button v-if="canManage" size="small" type="warning" plain @click="onGenerate"><el-icon><MagicStick /></el-icon>&nbsp;自动生成凭证</el-button>
-            <el-button v-if="canManage" size="small" type="primary" @click="voucherDialog = true"><el-icon><Plus /></el-icon>&nbsp;手工凭证</el-button>
+            <el-button v-if="canManage" size="small" type="primary" @click="openVoucherWorkspace"><el-icon><Plus /></el-icon>&nbsp;手工凭证</el-button>
           </div>
         </div>
         <el-table v-loading="loading" :data="vouchers" size="small" row-key="id">
@@ -423,6 +429,11 @@ onMounted(refresh)
         <el-button type="primary" @click="submitVoucher">保存</el-button>
       </template>
     </el-dialog>
+    <LedgerVoucherWorkspace
+      v-if="ledgerWorkspaceVisible"
+      @close="ledgerWorkspaceVisible = false; refresh()"
+      @changed="loadVouchers(); loadStatements()"
+    />
   </div>
 </template>
 

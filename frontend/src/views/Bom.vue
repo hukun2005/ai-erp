@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import BomEntryWorkspace from './warehouse/BomEntryWorkspace.vue'
 import { bomApi, productApi, warehouseApi } from '../api'
 import DynamicTableView from '../components/DynamicTableView.vue'
 import StockDetailPanel from '../components/StockDetailPanel.vue'
@@ -16,6 +17,8 @@ const rawMaterials = ref([])
 const classicMode = ref(false)
 const dynamicRef = ref(null)
 const dialogVisible = ref(false)
+const bomWorkspaceVisible = ref(false)
+const bomWorkspaceId = ref(null)
 const detailVisible = ref(false)
 const current = ref(null)
 const editingId = ref(null)
@@ -100,47 +103,13 @@ function search() {
 }
 
 function openCreate() {
-  editingId.value = null
-  Object.assign(form, blank())
-  dialogVisible.value = true
+  bomWorkspaceId.value = null
+  bomWorkspaceVisible.value = true
 }
 
 function openEdit(row) {
-  editingId.value = row.id
-  Object.assign(form, {
-    product_id: row.product_id,
-    name: row.name,
-    version: row.version,
-    base_qty: row.base_qty,
-    status: row.status,
-    remark: row.remark,
-    bom_type: row.bom_type || 'standard',
-    bom_group: row.bom_group || '',
-    order_no: row.order_no || '',
-    effective_date: row.effective_date || null,
-    expiry_date: row.expiry_date || null,
-    yield_rate: row.yield_rate ?? 100,
-    labor_cost: row.labor_cost || 0,
-    energy_cost: row.energy_cost || 0,
-    manufacturing_cost: row.manufacturing_cost || 0,
-    change_reason: '',
-    items: row.items.map((item) => ({
-      product_id: item.product_id,
-      quantity: item.quantity,
-      loss_rate: item.loss_rate || 0,
-      tax_rate: item.tax_rate || 0,
-      process_name: item.process_name || '',
-      remark: item.remark || '',
-      substitutes: (item.substitutes || []).map((sub) => ({
-        product_id: sub.product_id,
-        usage_ratio: sub.usage_ratio ?? 1,
-        priority: sub.priority ?? 100,
-        is_active: sub.is_active !== false,
-        remark: sub.remark || '',
-      })),
-    })),
-  })
-  dialogVisible.value = true
+  bomWorkspaceId.value = row.id
+  bomWorkspaceVisible.value = true
 }
 
 async function viewDetail(row) {
@@ -976,6 +945,12 @@ onMounted(async () => {
         </el-table>
       </div>
     </el-dialog>
+    <BomEntryWorkspace
+      v-if="bomWorkspaceVisible"
+      :bom-id="bomWorkspaceId"
+      @close="bomWorkspaceVisible = false; load()"
+      @changed="load"
+    />
   </div>
 </template>
 
