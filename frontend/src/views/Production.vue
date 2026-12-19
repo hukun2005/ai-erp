@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import DynamicTableView from '../components/DynamicTableView.vue'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
@@ -17,6 +18,18 @@ const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
+const route = useRoute()
+if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
+if (typeof route.query.status === 'string') query.status = route.query.status
+watch(
+  () => [route.query.keyword, route.query.status],
+  ([keyword, status]) => {
+    query.keyword = typeof keyword === 'string' ? keyword : ''
+    query.status = typeof status === 'string' ? status : ''
+    page.value = 1
+    load()
+  },
+)
 
 const products = ref([])
 const warehouses = ref([])

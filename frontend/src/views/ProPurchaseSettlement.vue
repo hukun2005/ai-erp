@@ -77,6 +77,38 @@ const columns = [
   },
 ]
 
+const filterFields = computed(() => [
+  {
+    key: 'supplier_id',
+    label: '供应商',
+    type: 'select',
+    options: suppliers.value.map((item) => ({ label: item.name, value: item.id })),
+  },
+  {
+    key: 'inbound_status',
+    label: '入库状态',
+    type: 'select',
+    options: [
+      { label: '待入库', value: 'draft' },
+      { label: '已入库', value: 'confirmed' },
+      { label: '已取消', value: 'cancelled' },
+    ],
+  },
+  {
+    key: 'settlement_status',
+    label: '结算状态',
+    type: 'select',
+    options: ['未付款', '部分付款', '已结清', '无需结算'].map((value) => ({ label: value, value })),
+  },
+  {
+    key: 'receipt_date',
+    label: '入库日期范围',
+    type: 'daterange',
+    startKey: 'start_date',
+    endKey: 'end_date',
+  },
+])
+
 const summary = computed(() => {
   const data = payload.value.summary || {}
   return {
@@ -118,6 +150,15 @@ async function load() {
 function search() {
   page.value = 1
   load()
+}
+
+function onQueryChange(next) {
+  query.keyword = next.keyword || ''
+  query.supplier_id = next.supplier_id ?? null
+  query.inbound_status = next.inbound_status || ''
+  query.settlement_status = next.settlement_status || ''
+  dateRange.value = next.start_date && next.end_date ? [next.start_date, next.end_date] : []
+  search()
 }
 
 function reset() {
@@ -206,7 +247,6 @@ onMounted(async () => {
           已付款来自 posted 付款单核销记录，不由订单金额倒推；点击金额可追溯发票与付款单。
         </p>
       </div>
-      <el-button :loading="exporting" @click="exportRows">导出当前筛选</el-button>
     </div>
 
     <ProTable
@@ -218,48 +258,19 @@ onMounted(async () => {
       :total="payload.total"
       v-model:page="page"
       v-model:page-size="pageSize"
+      searchable
+      exportable
+      :export-loading="exporting"
+      :filter-fields="filterFields"
+      search-placeholder="供应商 / 采购单号 / 收货单号 / 物料"
       :summary="summary"
       :summary-note="payload.summary?.scope_note"
       @change="load"
       @refresh="load"
+      @query-change="onQueryChange"
+      @export="exportRows"
       @sorts-change="onSortsChange"
     >
-      <template #filters>
-        <el-input
-          v-model="query.keyword"
-          placeholder="供应商 / 采购单号 / 收货单号 / 物料"
-          clearable
-          style="width: 260px"
-          @keyup.enter="search"
-          @clear="search"
-        />
-        <el-select v-model="query.supplier_id" placeholder="供应商" clearable filterable style="width: 170px" @change="search">
-          <el-option v-for="item in suppliers" :key="item.id" :label="item.name" :value="item.id" />
-        </el-select>
-        <el-select v-model="query.inbound_status" placeholder="入库状态" clearable style="width: 130px" @change="search">
-          <el-option label="待入库" value="draft" />
-          <el-option label="已入库" value="confirmed" />
-          <el-option label="已取消" value="cancelled" />
-        </el-select>
-        <el-select v-model="query.settlement_status" placeholder="结算状态" clearable style="width: 130px" @change="search">
-          <el-option label="未付款" value="未付款" />
-          <el-option label="部分付款" value="部分付款" />
-          <el-option label="已结清" value="已结清" />
-          <el-option label="无需结算" value="无需结算" />
-        </el-select>
-        <el-date-picker
-          v-model="dateRange"
-          type="daterange"
-          value-format="YYYY-MM-DD"
-          start-placeholder="入库开始"
-          end-placeholder="入库结束"
-          style="width: 240px"
-          @change="search"
-        />
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
-      </template>
-
       <template #cell-payable_amount="{ row }">
         <el-link v-if="row.payable_amount !== null" type="primary" @click="openTrace(row)">
           {{ fmtMoney(row.payable_amount) }}

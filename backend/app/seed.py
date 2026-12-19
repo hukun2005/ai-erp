@@ -2,6 +2,7 @@
 from __future__ import annotations
 from typing import Dict, List, Tuple
 
+import os
 import random
 from datetime import datetime, timedelta
 
@@ -26,7 +27,7 @@ from .security import hash_password
 random.seed(2026)
 
 
-def seed(db: Session) -> None:
+def _seed_demo(db: Session) -> None:
     if db.query(User).count() > 0:
         return
 
@@ -295,3 +296,32 @@ def seed(db: Session) -> None:
 
     db.commit()
     print("[seed] 演示数据初始化完成，默认账号 admin / admin123")
+
+
+def seed(db: Session) -> None:
+    """初始化账号：默认仅创建空白管理员/仓管员；演示数据需显式开启。"""
+    if db.query(User).count() > 0:
+        return
+    if os.getenv("AI_ERP_SEED_DEMO", "").strip().lower() in {"1", "true", "yes", "on"}:
+        _seed_demo(db)
+        return
+    db.add_all(
+        [
+            User(
+                username="admin",
+                hashed_password=hash_password("admin123"),
+                full_name="系统管理员",
+                role="admin",
+                is_active=True,
+            ),
+            User(
+                username="wh01",
+                hashed_password=hash_password("123456"),
+                full_name="仓库管理员",
+                role="warehouse",
+                is_active=True,
+            ),
+        ]
+    )
+    db.commit()
+    print("[seed] 已初始化空白环境：管理员 admin、仓管员 wh01")

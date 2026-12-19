@@ -23,6 +23,24 @@ const versions = ref([])
 const changes = ref([])
 const products = ref([])
 const busy = ref(false)
+const sectionErrors = reactive({
+  meta: '',
+  products: '',
+  overview: '',
+  board: '',
+  versions: '',
+  changes: '',
+  exceptions: '',
+})
+const sectionLabels = {
+  meta: '生产配置',
+  products: '产品列表',
+  overview: '生产总览',
+  board: '生产排程',
+  versions: '计划版本',
+  changes: '待审批变更',
+  exceptions: '生产异常',
+}
 
 const scheduleForm = reactive({ dry_run: false, reason: '' })
 const urgent = reactive({ product_id: null, quantity: 1, due_date: '', option: 'reorder', reason: '' })
@@ -34,6 +52,25 @@ const riskTag = { low: 'success', medium: 'warning', high: 'danger' }
 const levelTag = { low: 'info', medium: 'warning', high: 'danger' }
 
 const openExceptions = computed(() => exceptions.value.stats?.open_total || 0)
+
+async function loadMeta() {
+  meta.value = await productionCenterApi.meta()
+}
+
+async function loadProducts() {
+  const data = await productApi.list({ page: 1, page_size: 200, product_type: 'finished_good' })
+  products.value = data.items
+}
+
+async function loadSection(key, loader) {
+  try {
+    await loader()
+    sectionErrors[key] = ''
+  } catch (error) {
+    sectionErrors[key] = error?.message || '请求失败，请稍后重试'
+    throw error
+  }
+}
 
 async function loadOverview() {
   overview.value = await productionCenterApi.overview()
@@ -64,19 +101,31 @@ async function loadLearning() {
 async function loadAll() {
   busy.value = true
   try {
-    const results = await Promise.allSettled([
-      loadOverview(),
-      loadBoard(),
-      loadVersions(),
-      loadChanges(),
-      loadExceptions(),
+    await Promise.allSettled([
+      loadSection('meta', loadMeta),
+      loadSection('products', loadProducts),
+      loadSection('overview', loadOverview),
+      loadSection('board', loadBoard),
+      loadSection('versions', loadVersions),
+      loadSection('changes', loadChanges),
+      loadSection('exceptions', loadExceptions),
     ])
-    if (results.every((row) => row.status === 'rejected')) {
-      ElMessage.error('生产协同数据加载失败，请检查后端服务')
-    }
   } finally {
     busy.value = false
   }
+}
+
+function retrySection(key) {
+  const loaders = {
+    meta: loadMeta,
+    products: loadProducts,
+    overview: loadOverview,
+    board: loadBoard,
+    versions: loadVersions,
+    changes: loadChanges,
+    exceptions: loadExceptions,
+  }
+  if (loaders[key]) return loadSection(key, loaders[key])
 }
 
 async function runSchedule(dryRun) {
@@ -185,9 +234,6 @@ function fmt(value) {
 }
 
 onMounted(async () => {
-  meta.value = await productionCenterApi.meta()
-  const data = await productApi.list({ page: 1, page_size: 200, product_type: 'finished_good' })
-  products.value = data.items
   await loadAll()
 })
 </script>
@@ -202,6 +248,25 @@ onMounted(async () => {
         </p>
       </div>
       <el-button :loading="busy" @click="loadAll">刷新</el-button>
+    </div>
+
+    <div v-if="Object.values(sectionErrors).some(Boolean)" class="section-errors">
+      <el-alert
+        v-for="(message, key) in sectionErrors"
+        v-show="message"
+        :key="key"
+        :title="`${sectionLabels[key]}加载失败`"
+        type="error"
+        :closable="false"
+        show-icon
+      >
+        <template #default>
+          <el-space wrap>
+            <span>{{ message }}</span>
+            <el-button size="small" @click="retrySection(key)">重试</el-button>
+          </el-space>
+        </template>
+      </el-alert>
     </div>
 
     <el-tabs v-model="tab" class="pc-tabs">
@@ -512,6 +577,11 @@ onMounted(async () => {
 <style scoped>
 .pc-tabs {
   margin-top: 8px;
+}
+.section-errors {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
 }
 .metric-grid {
   display: grid;

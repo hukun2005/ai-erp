@@ -2,9 +2,13 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
+import PageHeader from '../components/PageHeader.vue'
+import CenterWorkbench from '../components/CenterWorkbench.vue'
+import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
+  workbenchKey: { type: String, default: '' },
 })
 
 const route = useRoute()
@@ -34,10 +38,41 @@ const active = computed({
     }
   },
 })
+
+const activeActions = computed(() => {
+  const tab = availableTabs.value.find((item) => item.name === active.value)
+  return (tab?.actions || []).filter((action) => {
+    if (action.perm && !userStore.hasPerm(action.perm)) return false
+    if (action.permsAny?.length && !userStore.hasAnyPerm(action.permsAny)) return false
+    return true
+  })
+})
+
+const centerTitle = computed(() => route.meta.title || '业务中心')
+const centerDescription = computed(() => route.meta.desc || '统一处理相关业务任务')
+
+function runAction(action) {
+  router.push({ path: action.to, query: action.query || {} })
+}
 </script>
 
 <template>
   <div class="business-center">
+    <PageHeader :title="centerTitle" :description="centerDescription">
+      <template #actions>
+        <CenterQuickSearch />
+        <el-button
+          v-for="action in activeActions"
+          :key="action.label"
+          type="primary"
+          plain
+          @click="runAction(action)"
+        >
+          {{ action.label }}
+        </el-button>
+      </template>
+    </PageHeader>
+    <CenterWorkbench v-if="workbenchKey" :center-key="workbenchKey" />
     <el-empty v-if="availableTabs.length === 0" description="当前账号没有可访问的业务页面" />
     <el-tabs v-else v-model="active" class="center-tabs">
       <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name">

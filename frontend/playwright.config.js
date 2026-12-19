@@ -23,7 +23,7 @@ export default defineConfig({
       url: 'http://127.0.0.1:8000/api/health',
       reuseExistingServer: true,
       timeout: 180_000,
-      env: { SCHEDULER_ENABLED: '0' },
+      env: { SCHEDULER_ENABLED: '0', AI_ERP_SEED_DEMO: '1' },
     },
     {
       command: 'npm run dev -- --port 5173 --strictPort',

@@ -41,7 +41,8 @@ router.beforeEach((to) => {
     return { name: 'login' }
   }
   const allowed = menuPageNames()
-  const blockedByMenu = allowed.size > 0 && to.name && !allowed.has(to.name)
+  // 旧系统页已收口到系统管理中心，但仍保留旧地址直达兼容；权限仍由路由 meta 严格校验。
+  const blockedByMenu = allowed.size > 0 && to.name && !allowed.has(to.name) && !to.meta.legacy
   if (blockedByMenu || !canSeeRoute(to, can, canAny)) {
     // 以后端下发的菜单为准挑选第一个真正可访问的页面，避免旧权限缓存造成跳转循环
     const target = workspaceRoutes.find(

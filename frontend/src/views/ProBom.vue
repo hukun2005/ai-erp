@@ -116,6 +116,30 @@ const itemColumns = [
   { key: 'remark', label: '备注', width: 140 },
 ]
 
+const filterFields = [
+  {
+    key: 'bom_type',
+    label: 'BOM 类型',
+    type: 'select',
+    options: [
+      { label: '标准', value: 'standard' },
+      { label: '装配', value: 'assembly' },
+      { label: '客户定制', value: 'customer' },
+    ],
+  },
+  {
+    key: 'audit_status',
+    label: 'BOM 状态',
+    type: 'select',
+    options: [
+      { label: '草稿', value: 'draft' },
+      { label: '待审核', value: 'pending' },
+      { label: '已审核', value: 'approved' },
+      { label: '已停用', value: 'obsolete' },
+    ],
+  },
+]
+
 const predictedCost = computed(() =>
   form.items.reduce(
     (sum, item) =>
@@ -176,6 +200,13 @@ function selectRow(row) {
 function search() {
   page.value = 1
   load()
+}
+
+function onQueryChange(next) {
+  query.keyword = next.keyword || ''
+  query.bom_type = next.bom_type || ''
+  query.audit_status = next.audit_status || ''
+  search()
 }
 
 function reset() {
@@ -481,35 +512,15 @@ onMounted(async () => {
       v-model:page="page"
       v-model:page-size="pageSize"
       row-key="id"
+      searchable
+      :filter-fields="filterFields"
+      search-placeholder="BOM 编号 / 成品编码 / 名称 / 型号"
       :summary="{ 'BOM 数': master.total, 当前选中: selectedItem ? `${selectedItem.bom_no} ${selectedItem.version}` : '—' }"
       @change="load"
       @refresh="load"
+      @query-change="onQueryChange"
       @sorts-change="onSortsChange"
     >
-      <template #filters>
-        <el-input
-          v-model="query.keyword"
-          placeholder="BOM 编号 / 成品编码 / 名称 / 型号"
-          clearable
-          style="width: 260px"
-          @keyup.enter="search"
-          @clear="search"
-        />
-        <el-select v-model="query.bom_type" placeholder="BOM 类型" clearable style="width: 130px" @change="search">
-          <el-option label="标准" value="standard" />
-          <el-option label="装配" value="assembly" />
-          <el-option label="客户定制" value="customer" />
-        </el-select>
-        <el-select v-model="query.audit_status" placeholder="BOM 状态" clearable style="width: 130px" @change="search">
-          <el-option label="草稿" value="draft" />
-          <el-option label="待审核" value="pending" />
-          <el-option label="已审核" value="approved" />
-          <el-option label="已停用" value="obsolete" />
-        </el-select>
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
-      </template>
-
       <template #cell-bom_no="{ row }">
         <el-link type="primary" @click="selectRow(row)">{{ row.bom_no }}</el-link>
       </template>

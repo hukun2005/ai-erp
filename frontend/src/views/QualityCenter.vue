@@ -1,8 +1,14 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { productApi, qualityApi } from '../api'
+import { useRoute, useRouter } from 'vue-router'
+import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 import QualityInspectionWorkspace from './warehouse/QualityInspectionWorkspace.vue'
+
+const route = useRoute()
+const router = useRouter()
+const QUALITY_TABS = ['inspections', 'ncrs', 'capas', 'suppliers', 'batch', 'standards', 'metrics']
 
 const KIND_OPTIONS = [
   { key: 'iqc', label: '来料检验 IQC' },
@@ -65,7 +71,17 @@ const METHOD_OPTIONS = [
 
 const overview = ref(null)
 const overviewLoading = ref(false)
-const activeTab = ref('inspections')
+const activeTab = computed({
+  get: () => {
+    const tab = String(route.query.tab || '')
+    return QUALITY_TABS.includes(tab) ? tab : 'inspections'
+  },
+  set: (tab) => {
+    if (QUALITY_TABS.includes(tab) && route.query.tab !== tab) {
+      router.replace({ query: { ...route.query, tab } })
+    }
+  },
+})
 const qualityWorkspaceVisible = ref(false)
 const qualityWorkspaceId = ref(null)
 const products = ref([])
@@ -77,6 +93,13 @@ const inspPage = ref(1)
 const inspPageSize = ref(20)
 const inspLoading = ref(false)
 const inspQuery = reactive({ kind: '', result: '', release_status: '', keyword: '' })
+const inspectionKind = String(route.query.inspection_kind || '')
+const inspectionResult = String(route.query.inspection_result || '')
+const inspectionRelease = String(route.query.inspection_release || '')
+if (KIND_MAP[inspectionKind]) inspQuery.kind = inspectionKind
+if (RESULT_MAP[inspectionResult]) inspQuery.result = inspectionResult
+if (RELEASE_MAP[inspectionRelease]) inspQuery.release_status = inspectionRelease
+if (typeof route.query.inspection_keyword === 'string') inspQuery.keyword = route.query.inspection_keyword
 
 const submitVisible = ref(false)
 const submitting = ref(false)
@@ -105,6 +128,9 @@ const ncrPage = ref(1)
 const ncrPageSize = ref(20)
 const ncrLoading = ref(false)
 const ncrQuery = reactive({ status: '', keyword: '' })
+const ncrStatus = String(route.query.ncr_status || '')
+if (NCR_STATUS_MAP[ncrStatus]) ncrQuery.status = ncrStatus
+if (typeof route.query.ncr_keyword === 'string') ncrQuery.keyword = route.query.ncr_keyword
 
 const ncrDetailVisible = ref(false)
 const ncrDetailLoading = ref(false)
@@ -121,6 +147,9 @@ const capaPage = ref(1)
 const capaPageSize = ref(20)
 const capaLoading = ref(false)
 const capaQuery = reactive({ status: '', keyword: '' })
+const capaStatus = String(route.query.capa_status || '')
+if (CAPA_STATUS_MAP[capaStatus]) capaQuery.status = capaStatus
+if (typeof route.query.capa_keyword === 'string') capaQuery.keyword = route.query.capa_keyword
 
 const capaFormRef = ref()
 const capaCreateVisible = ref(false)
@@ -268,17 +297,33 @@ function refreshOverview() {
 
 function searchInspections() {
   inspPage.value = 1
+  syncQualityFilters({
+    inspection_kind: inspQuery.kind,
+    inspection_result: inspQuery.result,
+    inspection_release: inspQuery.release_status,
+    inspection_keyword: inspQuery.keyword,
+  })
   loadInspections()
 }
 
 function searchNcrs() {
   ncrPage.value = 1
+  syncQualityFilters({ ncr_status: ncrQuery.status, ncr_keyword: ncrQuery.keyword })
   loadNcrs()
 }
 
 function searchCapas() {
   capaPage.value = 1
+  syncQualityFilters({ capa_status: capaQuery.status, capa_keyword: capaQuery.keyword })
   loadCapas()
+}
+
+function syncQualityFilters(filters) {
+  const query = { ...route.query, tab: activeTab.value, ...filters }
+  for (const [key, value] of Object.entries(query)) {
+    if (value === '' || value == null) delete query[key]
+  }
+  router.replace({ query })
 }
 
 function onTabChange(name) {
@@ -289,6 +334,10 @@ function onTabChange(name) {
   else if (name === 'standards') loadStandards()
   else if (name === 'metrics') loadMetrics()
 }
+
+watch(activeTab, (name, previous) => {
+  if (previous !== undefined) onTabChange(name)
+})
 
 function openQualityWorkspace(row) {
   qualityWorkspaceId.value = row.id
@@ -637,21 +686,61 @@ async function loadMetrics() {
 function drillInspection(kind) {
   inspQuery.kind = kind || ''
   inspQuery.result = 'fail'
+  inspQuery.release_status = ''
+  inspQuery.keyword = ''
   inspPage.value = 1
-  activeTab.value = 'inspections'
-  loadInspections()
+  showQualityQueue('inspections', {
+    inspection_kind: inspQuery.kind,
+    inspection_result: inspQuery.result,
+    inspection_release: inspQuery.release_status,
+    inspection_keyword: inspQuery.keyword,
+  })
 }
 
 function goSupplierQuality() {
-  activeTab.value = 'suppliers'
-  loadSuppliers()
+  showQualityQueue('suppliers')
+}
+
+function showQualityQueue(tab, filters = {}) {
+  const wasActive = activeTab.value === tab
+  const nextQuery = { ...route.query, tab, ...filters }
+  for (const [key, value] of Object.entries(nextQuery)) {
+    if (value === '') delete nextQuery[key]
+  }
+  router.replace({ query: nextQuery })
+  if (wasActive) onTabChange(tab)
+}
+
+function openInspectionQueue(filters) {
+  Object.assign(inspQuery, { kind: '', result: '', release_status: '', keyword: '', ...filters })
+  inspPage.value = 1
+  showQualityQueue('inspections', {
+    inspection_kind: inspQuery.kind,
+    inspection_result: inspQuery.result,
+    inspection_release: inspQuery.release_status,
+    inspection_keyword: inspQuery.keyword,
+  })
+}
+
+function openNcrQueue() {
+  ncrQuery.status = ''
+  ncrQuery.keyword = ''
+  ncrPage.value = 1
+  showQualityQueue('ncrs', { ncr_status: '', ncr_keyword: '' })
+}
+
+function openCapaQueue() {
+  capaQuery.status = ''
+  capaQuery.keyword = ''
+  capaPage.value = 1
+  showQualityQueue('capas', { capa_status: '', capa_keyword: '' })
 }
 
 const kindDefectRows = computed(() => metrics.value?.by_kind || [])
 
 onMounted(() => {
   loadOverview()
-  loadInspections()
+  onTabChange(activeTab.value)
   loadProducts()
 })
 </script>
@@ -665,32 +754,39 @@ onMounted(() => {
           检验登记、不合格品隔离与处理、CAPA 整改闭环，以及供应商来料质量与批次追溯。
         </p>
       </div>
-      <el-button :loading="overviewLoading" @click="refreshOverview">
-        <el-icon><Refresh /></el-icon>&nbsp;刷新指标
-      </el-button>
+      <div class="quality-header-actions">
+        <CenterQuickSearch />
+        <el-button :loading="overviewLoading" @click="refreshOverview">
+          <el-icon><Refresh /></el-icon>&nbsp;刷新指标
+        </el-button>
+      </div>
     </div>
 
     <div class="metric-grid" v-loading="overviewLoading">
-      <div class="metric-card warning">
+      <button type="button" class="metric-card metric-action warning" @click="openInspectionQueue({ result: 'pending' })">
         <span>待检检验单</span>
         <strong>{{ overview?.pending_inspections ?? 0 }}</strong>
         <p>已登记结果的不计入</p>
-      </div>
-      <div class="metric-card danger">
+      </button>
+      <button
+        type="button"
+        class="metric-card metric-action danger"
+        @click="openInspectionQueue({ release_status: 'held' })"
+      >
         <span>冻结待放行</span>
         <strong>{{ overview?.held_inspections ?? 0 }}</strong>
         <p>检验不合格已冻结库存</p>
-      </div>
-      <div class="metric-card danger">
+      </button>
+      <button type="button" class="metric-card metric-action danger" @click="openNcrQueue">
         <span>未关闭 NCR</span>
         <strong>{{ overview?.open_ncrs ?? 0 }}</strong>
         <p>不合格品待处理</p>
-      </div>
-      <div class="metric-card">
+      </button>
+      <button type="button" class="metric-card metric-action" @click="openCapaQueue">
         <span>未关闭 CAPA</span>
         <strong>{{ overview?.open_capas ?? 0 }}</strong>
         <p>整改与验证进行中</p>
-      </div>
+      </button>
     </div>
 
     <div class="kind-bar">
@@ -700,7 +796,7 @@ onMounted(() => {
     </div>
 
     <div class="card">
-      <el-tabs v-model="activeTab" @tab-change="onTabChange">
+      <el-tabs v-model="activeTab">
         <!-- 检验单 -->
         <el-tab-pane label="检验单" name="inspections">
           <div class="filter-bar">
@@ -1585,6 +1681,25 @@ onMounted(() => {
   padding: 16px 18px;
 }
 
+.metric-action {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.metric-action:hover {
+  border-color: var(--primary);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 8%);
+}
+
+.metric-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .metric-card span {
   font-size: 12px;
   color: var(--text-secondary);
@@ -1680,6 +1795,14 @@ onMounted(() => {
   margin-top: 14px;
 }
 
+.quality-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 1100px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1687,6 +1810,13 @@ onMounted(() => {
 
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .quality-header-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 }
 </style>

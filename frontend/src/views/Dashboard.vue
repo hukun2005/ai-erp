@@ -3,12 +3,16 @@
  * 经营看板：先给结论（KPI），再给动作（待办与快捷入口），最后给依据（趋势、洞察、明细）。
  * 卡片上的次要说明必须和主指标同源，避免“库存预警”下面写着草稿单数量这类错位信息。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
-import { aiApi, approvalApi, dashboardApi } from '../api'
+import { aiApi, approvalApi, dashboardApi, financeApi } from '../api'
 import { useUserStore } from '../stores/user'
 import WorkflowBoard from '../components/WorkflowBoard.vue'
+import PageHeader from '../components/PageHeader.vue'
+import MetricCard from '../components/MetricCard.vue'
+import ChartContainer from '../components/ChartContainer.vue'
+import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -18,14 +22,33 @@ const trend = ref([])
 const insights = ref([])
 const recentOrders = ref([])
 const approvalCount = ref(0)
-const loading = ref(true)
 const refreshing = ref(false)
 const trendDays = ref(30)
+const trendError = ref('')
+const trendLoading = ref(false)
+const categoryData = ref([])
+const categoryError = ref('')
+const categoryLoading = ref(false)
+const financeTrend = ref([])
+const financeTrendError = ref('')
+const financeTrendLoading = ref(false)
+const summaryLoading = ref(false)
+const insightsError = ref('')
+const ordersError = ref('')
+const approvalError = ref('')
+const summaryError = ref('')
+let trendRequestId = 0
+let categoryRequestId = 0
+let financeRequestId = 0
+let approvalRequestId = 0
+const dashboardSectionIds = { summary: 0, insights: 0, orders: 0 }
 
 const trendRef = ref()
 const pieRef = ref()
+const financeRef = ref()
 let trendChart = null
 let pieChart = null
+let financeChart = null
 
 const todayLabel = new Intl.DateTimeFormat('zh-CN', {
   month: 'long',
@@ -174,6 +197,14 @@ const todos = computed(() =>
 )
 
 const todoTotal = computed(() => todos.value.reduce((sum, item) => sum + item.count, 0))
+const dashboardDescription = computed(() => {
+  const status = summaryError.value || approvalError.value
+    ? '部分待办或经营指标暂不可用'
+    : todoTotal.value
+      ? `有 ${todoTotal.value} 项待处理`
+      : '今天没有待办，可以安心开发新客户'
+  return `${todayLabel} · ${status}`
+})
 
 const statusMap = {
   draft: { text: '草稿', type: 'info' },
@@ -193,7 +224,8 @@ const levelMap = {
 const hasTrendData = computed(() => trend.value.some((item) => Number(item.amount || 0) > 0))
 
 function renderTrend() {
-  if (!trendChart) return
+  if (!trendRef.value) return
+  if (!trendChart) trendChart = echarts.init(trendRef.value)
   const dates = trend.value.map((x) => x.date.slice(5))
   trendChart.setOption({
     tooltip: { trigger: 'axis', valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
@@ -236,8 +268,8 @@ function renderTrend() {
   })
 }
 
-async function renderPie() {
-  const data = await dashboardApi.categoryDistribution()
+function renderPie() {
+  if (!pieRef.value || !categoryData.value.length) return
   if (!pieChart) pieChart = echarts.init(pieRef.value)
   pieChart.setOption({
     tooltip: { trigger: 'item', formatter: '{b}<br/>¥{c} ({d}%)' },
@@ -257,44 +289,166 @@ async function renderPie() {
         avoidLabelOverlap: true,
         itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
         label: { show: false },
-        data,
+        data: categoryData.value,
       },
     ],
   })
 }
 
 async function loadTrend() {
-  trend.value = await dashboardApi.trend(trendDays.value)
-  renderTrend()
+  const requestId = ++trendRequestId
+  trendLoading.value = true
+  trendError.value = ''
+  try {
+    const result = await dashboardApi.trend(trendDays.value)
+    if (requestId !== trendRequestId) return
+    trend.value = result
+    await nextTick()
+    renderTrend()
+  } catch (error) {
+    if (requestId === trendRequestId) trendError.value = error?.response?.data?.detail || '销售趋势加载失败'
+  } finally {
+    if (requestId === trendRequestId) trendLoading.value = false
+  }
+}
+
+function renderFinanceTrend() {
+  if (!financeRef.value) return
+  if (!financeChart) financeChart = echarts.init(financeRef.value)
+  const dates = financeTrend.value.map((item) => String(item.date || '').slice(5))
+  financeChart.setOption({
+    tooltip: { trigger: 'axis', valueFormatter: (value) => money(value) },
+    legend: { data: ['收入', '成本', '毛利'], top: 0, right: 4, itemWidth: 10, itemHeight: 10 },
+    grid: { left: 8, right: 16, top: 36, bottom: 4, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: dates,
+      axisLabel: { color: '#9ca3af', fontSize: 11 },
+      axisLine: { lineStyle: { color: '#e5e7eb' } },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { color: '#9ca3af', fontSize: 11, formatter: (value) => compactMoney(value) },
+      splitLine: { lineStyle: { color: '#f1f5f9' } },
+    },
+    series: [
+      { name: '收入', type: 'line', smooth: true, showSymbol: false, data: financeTrend.value.map((item) => item.revenue), lineStyle: { color: '#6366f1', width: 2 } },
+      { name: '成本', type: 'line', smooth: true, showSymbol: false, data: financeTrend.value.map((item) => item.cost), lineStyle: { color: '#f59e0b', width: 2 } },
+      { name: '毛利', type: 'line', smooth: true, showSymbol: false, data: financeTrend.value.map((item) => item.profit), lineStyle: { color: '#10b981', width: 2 } },
+    ],
+  })
+}
+
+async function loadFinanceTrend() {
+  if (!userStore.hasPerm('finance:view')) {
+    financeTrend.value = []
+    financeTrendError.value = ''
+    return
+  }
+  const requestId = ++financeRequestId
+  financeTrendLoading.value = true
+  financeTrendError.value = ''
+  try {
+    const result = await financeApi.trend(trendDays.value)
+    if (requestId !== financeRequestId) return
+    financeTrend.value = Array.isArray(result) ? result : []
+    await nextTick()
+    if (requestId === financeRequestId) renderFinanceTrend()
+  } catch (error) {
+    if (requestId === financeRequestId) {
+      financeTrendError.value = error?.response?.data?.detail || '收入成本毛利趋势加载失败'
+    }
+  } finally {
+    if (requestId === financeRequestId) financeTrendLoading.value = false
+  }
+}
+
+function onTrendDaysChange() {
+  loadTrend()
+  loadFinanceTrend()
+}
+
+async function loadCategoryDistribution() {
+  const requestId = ++categoryRequestId
+  categoryLoading.value = true
+  categoryError.value = ''
+  try {
+    const result = await dashboardApi.categoryDistribution()
+    if (requestId !== categoryRequestId) return
+    categoryData.value = result
+    await nextTick()
+    if (requestId === categoryRequestId) renderPie()
+  } catch (error) {
+    if (requestId === categoryRequestId) {
+      categoryError.value = error?.response?.data?.detail || '品类销售占比加载失败'
+    }
+  } finally {
+    if (requestId === categoryRequestId) categoryLoading.value = false
+  }
 }
 
 function resize() {
   trendChart?.resize()
   pieChart?.resize()
+  financeChart?.resize()
 }
 
 async function loadApprovalCount() {
-  if (!userStore.hasAnyPerm(['sales:approve', 'purchase:approve'])) return
+  const requestId = ++approvalRequestId
+  approvalError.value = ''
+  if (!userStore.hasAnyPerm(['sales:approve', 'purchase:approve'])) {
+    if (requestId === approvalRequestId) approvalCount.value = 0
+    return
+  }
   try {
     const data = await approvalApi.pending()
-    approvalCount.value = Array.isArray(data.items) ? data.items.length : Number(data.total || 0)
-  } catch {
-    approvalCount.value = 0
+    if (requestId === approvalRequestId) {
+      approvalCount.value = Array.isArray(data.items) ? data.items.length : Number(data.total || 0)
+    }
+  } catch (error) {
+    if (requestId === approvalRequestId) approvalError.value = error?.response?.data?.detail || '待审批数量加载失败'
   }
 }
 
+async function loadSimpleSection(key, fetch, apply) {
+  const requestId = ++dashboardSectionIds[key]
+  const errors = { summary: summaryError, insights: insightsError, orders: ordersError }
+  errors[key].value = ''
+  if (key === 'summary') summaryLoading.value = true
+  try {
+    const result = await fetch()
+    if (requestId === dashboardSectionIds[key]) apply(result)
+  } catch (error) {
+    if (requestId === dashboardSectionIds[key]) {
+      errors[key].value = error?.response?.data?.detail || `${key} 数据加载失败`
+    }
+  } finally {
+    if (requestId === dashboardSectionIds[key] && key === 'summary') summaryLoading.value = false
+  }
+}
+
+const sectionLoaders = {
+  summary: () => loadSimpleSection('summary', () => dashboardApi.summary(), (value) => { summary.value = value }),
+  insights: () => loadSimpleSection(
+    'insights',
+    () => aiApi.insights(),
+    (value) => { insights.value = value.slice(0, 4) },
+  ),
+  orders: () => loadSimpleSection('orders', () => dashboardApi.recentOrders(), (value) => { recentOrders.value = value }),
+  trend: loadTrend,
+  category: loadCategoryDistribution,
+  approvals: loadApprovalCount,
+  finance: loadFinanceTrend,
+}
+
 async function loadAll() {
-  const [s, ins, orders] = await Promise.all([
-    dashboardApi.summary(),
-    aiApi.insights(),
-    dashboardApi.recentOrders(),
-  ])
-  summary.value = s
-  insights.value = ins.slice(0, 4)
-  recentOrders.value = orders
-  await loadTrend()
-  await renderPie()
-  await loadApprovalCount()
+  await Promise.all(Object.values(sectionLoaders).map((load) => load()))
+}
+
+async function retrySection(key) {
+  const load = sectionLoaders[key]
+  if (!load) return
+  await load()
 }
 
 function openInsight(item) {
@@ -317,12 +471,7 @@ async function refresh() {
 }
 
 onMounted(async () => {
-  try {
-    trendChart = echarts.init(trendRef.value)
-    await loadAll()
-  } finally {
-    loading.value = false
-  }
+  await loadAll()
   window.addEventListener('resize', resize)
 })
 
@@ -330,29 +479,26 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
   trendChart?.dispose()
   pieChart?.dispose()
+  financeChart?.dispose()
 })
 </script>
 
 <template>
-  <div class="page" v-loading="loading">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">经营看板</h1>
-        <p class="page-subtitle">
-          {{ todayLabel }} ·
-          <template v-if="todoTotal">有 {{ todoTotal }} 项待处理</template>
-          <template v-else>今天没有待办，可以安心开发新客户</template>
-        </p>
-      </div>
-      <div class="header-actions">
+  <div class="page">
+    <PageHeader
+      title="经营看板"
+      :description="dashboardDescription"
+    >
+      <template #actions>
+        <CenterQuickSearch />
         <el-button :loading="refreshing" @click="refresh">
           <el-icon><Refresh /></el-icon>&nbsp;刷新
         </el-button>
         <el-button v-if="userStore.hasPerm('ai:assist')" type="primary" plain @click="router.push('/ai')">
           <el-icon><MagicStick /></el-icon>&nbsp;问 AI 要建议
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <div v-if="quickActions.length" class="quick-bar">
       <span class="quick-label">常用操作</span>
@@ -370,48 +516,70 @@ onBeforeUnmount(() => {
 
     <WorkflowBoard v-if="userStore.hasPerm('dashboard:view')" />
 
+    <el-alert
+      v-if="summaryError"
+      :title="`经营指标加载失败：${summaryError}`"
+      type="error"
+      :closable="false"
+      show-icon
+      class="dashboard-error"
+    >
+      <el-button link type="primary" @click="retrySection('summary')">重试指标</el-button>
+    </el-alert>
+    <el-alert
+      v-if="approvalError"
+      :title="`待审批数据加载失败：${approvalError}`"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="dashboard-error"
+    >
+      <el-button link type="primary" @click="retrySection('approvals')">重试待审批</el-button>
+    </el-alert>
+
     <div class="stat-grid">
-      <button
+      <MetricCard
         v-for="card in cards"
         :key="card.key"
-        type="button"
-        class="card stat-card"
-        @click="router.push({ path: card.to, query: card.query || {} })"
-      >
-        <span class="stat-icon" :style="{ background: card.color + '16', color: card.color }">
-          <el-icon><component :is="card.icon" /></el-icon>
-        </span>
-        <span class="stat-body">
-          <span class="stat-label">{{ card.label }}</span>
-          <strong class="stat-value">{{ card.value }}</strong>
-          <span class="stat-hint" :class="card.hintTone">{{ card.hint }}</span>
-        </span>
-      </button>
+        :label="card.label"
+        :value="card.value"
+        :hint="card.hint"
+        :tone="card.hintTone === 'down' ? 'danger' : card.hintTone === 'up' ? 'success' : 'neutral'"
+        :loading="summaryLoading"
+        :unavailable="Boolean(summaryError)"
+        clickable
+        @action="router.push({ path: card.to, query: card.query || {} })"
+      />
     </div>
 
     <div class="row row-main">
-      <div class="card chart-card">
-        <div class="card-head">
-          <div>
-            <h3>销售趋势</h3>
-            <p class="card-sub">按天统计已确认与已完成的销售订单</p>
-          </div>
-          <el-radio-group v-model="trendDays" size="small" @change="loadTrend">
+      <ChartContainer
+        class="chart-card"
+        title="销售趋势"
+        subtitle="按天统计已确认与已完成的销售订单"
+        :loading="trendLoading"
+        :error="trendError"
+        :empty="!hasTrendData && !trendLoading && !trendError"
+        empty-text="这段时间还没有销售记录"
+        @retry="loadTrend"
+      >
+        <template #actions>
+          <el-radio-group v-model="trendDays" size="small" @change="onTrendDaysChange">
             <el-radio-button :value="7">7 天</el-radio-button>
             <el-radio-button :value="30">30 天</el-radio-button>
           </el-radio-group>
-        </div>
+        </template>
+        <template #empty>
+          <el-icon><DataLine /></el-icon>
+          <p>这段时间还没有销售记录</p>
+          <router-link v-if="userStore.hasPerm('sales:manage')" to="/sales-orders?new=1">
+            去开第一张销售订单 →
+          </router-link>
+        </template>
         <div class="chart-wrap">
           <div ref="trendRef" class="chart trend-chart"></div>
-          <div v-if="!hasTrendData && !loading" class="chart-overlay">
-            <el-icon><DataLine /></el-icon>
-            <p>这段时间还没有销售记录</p>
-            <router-link v-if="userStore.hasPerm('sales:manage')" to="/sales-orders?new=1">
-              去开第一张销售订单 →
-            </router-link>
-          </div>
         </div>
-      </div>
+      </ChartContainer>
 
       <div class="card todo-card">
         <div class="card-head">
@@ -442,6 +610,19 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <ChartContainer
+      v-if="userStore.hasPerm('finance:view')"
+      title="收入、成本与毛利趋势"
+      subtitle="来自财务趋势接口；成本按销售订单商品当前成本价统计"
+      :loading="financeTrendLoading"
+      :error="financeTrendError"
+      :empty="!financeTrend.length && !financeTrendLoading && !financeTrendError"
+      empty-text="这段时间还没有财务趋势数据"
+      @retry="loadFinanceTrend"
+    >
+      <div ref="financeRef" class="chart finance-chart"></div>
+    </ChartContainer>
+
     <div class="row row-secondary">
       <div class="card">
         <div class="card-head">
@@ -452,6 +633,15 @@ onBeforeUnmount(() => {
           <router-link v-if="userStore.hasPerm('ai:assist')" to="/ai" class="more-link">更多 →</router-link>
         </div>
         <div class="insight-list">
+        <el-alert
+          v-if="insightsError"
+          :title="insightsError"
+          type="error"
+          :closable="false"
+          show-icon
+        >
+          <el-button link type="primary" @click="retrySection('insights')">重试洞察</el-button>
+        </el-alert>
           <div
             v-for="(item, index) in insights"
             :key="index"
@@ -469,7 +659,9 @@ onBeforeUnmount(() => {
               <span class="insight-action">{{ item.action }}</span>
             </div>
           </div>
-          <div v-if="!insights.length" class="mini-empty">暂无洞察，等有订单数据后会自动生成</div>
+          <div v-if="!insights.length && !insightsError" class="mini-empty">
+            暂无洞察，等有订单数据后会自动生成
+          </div>
         </div>
       </div>
 
@@ -478,6 +670,15 @@ onBeforeUnmount(() => {
           <h3>最新销售订单</h3>
           <router-link to="/sales-orders" class="more-link">全部 →</router-link>
         </div>
+        <el-alert
+          v-if="ordersError"
+          :title="ordersError"
+          type="error"
+          :closable="false"
+          show-icon
+        >
+          <el-button link type="primary" @click="retrySection('orders')">重试订单</el-button>
+        </el-alert>
         <el-table :data="recentOrders" size="small" :show-header="true">
           <el-table-column prop="order_no" label="订单号" min-width="150" />
           <el-table-column prop="customer_name" label="客户" min-width="120" show-overflow-tooltip />
@@ -494,15 +695,19 @@ onBeforeUnmount(() => {
             </template>
           </el-table-column>
         </el-table>
-        <div v-if="!recentOrders.length" class="mini-empty">还没有订单</div>
+        <div v-if="!recentOrders.length && !ordersError" class="mini-empty">还没有订单</div>
       </div>
 
-      <div class="card pie-card">
-        <div class="card-head">
-          <h3>品类销售占比</h3>
-        </div>
+      <ChartContainer
+        class="pie-card"
+        title="品类销售占比"
+        :loading="categoryLoading"
+        :error="categoryError"
+        :empty="!categoryData.length && !categoryLoading && !categoryError"
+        @retry="retrySection('category')"
+      >
         <div ref="pieRef" class="chart pie-chart"></div>
-      </div>
+      </ChartContainer>
     </div>
   </div>
 </template>
@@ -679,6 +884,11 @@ onBeforeUnmount(() => {
 
 .pie-chart {
   height: 268px;
+}
+
+.finance-chart {
+  height: 300px;
+  margin-bottom: 14px;
 }
 
 /* 没数据时用浮层盖住空坐标系，而不是把图表容器藏起来（隐藏后 ECharts 会按 0 宽度初始化） */

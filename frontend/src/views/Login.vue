@@ -14,11 +14,7 @@ const form = reactive({ username: 'admin', password: 'admin123' })
 
 const demoAccounts = [
   { role: '管理员', username: 'admin', password: 'admin123', color: '#6366f1' },
-  { role: '销售员', username: 'sales01', password: '123456', color: '#0ea5e9' },
-  { role: '销售员B', username: 'sales02', password: '123456', color: '#0284c7' },
-  { role: '采购员', username: 'buyer01', password: '123456', color: '#f59e0b' },
   { role: '仓管员', username: 'wh01', password: '123456', color: '#10b981' },
-  { role: '财务', username: 'fin01', password: '123456', color: '#8b5cf6' },
 ]
 
 function fill(account) {
