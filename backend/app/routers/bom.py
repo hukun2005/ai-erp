@@ -93,6 +93,7 @@ _MATERIAL_FIELD_MAP = {
     "projected_gap_after_purchase_qty": "item.stock_qty",
     "suggested_purchase_qty": "item.stock_qty",
     "substitute_covered_qty": "item.stock_qty",
+    "substitute_coverage": "item.stock_qty",
     "substitute_remaining_shortage_qty": "item.stock_qty",
     "substitutes": "item.substitutes",
     "stock_status": "item.stock_qty",

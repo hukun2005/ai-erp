@@ -71,11 +71,11 @@ function writeMenuSnapshot(data) {
   return menu
 }
 
-async function syncMenuSnapshot() {
+async function syncMenuSnapshot(force = false) {
   const token = localStorage.getItem('erp_token')
   if (!token) return
   const now = Date.now()
-  if (now - lastMenuSync < MENU_SYNC_INTERVAL) return
+  if (!force && now - lastMenuSync < MENU_SYNC_INTERVAL) return
   lastMenuSync = now
   try {
     // http 拦截器已返回 response.data；失败（401 会清本地登录态）时保留旧缓存
@@ -118,7 +118,8 @@ router.beforeEach(async (to) => {
     return { name: 'login' }
   }
   // 权限变更即时生效：导航前先同步后端最终有效菜单/权限（含多角色、用户级限制、到期授权）
-  await syncMenuSnapshot()
+  // 导航时强制同步一次，确保刚授予/收回的权限无需等待节流窗口或重新登录。
+  await syncMenuSnapshot(true)
   token = localStorage.getItem('erp_token')
   if (!token) return { name: 'login' }
 

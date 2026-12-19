@@ -50,13 +50,13 @@ function toggle(name) {
 }
 
 // 跳到别的分组时自动展开，避免“当前页在菜单里找不到”
-watch(activeGroup, (name) => {
+watch([activeGroup, () => props.groups], ([name]) => {
   if (!name || openGroups.value.has(name)) return
   const next = new Set(openGroups.value)
   next.add(name)
   openGroups.value = next
   persist()
-})
+}, { immediate: true })
 
 const filteredGroups = computed(() => {
   const text = keyword.value.trim().toLowerCase()
