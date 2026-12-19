@@ -24,8 +24,20 @@ test('EnterpriseSpreadsheetGrid 100/500/1000/5000 行渲染、编辑、粘贴、
     console.log(`Spreadsheet benchmark ${JSON.stringify(result)}`)
     expect(firstRenderMs).toBeGreaterThan(0)
     expect(paste.changedRows).toBe(count)
-    expect(metrics.domCells).toBe(count * 6)
+    if (count <= 100) expect(metrics.domCells).toBe(count * 6)
+    else {
+      expect(metrics.domCells).toBeLessThan(count * 6)
+      expect(metrics.domCells).toBeLessThanOrEqual(500)
+      expect(metrics.domRows).toBeLessThan(count)
+      expect(metrics.totalRows).toBe(count)
+      expect(metrics.spacerRows).toBeGreaterThanOrEqual(1)
+    }
     await expect(page.locator('.spreadsheet-table')).toBeVisible()
+    // 虚拟滚动后先回到顶部，再核对首行仍保持真实模型值（行索引未错位）。
+    await page.evaluate(() => {
+      const scroller = document.querySelector('.spreadsheet-scroll')
+      if (scroller) scroller.scrollTop = 0
+    })
     // 撤销的是最近一次批量粘贴；之前单格编辑的 999 仍在，说明历史按操作回退。
     await expect(page.locator('.spreadsheet-cell[data-row="0"][data-col="quantity"]')).toHaveText('999')
     await expect(page.locator('.spreadsheet-cell[data-row="0"][data-col="sku"]')).toHaveText('SKU-000001')
@@ -36,7 +48,7 @@ test('EnterpriseSpreadsheetGrid 100/500/1000/5000 行渲染、编辑、粘贴、
     environment: {
       browser: 'Playwright Chromium 1259',
       viewport: page.viewportSize(),
-      note: '合成行仅用于网格性能基准，不代表业务数据；当前不做行虚拟化，实测 5000 行以内编辑/粘贴表现后决定。',
+      note: '合成行仅用于网格性能基准，不代表业务数据；超过 120 行启用窗口化渲染（DOM 只保留可视行+上下占位），编辑/粘贴/撤销仍走真实模型行。',
     },
     results,
   }

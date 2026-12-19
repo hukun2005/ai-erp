@@ -19,12 +19,17 @@ const props = defineProps({
   rowValidator: { type: Function, default: null },
   minHeight: { type: String, default: '320px' },
   ariaLabel: { type: String, default: '可编辑业务数据表格' },
+  // 大规模数据的窗口化渲染：超过阈值只渲染可视区域附近的真实行，DOM 中保留上下占位行。
+  virtualThreshold: { type: Number, default: 120 },
+  rowHeight: { type: Number, default: 32 },
+  virtualOverscan: { type: Number, default: 8 },
 })
 
 const emit = defineEmits(['change', 'validation-change', 'paste-applied', 'notice'])
 
 const rootRef = ref(null)
 const editorRef = ref(null)
+const scrollRef = ref(null)
 const columns = computed(() => props.columns.filter((column) => !column.hidden))
 const colWidths = ref([])
 const resizeState = ref(null)
@@ -64,6 +69,53 @@ const totalWidth = computed(() =>
 )
 const rowCount = computed(() => props.rows.length)
 const columnCount = computed(() => columns.value.length)
+const virtualScrollTop = ref(0)
+const virtualViewportHeight = ref(560)
+const virtualEnabled = computed(() => props.virtualThreshold > 0 && rowCount.value > props.virtualThreshold)
+const virtualStart = computed(() => {
+  if (!virtualEnabled.value) return 0
+  const height = Math.max(1, Number(props.rowHeight) || 32)
+  return Math.min(
+    Math.max(0, rowCount.value - 1),
+    Math.max(0, Math.floor(virtualScrollTop.value / height) - Math.max(0, Number(props.virtualOverscan) || 0)),
+  )
+})
+const virtualEnd = computed(() => {
+  if (!virtualEnabled.value) return rowCount.value
+  const height = Math.max(1, Number(props.rowHeight) || 32)
+  const overscan = Math.max(0, Number(props.virtualOverscan) || 0)
+  return Math.min(
+    rowCount.value,
+    Math.ceil((virtualScrollTop.value + virtualViewportHeight.value) / height) + overscan + 1,
+  )
+})
+const isRowRendered = (rowIndex) => !virtualEnabled.value || (rowIndex >= virtualStart.value && rowIndex < virtualEnd.value)
+const virtualSpacerHeight = (count) => Math.max(0, count) * Math.max(1, Number(props.rowHeight) || 32)
+
+function onVirtualScroll(event) {
+  if (editing.value) commitEdit()
+  const target = event.target
+  virtualScrollTop.value = target?.scrollTop || 0
+  if (target?.clientHeight) virtualViewportHeight.value = target.clientHeight
+}
+
+function ensureRowInVirtualWindow(rowIndex) {
+  if (!virtualEnabled.value) return
+  const el = scrollRef.value
+  if (!el) return
+  const height = Math.max(1, Number(props.rowHeight) || 32)
+  const overscan = Math.max(0, Number(props.virtualOverscan) || 0) * height
+  const viewport = el.clientHeight || virtualViewportHeight.value
+  const rowTop = rowIndex * height
+  const rowBottom = rowTop + height
+  let next = el.scrollTop
+  if (rowTop < next + overscan) next = Math.max(0, rowTop - overscan)
+  else if (rowBottom > next + viewport - overscan) next = Math.max(0, rowBottom - viewport + overscan)
+  if (next !== el.scrollTop) {
+    el.scrollTop = next
+    virtualScrollTop.value = el.scrollTop
+  }
+}
 
 const firstEditableColumn = () => {
   const index = columns.value.findIndex((column) => column.readonly !== true && column.editable !== false)
@@ -443,6 +495,7 @@ function selectCell(rowIndex, colIndex, extend = false) {
   const col = Math.max(0, Math.min(colIndex, Math.max(0, columnCount.value - 1)))
   if (!extend) anchor.value = { row, col }
   active.value = { row, col }
+  ensureRowInVirtualWindow(row)
 }
 
 function moveActive(dRow, dCol, extend = false) {
@@ -452,6 +505,7 @@ function moveActive(dRow, dCol, extend = false) {
   }
   if (!extend) anchor.value = { ...next }
   active.value = next
+  ensureRowInVirtualWindow(next.row)
   nextTick(() => {
     const el = rootRef.value?.querySelector('[data-active="true"]')
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -755,6 +809,9 @@ onMounted(() => {
   window.addEventListener('mouseup', stopDragging)
   stopDragging()
   syncColumns()
+  nextTick(() => {
+    if (scrollRef.value?.clientHeight) virtualViewportHeight.value = scrollRef.value.clientHeight
+  })
 })
 onBeforeUnmount(() => {
   window.removeEventListener('mouseup', stopDragging)
@@ -795,7 +852,7 @@ defineExpose({
     @keydown="onRootKeydown"
     @paste="onPaste"
   >
-    <div class="spreadsheet-scroll" :style="{ minHeight }">
+    <div ref="scrollRef" class="spreadsheet-scroll" :style="{ minHeight }" @scroll="onVirtualScroll">
       <table class="spreadsheet-table" :style="{ width: `${Math.max(totalWidth, 100)}px` }">
         <colgroup>
           <col v-for="(col, index) in columns" :key="col.key" :style="{ width: `${colWidths[index]}px` }" />
@@ -827,7 +884,16 @@ defineExpose({
           <tr v-if="!rows.length" role="row">
             <td :colspan="Math.max(columnCount, 1)" class="spreadsheet-empty">暂无明细，请添加行或粘贴数据</td>
           </tr>
-          <tr v-for="(row, rowIndex) in rows" :key="row._key ?? row.id ?? rowIndex" role="row" :aria-rowindex="rowIndex + 2">
+          <tr
+            v-if="virtualEnabled && virtualStart > 0"
+            class="virtual-spacer"
+            aria-hidden="true"
+            :style="{ height: `${virtualSpacerHeight(virtualStart)}px` }"
+          >
+            <td :colspan="Math.max(columnCount, 1)" :style="{ height: `${virtualSpacerHeight(virtualStart)}px` }"></td>
+          </tr>
+          <template v-for="(row, rowIndex) in rows" :key="row._key ?? row.id ?? rowIndex">
+            <tr v-if="isRowRendered(rowIndex)" role="row" :aria-rowindex="rowIndex + 2">
             <td
               v-for="(col, colIndex) in columns"
               :key="col.key"
@@ -893,6 +959,15 @@ defineExpose({
                 </button>
               </div>
             </td>
+            </tr>
+          </template>
+          <tr
+            v-if="virtualEnabled && virtualEnd < rows.length"
+            class="virtual-spacer"
+            aria-hidden="true"
+            :style="{ height: `${virtualSpacerHeight(rows.length - virtualEnd)}px` }"
+          >
+            <td :colspan="Math.max(columnCount, 1)" :style="{ height: `${virtualSpacerHeight(rows.length - virtualEnd)}px` }"></td>
           </tr>
         </tbody>
       </table>
@@ -964,6 +1039,12 @@ defineExpose({
 }
 .spreadsheet-table tbody tr:nth-child(even) td.is-left-fixed:not(.is-selected):not(.is-active) {
   background: #fafafa;
+}
+.virtual-spacer td {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  pointer-events: none;
 }
 .spreadsheet-cell {
   cursor: cell;

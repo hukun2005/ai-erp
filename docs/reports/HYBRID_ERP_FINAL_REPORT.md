@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十六交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十七交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上十六个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁；阶段十五：真实 XLSX 文件导入字段映射与导出；阶段十六：AI 识别逐行启发式置信度进采购/销售网格（高/低分、黄色警告与 aside 警告明细，低分不阻止保存）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码、五类草稿版本保护、采购/销售 XLSX 文件映射与识别置信度网格已接入。其余财务明细（应收/应付/发票/银行/税务等）、虚拟滚动等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十七个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁；阶段十五：真实 XLSX 文件导入字段映射与导出；阶段十六：AI 识别逐行启发式置信度进采购/销售网格；阶段十七：公共网格大规模虚拟滚动（默认超过120行窗口化渲染+上下占位，滚到底行可编辑，5000行基准 DOM cells 216 vs 30000）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码、五类草稿版本保护、采购/销售 XLSX 文件映射、识别置信度网格与虚拟滚动已接入。其余财务明细（应收/应付/发票/银行/税务等）及部分高级路径仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十六；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十七；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -108,6 +108,7 @@ SKU-1003    A-01    1    E-01
 | 服务器草稿并发版本保护 | **COMPLETED（第十四阶段追加，五类草稿）** | 销售订单/采购订单/入库单/盘点单/出库单新增 `row_version`（老库补列默认1），带 expected_version 更新校验、成功版本+1、过期 409 不覆盖；见第 33 节；转调拨无 PUT 等不在覆盖范围 |
 | Excel 文件导入导出映射 | **COMPLETED（第十五阶段追加，采购+销售）** | 新增后端真实 XLSX 解析/导出（openpyxl）；公共 SpreadsheetFileIo 上传→自定义表头字段映射→TSV 交网格真实补全/校验→可保存后端；导出当前列 XLSX 可用后端重新解析；见第 34 节；其他模块未全部放按钮 |
 | AI 识别逐行置信度进网格 | **COMPLETED（第十六阶段追加，启发式）** | 后端 vision 返回逐行 confidence（候选匹配分 + 模型 uncertain 标记 + 字段/推导状态，heuristic_v1 非校准概率）；采购/销售网格显示综合/匹配百分比，低于60黄色警告且 aside 可读明细、不阻止保存；见第 35 节 |
+| 大规模虚拟滚动 | **COMPLETED（第十七阶段追加，>120行）** | 公共 EnterpriseSpreadsheetGrid 默认超过120行启用窗口化行渲染（约36行窗口 + 上下真实高度占位）；滚动到底行号/数据正确可编辑；5000行 DOM cells 216 vs 30000、首屏26.5ms、粘贴5000行1.13s；见第 36 节 |
 
 没有为了统一界面重写稳定后端业务逻辑或数据库结构。
 
@@ -191,7 +192,9 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-excel-io.spec.js` | 1/1 PASS（真实 XLSX 上传/字段映射/保存/导出/后端重新解析，第十五阶段追加） |
 | `python -m pytest tests/test_vision_confidence.py -q` | 4/4 PASS（第十六阶段后端启发式置信度 helper） |
 | `npm run test:e2e -- e2e/hybrid-ai-confidence.spec.js` | 1/1 PASS（第十六阶段：拦截识别 API 返回 confidence 合同，页面真实校验/警告/保存） |
-| 全量前端 E2E | 42 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `npm run test:e2e -- e2e/hybrid-virtual-scroll.spec.js` | 1/1 PASS（5000行窗口渲染/滚到底编辑/回顶，第十七阶段追加） |
+| `RUN_SPREADSHEET_BENCH=1 npm run test:e2e -- e2e/spreadsheet-performance.spec.js` | 1/1 PASS（显式 benchmark：100/500/1000/5000行，结果见 benchmarks/spreadsheet-performance.json） |
+| 全量前端 E2E | 43 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -248,6 +251,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/purchase-order-items.xlsx`：由当前采购网格导出的真实 XLSX（7列/2数据行，含识别置信度列，openpyxl 回读验证）
 - `frontend/e2e/fixtures/purchase-items-import.xlsx`：E2E 上传的真实 XLSX 输入（自定义表头 4 列 2 行）
 - `docs/qa/HYBRID_ERP/ai-confidence-grid.png`：采购识别网格高置信95% / 低置信55%黄色警告与 aside 明细
+- `docs/qa/HYBRID_ERP/virtual-scroll-bottom.png`：5000行虚拟滚动到最底（末行 SKU-005000），只渲染可视窗口
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
@@ -280,6 +284,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 草稿并发版本保护是否允许旧 API 调用方不传 expected_version 继续兼容（新工作空间全部带令牌）；若要求强制拒绝旧调用方需另做兼容评估。
 - XLSX 导入导出目前只在采购订单与销售订单工作空间提供入口；入库/盘点/调拨等仍只有原 Excel 可复制粘贴文本入口，未接入文件映射弹窗；导出只含当前网格已填数据与当前列，不含后端未保存计算结果/审核状态。
 - AI 置信度是**启发式分数**（`heuristic_v1`），不是模型校准概率：真实模型当前只返回 uncertain 字段列表，不是逐字段数字置信；e2e 识别 API 被 Playwright 拦截返回合同 mock（无真实外部视觉模型 Key），后端 helper 单测4条验证数值逻辑；需要真实视觉 Key 的人工样本验收。
+- 虚拟滚动固定行高估计 32px（当前网格 CSS 行高32px）；若未来单元格自动换行/高度变化需重新实现 ResizeObserver 动态行高；阈值默认120行，低于等于120行为原全量渲染；只减少行 DOM，不减少操作/粘贴/校验全量模型遍历；未做列级虚拟化/横向拖拽虚拟化。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -834,6 +839,40 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 没有用真实视觉 API Key/真实图片跑端到端（E2E 仅拦截识别 API 返回合同 mock；后端数值 helper 用单测验证）；真实模型 uncertain 文本与 heuristics 的匹配效果需要人工样本验证。
 - 仅采购订单、销售订单网格有新列；入库/生产/出库等其它 DocRecognize 消费方未加 confidence 列；confidence 不写入业务单据持久字段/不进入审批/不改变后端保存规则；手工选择商品清空旧分后无新分。
 - 仍剩：大规模虚拟滚动、其他财务明细新工作空间（应收/应付/发票/银行/税务）、质量高级路径等。
+
+## 36. 第十七阶段追加交付：公共网格大规模虚拟滚动
+
+### 36.1 范围与实现
+
+- `frontend/src/components/spreadsheet/EnterpriseSpreadsheetGrid.vue` 新增 props：`virtualThreshold` 默认120、`rowHeight` 默认32、`virtualOverscan` 默认8；
+- **超过阈值才启用**（≤120行保持原全量渲染，不改变所有既有工作空间的小表单 DOM）；启用后 tbody 只渲染 `[virtualStart, virtualEnd)` 窗口里的真实 `<tr>`（约可视 ~18 行 + 上下8行 overscan ≈36行），上下插入 `.virtual-spacer` 真实高度占位保持滚动条总高度/滚动位置；
+- 滚动容器 `ref="scrollRef"` + `@scroll="onVirtualScroll"`：更新 scrollTop/clientHeight，若正在编辑先 commitEdit；窗口用 scrollTop/rowHeight 计算，clamp 防 rows 缩短后越界；
+- `selectCell` / `moveActive` 调用 `ensureRowInVirtualWindow(row)`：键盘/聚焦移动到窗口外行先调整 scrollTop 并同步窗口，再 nextTick `scrollIntoView`；鼠标点击/双击/输入/校验/撤销重做/粘贴全部仍使用真实 `rowIndex` 与原始 model row，不复制/不改行索引；
+- 现有新增行/校验/滚动/自动补全/错误定位/本地草稿不变；仅 DOM 层按窗口裁剪。
+
+### 36.2 E2E 与显式基准证据
+
+- 新增默认 E2E `hybrid-virtual-scroll.spec.js`（1/1 PASS，1.1s）：
+  - 加载真实网格 Vite fixture `spreadsheet-benchmark.html`，render 5000 行
+  - metrics：totalRows=5000、domCells<1000（远小于5000×6=30000）、domRows 5..120、spacerRows≥1
+  - 首行 `.spreadsheet-cell[data-row=0]`=SKU-000001；末行 `data-row=4999` 不在 DOM（未渲染）
+  - 滚动 scrollTop=scrollHeight → 末行 `data-row=4999` 可见且文本 SKU-005000，首行不在 DOM，domCells仍<1000
+  - 末行 quantity 双击编辑填777 → Enter → 可见单元格/真实 model row quantity 变777，证明行号未错位可编辑
+  - 滚回头部 → 首行 SKU-000001 恢复可见、末行移除，滚动高度 > 视口可滚动；截图 `virtual-scroll-bottom.png`
+- 显式运行 `RUN_SPREADSHEET_BENCH=1 ... spreadsheet-performance.spec.js`：1/1 PASS，记录实测（frontend/benchmarks/spreadsheet-performance.json）：
+  - 100行：DOM cells 600 / domRows100 / 无spacer（阈值以下原样全量）
+  - 500行：DOM cells 216 / domRows36 / spacerRows2 / 首屏26ms / 粘贴500行58.6ms / 平均帧16.4ms
+  - 1000行：DOM cells 216 / domRows36 / spacerRows2 / 首屏12ms / 粘贴1000行55.6ms / 平均帧15.9ms
+  - 5000行：DOM cells **216 vs 30000**（约0.72%） / domRows36 / spacerRows2 / 首屏26.5ms / 单格更新39.1ms / 粘贴5000行30000 cells 1134.1ms / 撤销58.1ms / 平均帧14.5ms / memory约10MB
+  - benchmark spec 已更新：验证≤100行全量、>100行窗口化上界与 TotalRows 一致；滚动后回顶部再核对撤销/首行值；benchmark fixture metrics 增加 domRows/spacerRows/totalRows；说明从“未虚拟化”改为窗口化。
+- 全量前端 E2E：43 passed / 1 skipped（仅 performance 显式跳过）；既有全部回归通过（小表单未受阈值影响）。
+
+### 36.3 第十七阶段限制 / 仍未完成
+
+- 固定行高32px（当前样式），不支持动态换行/变高行的 ResizeObserver；若单元格高度变化需升级；
+- 只做行窗口化，列/横向固定列仍全量渲染；粘贴/校验/撤销仍遍历全部模型行（5000行粘贴1.13s、撤销58ms），不是操作级虚拟化；
+- 未做滚动节流/异步分页加载，数据仍需已在客户端 props.rows；未做移动端超高行触摸惯性基准；
+- 仍剩未完成：其他财务明细新工作空间（应收/应付/发票/银行/税务/对账/三单匹配等）、质量高级路径（逐条标准指标/NCR处置/CAPA/授权放行等）、部分模块异常分支与真实视觉/真机摄像头人工验收等。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 

@@ -118,6 +118,9 @@
         metrics() {
           return {
             domCells: root.querySelectorAll('.spreadsheet-cell').length,
+            domRows: root.querySelectorAll('.spreadsheet-table tbody tr[role="row"]').length,
+            spacerRows: root.querySelectorAll('.virtual-spacer').length,
+            totalRows: currentRows.value.length,
             memoryMb: window.performance.memory
               ? Math.round(window.performance.memory.usedJSHeapSize / 1048576)
               : null,
