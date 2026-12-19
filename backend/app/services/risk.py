@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Customer, Product, PurchaseOrder, SalesOrder
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..scoping import scope_owner
 from . import analytics, approvals, credit, receivables
 
@@ -56,7 +56,7 @@ def _group(key: str, title: str, icon: str, items: List[dict]) -> dict:
 
 
 def _can(user, *permissions: str) -> bool:
-    return any(has_permission(getattr(user, "role", ""), perm) for perm in permissions)
+    return any(user_has_permission(user, perm) for perm in permissions)
 
 
 def _credit_group(db: Session, owner: Optional[str]) -> dict:
@@ -208,7 +208,7 @@ def _flow_group(db: Session, user) -> dict:
     allowed = [
         kind
         for kind, perm in (("sales", "sales:approve"), ("purchase", "purchase:approve"))
-        if has_permission(getattr(user, "role", ""), perm)
+        if user_has_permission(user, perm)
     ]
     if allowed:
         for row in approvals.pending_orders(db):
@@ -227,7 +227,7 @@ def _flow_group(db: Session, user) -> dict:
                 )
             )
 
-    if has_permission(getattr(user, "role", ""), "sales:manage"):
+    if user_has_permission(user, "sales:manage"):
         drafts = db.scalar(
             select(func.count()).select_from(SalesOrder).where(SalesOrder.status == "draft")
         ) or 0
@@ -243,7 +243,7 @@ def _flow_group(db: Session, user) -> dict:
                     action={"label": "去处理", "path": "/sales-orders", "query": {"status": "draft"}},
                 )
             )
-    if has_permission(getattr(user, "role", ""), "purchase:manage"):
+    if user_has_permission(user, "purchase:manage"):
         drafts = db.scalar(
             select(func.count()).select_from(PurchaseOrder).where(PurchaseOrder.status == "draft")
         ) or 0

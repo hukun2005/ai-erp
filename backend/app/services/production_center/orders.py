@@ -1,6 +1,7 @@
 """生产工单生命周期与销售订单生产需求分配（MTO / MTS / 混合）。"""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -21,7 +22,7 @@ from ...models import (
 from ...utils import gen_order_no
 from . import legacy_release, materials
 from .common import parse_dt, round_qty
-from .mrp import active_bom, build_materials_from_bom, explode, stock_context
+from .mrp import active_bom, assert_bom_acyclic, build_materials_from_bom, explode, stock_context
 
 STRATEGIES = ("mto", "mts", "hybrid")
 
@@ -128,6 +129,7 @@ def create_work_order(
     bom = db.get(BillOfMaterials, bom_id) if bom_id else active_bom(db, product_id)
     if not bom:
         raise HTTPException(status_code=400, detail="该成品没有启用的 BOM，无法生成生产工单")
+    assert_bom_acyclic(db, bom.product_id, bom=bom, context="生成生产工单用料")
     policy = policy_for(db, product_id)
     order = ProductionOrder(
         order_no=gen_order_no(db, ProductionOrder, "MO"),
@@ -170,6 +172,7 @@ def release_work_order(
     bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else active_bom(db, order.product_id)
     if not bom:
         raise HTTPException(status_code=400, detail="工单没有可用 BOM，无法下达")
+    assert_bom_acyclic(db, bom.product_id, bom=bom, context="生产下达")
     if abs(float(bom.base_qty or 1) - 1.0) > 0.0001 and not order.materials:
         raise HTTPException(status_code=400, detail="BOM 基准产出不为 1 时需先展开用料")
     if not order.materials:
@@ -177,6 +180,30 @@ def release_work_order(
             order.materials.append(material)
     order.bom_id = bom.id
     order.bom_version = bom.version or ""
+    if not (order.bom_snapshot or "").strip():
+        order.bom_snapshot = json.dumps(
+            {
+                "bom_id": bom.id,
+                "bom_no": bom.bom_no,
+                "version": bom.version or "",
+                "base_qty": bom.base_qty,
+                "audit_status": bom.audit_status,
+                "cost_source": bom.cost_source,
+                "items": [
+                    {
+                        "product_id": item.product_id,
+                        "product_sku": item.product.sku if item.product else "",
+                        "product_name": item.product.name if item.product else "",
+                        "quantity": item.quantity,
+                        "loss_rate": item.loss_rate,
+                        "unit": item.unit,
+                    }
+                    for item in bom.items
+                ],
+                "locked_at": datetime.now().isoformat(),
+            },
+            ensure_ascii=False,
+        )
     order.status = "released"
     order.released_at = datetime.now()
     db.commit()

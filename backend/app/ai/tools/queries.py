@@ -27,7 +27,7 @@ from ...models import (
     Supplier,
     Warehouse,
 )
-from ...permissions import has_permission
+from ...permissions import has_permission, user_has_permission
 from ...scoping import apply_owner_scope
 from ...services import analytics, field_guard
 from ...services import data_scope as data_scope_service
@@ -533,7 +533,7 @@ def _pending_approvals(ctx: ToolContext, params: PendingApprovalsParams) -> dict
     allowed = {
         kind
         for kind, perm in (("sales", "sales:approve"), ("purchase", "purchase:approve"))
-        if has_permission(ctx.user.role, perm)
+        if user_has_permission(ctx.user, perm)
     }
     items = [row for row in approval_service.pending_orders(ctx.db) if row["order_type"] in allowed]
     if params.order_type:

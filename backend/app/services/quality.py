@@ -33,7 +33,7 @@ from ..models import (
     StockLog,
     Supplier,
 )
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from . import stock as stock_service
 
 KINDS = ("iqc", "ipqc", "fqc", "oqc")
@@ -235,7 +235,7 @@ def create_inspection(db: Session, data: dict, user, commit: bool = True) -> Qua
     if mode == "exempt":
         if not (data.get("exempt_reason") or "").strip():
             raise HTTPException(status_code=400, detail="免检必须填写免检原因")
-        if not has_permission(user.role, "quality:approve"):
+        if not user_has_permission(user, "quality:approve"):
             raise HTTPException(status_code=403, detail="免检需要质量审批权限")
 
     # 检验标准库：未显式指定标准/检验项时，套用该类型 + 物料的最新启用版本
@@ -466,7 +466,7 @@ def dispose_ncr(
             status_code=400,
             detail=f"处理数量 {qty:g} 超过剩余不合格数量 {float(ncr.remaining_qty):g}",
         )
-    if method in APPROVAL_METHODS and not has_permission(user.role, "quality:approve"):
+    if method in APPROVAL_METHODS and not user_has_permission(user, "quality:approve"):
         raise HTTPException(
             status_code=403,
             detail=f"{METHOD_LABELS.get(method, method)}需要质量审批权限（quality:approve）",
@@ -626,7 +626,7 @@ def close_capa(db: Session, capa_id: int, verification: str, user) -> CapaRecord
     capa = db.get(CapaRecord, capa_id)
     if capa is None:
         raise HTTPException(status_code=404, detail="CAPA 记录不存在")
-    if not has_permission(user.role, "quality:approve"):
+    if not user_has_permission(user, "quality:approve"):
         raise HTTPException(status_code=403, detail="关闭 CAPA 需要质量审批权限")
     verification = (verification or "").strip()
     if not verification:

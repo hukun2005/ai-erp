@@ -14,7 +14,7 @@ from ..config import settings
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..services import vision
 from ..services.files import save_image_bytes
 
@@ -33,7 +33,7 @@ def recognize_status(user: User = Depends(get_current_user)):
                 "key": spec.key,
                 "label": spec.label,
                 "permission": spec.permission,
-                "allowed": has_permission(user.role, spec.permission),
+                "allowed": user_has_permission(user, spec.permission),
             }
             for spec in vision.DOC_SPECS.values()
         ],
@@ -51,7 +51,7 @@ async def recognize_uploaded(
     spec = vision.DOC_SPECS.get(doc_type)
     if not spec:
         raise HTTPException(status_code=400, detail=f"不支持的单据类型：{doc_type}")
-    if user is not None and not has_permission(user.role, spec.permission):
+    if user is not None and not user_has_permission(user, spec.permission):
         raise HTTPException(status_code=403, detail=f"当前角色无此操作权限（{spec.permission}）")
     if len(files) > settings.VISION_MAX_PAGES:
         # 先挡掉超页请求，避免识别失败了还留下一堆无用照片

@@ -12,7 +12,7 @@ from typing import Dict, List
 from sqlalchemy.orm import Session
 
 from ...models import User
-from ...permissions import has_permission
+from ...permissions import user_has_permission
 from ..field_registry import catalog, service as field_service
 
 # 岗位关键词 → 推荐字段 key（按业务模块）
@@ -193,7 +193,7 @@ def recommend(
         "notes": notes,
     }
 
-    if use_ai and has_permission(user.role, "ai:assist"):
+    if use_ai and user_has_permission(user, "ai:assist"):
         from . import ai_assist
 
         prompt = (

@@ -27,6 +27,8 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在或已禁用")
     # 多实例下其他进程改过角色模板时，本进程的历史角色覆盖表需要即时重载。
     access_control.refresh_overrides_if_changed(db)
+    # 把最终有效权限/范围挂到当前用户实例，供 require_perm 之外的历史内联判断复用。
+    access_control.attach_effective_context(db, user)
     return user
 
 

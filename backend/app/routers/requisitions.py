@@ -10,7 +10,7 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrder, PurchaseOrderItem, PurchaseRequisition, PurchaseRequisitionItem, User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..schemas import RequisitionAction, RequisitionConvert, RequisitionCreate, RequisitionUpdate
 from ..services import approval_flow, approvals
 from ..services import document_link as link_service
@@ -179,7 +179,7 @@ def change_status(
     req = _get(db, req_id)
     action = payload.action
     # 提交 / 取消属于申请人的管理动作；审批 / 驳回由 perform_approval / ensure_level_permission 内部校验
-    if action in ("submit", "cancel") and not has_permission(user.role, "requisition:manage"):
+    if action in ("submit", "cancel") and not user_has_permission(user, "requisition:manage"):
         raise HTTPException(status_code=403, detail="当前角色无此操作权限（requisition:manage）")
     req.total_amount = _total(req)  # approval_flow 按金额匹配审批规则
     if action == "submit":
@@ -238,7 +238,7 @@ def _total(req: PurchaseRequisition) -> float:
 
 
 def _can_approve(user: User) -> bool:
-    return has_permission(user.role, "purchase:approve") or has_permission(user.role, "requisition:manage")
+    return user_has_permission(user, "purchase:approve") or user_has_permission(user, "requisition:manage")
 
 
 @router.post("/{req_id}/convert", summary="采购申请转采购订单（草稿）")

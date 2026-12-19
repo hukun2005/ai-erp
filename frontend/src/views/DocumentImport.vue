@@ -4,10 +4,30 @@
  * 预览校验 → 人工修正 → 提交 ERP → 报告与撤销。
  * 解析在后台执行，页面通过轮询任务状态展示真实进度，不假设上传即完成。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentImportApi } from '../api'
 import { saveBlob } from '../utils/download'
+import { useUserStore } from '../stores/user'
+import { fetchDocumentImportOriginalFile, uploadDocumentImportFiles } from '../utils/documentImportUpload'
+import {
+  normalizeDocumentImportContext,
+  readDocumentImportPrefs,
+  rememberDocumentImportModule,
+  toggleDocumentImportFavorite,
+} from '../utils/documentImportContext'
+
+const props = defineProps({
+  // 嵌入全局抽屉时使用紧凑头部，并把业务类型/历史过滤落在入口上下文上
+  embedded: { type: Boolean, default: false },
+  initialModule: { type: String, default: '' },
+  context: { type: Object, default: () => ({}) },
+})
+const emit = defineEmits(['close'])
+
+const userStore = useUserStore()
+const username = computed(() => userStore.user?.username || '')
+const contextInfo = computed(() => normalizeDocumentImportContext(props.context || {}))
 
 const ACTIVE_STATUSES = ['UPLOADED', 'PARSING', 'CLASSIFYING', 'MAPPING', 'IMPORTING']
 const STATUS_META = {
@@ -44,6 +64,55 @@ const fieldOptions = computed(() => {
     label: field.item ? `明细 · ${field.label}` : field.label,
     required: field.required,
   }))
+})
+
+// 入口上下文与本地偏好：只复用后端 registry 的真实类型，不保存任何业务数据
+const prefs = ref(readDocumentImportPrefs(username.value))
+const targetModule = ref('')
+const uploadPercent = ref(0)
+const uploadError = ref('')
+const contextNotice = ref('')
+const statusReady = ref(false)
+const originalLoading = ref(false)
+const originalDialog = ref(false)
+const originalUrl = ref('')
+const originalCsvPreview = ref('')
+const templateRules = ref([])
+const templateLoading = ref(false)
+const templateLoadedModule = ref('')
+let contextFilterApplied = false
+
+const selectableModules = computed(() =>
+  moduleOptions.value.filter((item) => item.supported && item.allowed),
+)
+const targetMeta = computed(() => (targetModule.value ? moduleMap.value[targetModule.value] : null))
+const requestedModuleMeta = computed(() =>
+  contextInfo.value.module ? moduleMap.value[contextInfo.value.module] || null : null,
+)
+const favoriteModules = computed(() =>
+  (prefs.value.favorites || [])
+    .map((key) => moduleMap.value[key])
+    .filter((item) => item && item.supported && item.allowed),
+)
+const recentModules = computed(() =>
+  (prefs.value.recent || [])
+    .filter((key) => !(prefs.value.favorites || []).includes(key))
+    .map((key) => moduleMap.value[key])
+    .filter((item) => item && item.supported && item.allowed),
+)
+const isFavorite = computed(() => (prefs.value.favorites || []).includes(targetModule.value))
+const contextNotes = computed(() =>
+  (contextInfo.value.noteModules || [])
+    .map((key) => moduleMap.value[key])
+    .filter((item) => item && !item.supported)
+    .map((item) => ({
+      key: item.key,
+      text: `${item.label}暂不支持文档导入：${item.reason || '后端未开放该类型导入'}`,
+    })),
+)
+const acceptTypes = computed(() => {
+  const types = statusInfo.value.file_types || []
+  return (types.length ? types : ['docx', 'doc', 'xlsx', 'xls', 'csv']).map((type) => `.${type}`).join(',')
 })
 
 const fileList = ref([])
@@ -99,7 +168,13 @@ const currentModule = computed(() => moduleMap.value[current.value?.module] || n
 const canCommit = computed(() => {
   if (!current.value) return false
   if (!['PREVIEW_READY'].includes(current.value.status)) return false
+  const module = moduleMap.value[current.value.module]
+  if (!module || !module.supported || !module.allowed) return false
   return ['ready', 'warning'].some((key) => (preview.value.counts?.[key] || 0) > 0)
+})
+const currentModuleAllowed = computed(() => {
+  const module = moduleMap.value[current.value?.module]
+  return !!module && module.supported && module.allowed
 })
 const previewColumns = computed(() => {
   const columns = []
@@ -135,6 +210,23 @@ const mappingEntries = computed(() =>
     warnings: snapshot.warnings || [],
   }))
 )
+const unmappedColumns = computed(() =>
+  mappingEntries.value.flatMap((entry) =>
+    (entry.columns || [])
+      .filter((column) => !column.target)
+      .map((column) => `${entry.source} / ${column.source}`),
+  ),
+)
+const lowConfidenceColumns = computed(() =>
+  mappingEntries.value.flatMap((entry) =>
+    (entry.columns || [])
+      .filter(
+        (column) =>
+          column.target && Number(column.confidence || 0) > 0 && Number(column.confidence || 0) < 0.6,
+      )
+      .map((column) => `${entry.source} / ${column.source}`),
+  ),
+)
 const activeCount = computed(() => tasks.value.filter(isActive).length)
 
 const ENUM_LABELS = { raw_material: '原料', finished_good: '成品' }
@@ -163,10 +255,176 @@ function rowErrorText(row) {
   return errors.length ? errors.map((issue) => issue.message).join('；') : row.error || ''
 }
 
+const MATCH_STATUS = {
+  matched: { text: '已匹配', type: 'success' },
+  possible: { text: '疑似', type: 'warning' },
+  conflict: { text: '冲突', type: 'danger' },
+  none: { text: '未匹配', type: 'info' },
+}
+
+/** 把后端 match_json 里的客户/供应商/商品/成品/仓库匹配结果转成可读标签。 */
+function matchTags(row) {
+  const match = row?.match || {}
+  const list = []
+  const push = (key, label, part) => {
+    if (!part || typeof part !== 'object' || typeof part.status !== 'string') return
+    const meta = MATCH_STATUS[part.status] || { text: part.status || '未知', type: 'info' }
+    const method = [
+      part.method,
+      part.confidence ? `置信度 ${Math.round(Number(part.confidence) * 100)}%` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    const warnings = Array.isArray(part.warnings) ? part.warnings.join('；') : ''
+    list.push({
+      key,
+      type: meta.type,
+      text: `${label}：${meta.text}`,
+      name: part.name || '',
+      detail: [method, warnings].filter(Boolean).join('；'),
+    })
+  }
+  if (match.partner) push('partner', '往来单位', match.partner)
+  if (match.product) push('product', '商品', match.product)
+  if (match.parent) push('parent', '成品', match.parent)
+  if (match.warehouse && (match.warehouse.entity_id || match.warehouse.name)) {
+    list.push({
+      key: 'warehouse',
+      type: match.warehouse.entity_id ? 'success' : 'info',
+      text: `仓库：${match.warehouse.entity_id ? '已匹配' : '未匹配'}`,
+      name: match.warehouse.name || '',
+      detail: '',
+    })
+  }
+  if (!list.length && typeof match.status === 'string') push('main', '主数据', match)
+  return list
+}
+
+function refreshPrefs() {
+  prefs.value = readDocumentImportPrefs(username.value)
+}
+
+function rememberTargetModule(module) {
+  if (!module) return
+  prefs.value = rememberDocumentImportModule(username.value, module)
+}
+
+function toggleFavorite() {
+  if (!targetModule.value) return
+  prefs.value = toggleDocumentImportFavorite(username.value, targetModule.value)
+  ElMessage.success(
+    prefs.value.favorites.includes(targetModule.value) ? '已收藏为常用业务类型' : '已取消收藏',
+  )
+}
+
+function pickTemplate(module) {
+  const meta = moduleMap.value[module]
+  if (!meta || !meta.allowed || !meta.supported) return
+  targetModule.value = module
+  uploadError.value = ''
+}
+
+function showAllHistory() {
+  filters.module = ''
+  filters.keyword = ''
+  filters.status = ''
+  resetAndLoad()
+}
+
+/** 状态返回后应用入口上下文：仅当模块存在、后端支持且当前账号有最终权限时才预选。 */
+function applyInitialContext() {
+  if (!statusReady.value) return
+  const requested = String(props.initialModule || contextInfo.value.module || '').trim()
+  let chosen = ''
+  let notice = ''
+  if (requested) {
+    const meta = moduleMap.value[requested]
+    if (!meta) notice = `未识别的业务类型「${requested}」，请手动选择目标业务类型`
+    else if (!meta.allowed) notice = `当前账号无「${meta.label}」的导入权限，请选择其他可用业务类型`
+    else if (!meta.supported) notice = `「${meta.label}」暂不支持文档导入：${meta.reason || '后端未开放该类型导入'}`
+    else chosen = requested
+  } else {
+    const last = prefs.value.lastModule
+    const lastMeta = moduleMap.value[last]
+    if (lastMeta && lastMeta.allowed && lastMeta.supported) chosen = last
+  }
+  targetModule.value = chosen
+  contextNotice.value = notice
+  if (requested && chosen === requested && !contextFilterApplied) {
+    filters.module = requested
+    contextFilterApplied = true
+  }
+}
+
+function validateSelectedFiles(files) {
+  const types = (statusInfo.value.file_types || []).map((type) => `.${String(type).toLowerCase()}`)
+  const maxMb = Number(statusInfo.value.max_mb || 20)
+  for (const file of files) {
+    const name = String(file.name || '').toLowerCase()
+    if (types.length && !types.some((ext) => name.endsWith(ext))) {
+      ElMessage.warning(`「${file.name}」类型不支持，仅支持 ${(statusInfo.value.file_types || []).join(' / ')}`)
+      return false
+    }
+    if (Number(file.size || 0) > maxMb * 1024 * 1024) {
+      ElMessage.warning(`「${file.name}」超过 ${maxMb}MB，请拆分后再上传`)
+      return false
+    }
+  }
+  return true
+}
+
+async function loadTemplateRules(force = false) {
+  if (!current.value?.module) {
+    templateRules.value = []
+    return
+  }
+  if (!force && templateLoadedModule.value === current.value.module) return
+  templateLoading.value = true
+  try {
+    const data = await documentImportApi.mappings({
+      module: current.value.module,
+      page: 1,
+      page_size: 100,
+    })
+    templateRules.value = data.items || []
+    templateLoadedModule.value = current.value.module
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    templateLoading.value = false
+  }
+}
+
+function releaseOriginalUrl() {
+  if (originalUrl.value) URL.revokeObjectURL(originalUrl.value)
+  originalUrl.value = ''
+  originalCsvPreview.value = ''
+}
+
+async function openOriginal() {
+  if (!current.value) return
+  originalLoading.value = true
+  try {
+    const blob = await fetchDocumentImportOriginalFile(current.value.id)
+    releaseOriginalUrl()
+    originalUrl.value = URL.createObjectURL(blob)
+    if (current.value.file_type === 'csv') {
+      originalCsvPreview.value = (await blob.text()).slice(0, 20000)
+    }
+    originalDialog.value = true
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    originalLoading.value = false
+  }
+}
+
 async function loadStatus() {
   try {
     statusInfo.value = await documentImportApi.status()
+    statusReady.value = true
   } catch {
+    statusReady.value = false
     /* 错误提示由请求拦截器统一处理 */
   }
 }
@@ -227,9 +485,18 @@ async function startUpload(force = false) {
     ElMessage.warning(`一次最多上传 ${statusInfo.value.max_files} 个文件`)
     return
   }
+  if (!validateSelectedFiles(files)) return
   uploading.value = true
+  uploadPercent.value = 0
+  uploadError.value = ''
   try {
-    const result = await documentImportApi.upload(files, force)
+    const result = await uploadDocumentImportFiles(files, {
+      allowDuplicate: force,
+      module: targetModule.value || '',
+      onProgress: (percent) => {
+        uploadPercent.value = percent
+      },
+    })
     if ((result.duplicates || []).length) {
       pendingFiles.value = files
       const names = result.duplicates
@@ -244,6 +511,9 @@ async function startUpload(force = false) {
         )
       } catch {
         fileList.value = []
+        uploadRef.value?.clearFiles()
+        filters.status = ''
+        filters.module = ''
         filters.keyword = result.duplicates[0].filename
         resetAndLoad()
         return
@@ -251,14 +521,23 @@ async function startUpload(force = false) {
       await startUpload(true)
       return
     }
+    uploadPercent.value = 100
+    if (targetModule.value) rememberTargetModule(targetModule.value)
     ElMessage.success(`已创建 ${(result.tasks || []).length} 个导入任务，正在后台解析`)
     fileList.value = []
     pendingFiles.value = []
     uploadRef.value?.clearFiles()
+    filters.status = ''
+    filters.keyword = ''
+    // 上传响应里的任务尚未完成后台解析/映射（module 仍为空），此时按目标模块过滤会看不到
+    // 新建任务，activeCount 也会误判为 0 而停止轮询；先展示全部任务，让状态轮询接管。
+    filters.module = ''
+    contextFilterApplied = true
     resetAndLoad()
     loadStatus()
-  } catch {
-    /* 错误提示由请求拦截器统一处理 */
+  } catch (error) {
+    // 拦截器已统一提示；这里保留错误文本以便在卡片内持续可见并可重试
+    uploadError.value = error?.response?.data?.detail || '上传失败，请检查网络后重试'
   } finally {
     uploading.value = false
   }
@@ -270,9 +549,14 @@ async function loadDetail(id, silent = false) {
     const task = await documentImportApi.detail(id)
     current.value = task
     syncDrafts(task)
+    if (templateLoadedModule.value && templateLoadedModule.value !== task.module) {
+      templateLoadedModule.value = ''
+      templateRules.value = []
+    }
     if (!drawer.value) drawer.value = true
     if (activeTab.value === 'preview') await loadPreview()
     if (activeTab.value === 'problems') await loadProblems()
+    if (activeTab.value === 'templates') await loadTemplateRules()
   } finally {
     if (!silent) detailLoading.value = false
   }
@@ -295,6 +579,8 @@ async function openTask(task) {
   previewStatus.value = ''
   previewPage.value = 1
   reportData.value = null
+  templateLoadedModule.value = ''
+  templateRules.value = []
   await loadDetail(task.id)
 }
 
@@ -338,6 +624,7 @@ async function loadReport() {
 function onTabChange(name) {
   if (name === 'problems') loadProblems()
   if (name === 'report' && !reportData.value) loadReport()
+  if (name === 'templates') loadTemplateRules()
 }
 
 function refreshAll() {
@@ -463,6 +750,7 @@ async function submitCommit() {
     ElMessage.success(
       `导入完成：成功 ${result.imported} 行，跳过 ${result.skipped} 行，失败 ${result.failed} 行`
     )
+    rememberTargetModule(current.value.module)
     commitVisible.value = false
     await loadDetail(current.value.id)
     loadTasks(true)
@@ -549,26 +837,64 @@ function changePage(value) {
   loadTasks()
 }
 
-onMounted(() => {
-  loadStatus()
+async function initializeImport() {
+  refreshPrefs()
+  await loadStatus()
+  applyInitialContext()
   loadTasks()
-})
+}
 
-onBeforeUnmount(stopPolling)
+onMounted(initializeImport)
+
+watch(
+  () => username.value,
+  () => {
+    refreshPrefs()
+    if (statusReady.value) applyInitialContext()
+  },
+)
+
+onBeforeUnmount(() => {
+  stopPolling()
+  releaseOriginalUrl()
+})
 </script>
 
 <template>
-  <div class="page">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">智能文档导入</h1>
+  <div class="page" :class="{ 'is-embedded': embedded }">
+    <div class="page-header" :class="{ 'embedded-header': embedded }">
+      <div class="header-heading">
+        <h1 class="page-title">
+          <el-icon v-if="embedded" class="embedded-title-icon"><DocumentAdd /></el-icon>
+          智能文档导入
+        </h1>
         <p class="page-subtitle">
           上传客户清单、商品资料、库存盘点、采购/销售单据，自动识别业务类型与字段，预览确认后再写入 ERP
         </p>
+        <div
+          v-if="embedded && (contextInfo.center || contextInfo.recordNo || contextInfo.label)"
+          class="embedded-context"
+          data-testid="document-import-embedded-context"
+        >
+          <el-tag v-if="contextInfo.center" size="small" effect="plain" type="primary">{{ contextInfo.center }}</el-tag>
+          <span v-if="contextInfo.recordNo">当前单据：{{ contextInfo.recordNo }}</span>
+          <span v-else-if="contextInfo.label">{{ contextInfo.label }}</span>
+        </div>
       </div>
       <div class="header-actions">
         <el-button :loading="loadingTasks" @click="refreshAll">
           <el-icon><Refresh /></el-icon>&nbsp;刷新
+        </el-button>
+        <el-button
+          v-if="embedded"
+          circle
+          text
+          aria-label="关闭智能文档导入"
+          title="关闭"
+          data-testid="global-doc-import-close"
+          @click="emit('close')"
+        >
+          <el-icon><Close /></el-icon>
         </el-button>
       </div>
     </div>
@@ -590,6 +916,15 @@ onBeforeUnmount(stopPolling)
       class="notice"
       title="旧版 .doc 需要 LibreOffice 才能解析"
       description="请优先另存为 .docx 后上传；或在服务器安装 LibreOffice 并配置 DOC_CONVERTER。"
+    />
+    <el-alert
+      v-if="contextNotice"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="notice"
+      :title="contextNotice"
+      data-testid="document-import-context-notice"
     />
 
     <div class="stat-strip">
@@ -629,6 +964,114 @@ onBeforeUnmount(stopPolling)
         <el-tag size="small" effect="plain" type="success">解析与识别在后台执行</el-tag>
       </div>
 
+      <div
+        v-if="contextInfo.center || contextInfo.source"
+        class="context-banner"
+        data-testid="document-import-context-banner"
+      >
+        <div class="context-banner-main">
+          <el-icon><Connection /></el-icon>
+          <span>
+            入口：<b>{{ contextInfo.center || contextInfo.label || '智能文档导入' }}</b>
+            <template v-if="contextInfo.recordNo"> · 当前单据 <b>{{ contextInfo.recordNo }}</b></template>
+            <template v-if="requestedModuleMeta"> · {{ requestedModuleMeta.label }}</template>
+          </span>
+          <el-tag
+            v-if="requestedModuleMeta && targetModule === contextInfo.module"
+            size="small"
+            type="success"
+            effect="plain"
+            data-testid="document-import-context-preselected"
+          >已按入口预选</el-tag>
+          <el-tag
+            v-else-if="contextInfo.module && targetModule !== contextInfo.module"
+            size="small"
+            type="info"
+            effect="plain"
+          >未预选</el-tag>
+        </div>
+        <div class="context-banner-actions">
+          <el-button
+            v-if="requestedModuleMeta && targetModule !== contextInfo.module"
+            size="small"
+            text
+            type="primary"
+            data-testid="document-import-apply-context"
+            @click="pickTemplate(contextInfo.module)"
+          >使用入口类型</el-button>
+          <el-button
+            v-if="filters.module"
+            size="small"
+            text
+            data-testid="document-import-show-all-history"
+            @click="showAllHistory"
+          >查看全部历史</el-button>
+        </div>
+        <div
+          v-for="note in contextNotes"
+          :key="note.key"
+          class="context-note"
+          data-testid="document-import-context-note"
+        >{{ note.text }}</div>
+      </div>
+
+      <div class="target-row">
+        <span class="target-label">目标业务类型</span>
+        <el-select
+          v-model="targetModule"
+          clearable
+          filterable
+          placeholder="自动识别（规则 / AI）"
+          class="target-select"
+          data-testid="document-import-target-module"
+        >
+          <el-option v-for="item in selectableModules" :key="item.key" :label="item.label" :value="item.key" />
+        </el-select>
+        <span class="muted target-hint">
+          <template v-if="targetModule">
+            按「{{ targetMeta?.label || targetModule }}」映射；识别、校验与人工确认仍会执行，可随时修改
+          </template>
+          <template v-else>自动识别业务类型；仅列出当前账号有权限且后端 registry 支持的模块</template>
+        </span>
+        <el-button
+          v-if="targetModule"
+          size="small"
+          text
+          data-testid="document-import-favorite-toggle"
+          @click="toggleFavorite"
+        >
+          <el-icon><StarFilled v-if="isFavorite" /><Star v-else /></el-icon>&nbsp;{{ isFavorite ? '取消收藏' : '收藏常用' }}
+        </el-button>
+      </div>
+      <div
+        v-if="favoriteModules.length || recentModules.length"
+        class="template-row"
+        data-testid="document-import-template-row"
+      >
+        <span class="muted">常用模板：</span>
+        <el-tag
+          v-for="item in favoriteModules"
+          :key="`fav-${item.key}`"
+          class="template-chip"
+          :effect="targetModule === item.key ? 'dark' : 'plain'"
+          data-testid="document-import-template-chip"
+          @click="pickTemplate(item.key)"
+        >★ {{ item.label }}</el-tag>
+        <template v-if="recentModules.length">
+          <span class="muted template-recent-label">最近使用：</span>
+          <el-tag
+            v-for="item in recentModules"
+            :key="`recent-${item.key}`"
+            class="template-chip"
+            type="info"
+            :effect="targetModule === item.key ? 'dark' : 'plain'"
+            data-testid="document-import-template-chip"
+            @click="pickTemplate(item.key)"
+          >{{ item.label }}</el-tag>
+        </template>
+        <span class="muted">（仅本机偏好，导入仍须识别与人工确认）</span>
+      </div>
+
       <el-upload
         ref="uploadRef"
         v-model:file-list="fileList"
@@ -637,7 +1080,7 @@ onBeforeUnmount(stopPolling)
         :auto-upload="false"
         :on-change="onFileChange"
         :on-remove="onFileRemove"
-        accept=".docx,.doc,.xlsx,.xls,.csv"
+        :accept="acceptTypes"
         class="uploader"
       >
         <el-icon class="upload-icon"><UploadFilled /></el-icon>
@@ -648,6 +1091,23 @@ onBeforeUnmount(stopPolling)
           </div>
         </template>
       </el-upload>
+
+      <el-progress
+        v-if="uploading"
+        :percentage="uploadPercent"
+        :stroke-width="6"
+        class="upload-progress"
+        data-testid="document-import-upload-progress"
+      />
+      <el-alert
+        v-if="uploadError"
+        type="error"
+        show-icon
+        :closable="false"
+        class="notice upload-error"
+        :title="uploadError"
+        data-testid="document-import-upload-error"
+      />
 
       <div class="upload-actions">
         <el-button
@@ -798,14 +1258,17 @@ onBeforeUnmount(stopPolling)
           <div class="toolbar-left">
             <el-select v-model="reclassifyModule" placeholder="指定业务模块" class="module-select" filterable>
               <el-option
-                v-for="item in moduleOptions"
+                v-for="item in selectableModules"
                 :key="item.key"
-                :label="`${item.label}${item.supported ? '' : '（暂不支持导入）'}`"
+                :label="item.label"
                 :value="item.key"
               />
             </el-select>
             <el-button size="small" @click="saveReclassify">重新识别</el-button>
             <el-button size="small" :loading="remapping" @click="validateAgain">重新校验</el-button>
+            <el-button size="small" :loading="originalLoading" data-testid="document-import-open-original" @click="openOriginal">
+              原文件
+            </el-button>
           </div>
           <div class="toolbar-right">
             <el-button
@@ -819,6 +1282,7 @@ onBeforeUnmount(stopPolling)
               v-if="current.failed_count > 0 || current.status === 'FAILED'"
               v-perm="'document:import'"
               size="small"
+              :disabled="!currentModuleAllowed"
               @click="retryTask"
             >重试失败行</el-button>
             <el-button
@@ -827,6 +1291,7 @@ onBeforeUnmount(stopPolling)
               size="small"
               type="danger"
               plain
+              :disabled="!currentModuleAllowed"
               @click="undoTask"
             >撤销导入</el-button>
             <el-button
@@ -839,6 +1304,16 @@ onBeforeUnmount(stopPolling)
             <el-button size="small" text @click="downloadReport">下载报告</el-button>
           </div>
         </div>
+        <el-alert
+          v-if="current.module && !currentModuleAllowed"
+          type="warning"
+          show-icon
+          :closable="false"
+          class="notice"
+          data-testid="document-import-module-unavailable"
+          :title="currentModule?.supported ? '当前账号无该业务类型的导入权限，不能提交、重试或撤销' : '该业务类型暂不支持直接导入'"
+          :description="currentModule?.supported ? `需要权限：${currentModule?.permission || '—'}` : currentModule?.reason || ''"
+        />
 
         <el-tabs v-model="activeTab" @tab-change="onTabChange">
           <el-tab-pane label="预览数据" name="preview">
@@ -875,6 +1350,15 @@ onBeforeUnmount(stopPolling)
             >
               <el-table-column prop="row_no" label="行" width="56" fixed />
               <el-table-column prop="source_location" label="来源" width="130" show-overflow-tooltip />
+              <el-table-column label="匹配" width="150">
+                <template #default="{ row }">
+                  <div v-for="item in matchTags(row)" :key="item.key" class="match-line" :title="item.detail">
+                    <el-tag size="small" :type="item.type" effect="plain">{{ item.text }}</el-tag>
+                    <span v-if="item.name" class="match-name">{{ item.name }}</span>
+                  </div>
+                  <span v-if="!matchTags(row).length" class="muted">—</span>
+                </template>
+              </el-table-column>
               <el-table-column
                 v-for="column in previewColumns"
                 :key="column.prop"
@@ -954,6 +1438,19 @@ onBeforeUnmount(stopPolling)
               :closable="false"
               class="notice"
               description="只有映射到 ERP 真实字段的列才会导入；手动修改后点「保存映射」会立即重新校验。"
+            />
+            <el-alert
+              v-if="unmappedColumns.length || lowConfidenceColumns.length"
+              type="warning"
+              show-icon
+              :closable="false"
+              class="notice"
+              data-testid="document-import-mapping-warning"
+              :title="`有 ${unmappedColumns.length} 列未映射、${lowConfidenceColumns.length} 列低置信度，请人工确认`"
+              :description="[
+                unmappedColumns.length ? `未映射：${unmappedColumns.join('；')}` : '',
+                lowConfidenceColumns.length ? `低置信度：${lowConfidenceColumns.join('；')}` : '',
+              ].filter(Boolean).join(' ｜ ').slice(0, 500)"
             />
             <div v-if="!mappingEntries.length" class="empty">当前任务还没有字段映射结果</div>
             <div v-for="entry in mappingEntries" :key="entry.source" class="mapping-block">
@@ -1098,9 +1595,85 @@ onBeforeUnmount(stopPolling)
               </div>
             </div>
           </el-tab-pane>
+
+          <el-tab-pane label="映射模板" name="templates">
+            <el-alert
+              type="info"
+              show-icon
+              :closable="false"
+              class="notice"
+              title="服务端已学习的字段映射规则（公共模板）"
+              description="后端在识别与导入时自动复用这些已确认规则；模板只提供列名映射，不会跳过校验、预览与人工确认。"
+            />
+            <div class="report-actions">
+              <el-button :loading="templateLoading" data-testid="document-import-refresh-templates" @click="loadTemplateRules(true)">
+                刷新模板
+              </el-button>
+            </div>
+            <el-table
+              :data="templateRules"
+              v-loading="templateLoading"
+              size="small"
+              border
+              empty-text="该业务类型还没有已学习的映射规则；首次确认导入后会由后端自动沉淀"
+              data-testid="document-import-template-table"
+            >
+              <el-table-column prop="source_key" label="原始列名 / 表头" min-width="180" show-overflow-tooltip />
+              <el-table-column prop="target_label" label="ERP 字段" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="success_count" label="成功次数" width="90" align="right" />
+              <el-table-column prop="fail_count" label="失败次数" width="90" align="right" />
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.verified ? 'success' : 'info'" effect="plain">
+                    {{ row.verified ? '已验证' : '待验证' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="last_used_at" label="最近使用" width="170">
+                <template #default="{ row }"><span class="muted">{{ timeText(row.last_used_at) }}</span></template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
         </el-tabs>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="originalDialog"
+      title="原始文件"
+      width="760px"
+      data-testid="document-import-original-dialog"
+      @closed="releaseOriginalUrl"
+    >
+      <div v-if="current" class="original-head">
+        <b>{{ current.filename }}</b>
+        <span class="muted">{{ fileSize(current.file_size) }} · SHA256 {{ current.file_sha256 }}</span>
+      </div>
+      <div class="original-actions">
+        <a
+          v-if="originalUrl"
+          :href="originalUrl"
+          :download="current?.filename"
+          class="el-button el-button--primary is-plain"
+          data-testid="document-import-original-download"
+        >下载原文件</a>
+        <a
+          v-if="originalUrl"
+          :href="originalUrl"
+          target="_blank"
+          rel="noopener"
+          class="el-button"
+        >在新标签页打开</a>
+      </div>
+      <pre
+        v-if="originalCsvPreview"
+        class="original-preview"
+        data-testid="document-import-original-csv"
+      >{{ originalCsvPreview }}</pre>
+      <div v-else class="muted original-hint">
+        原始文件按上传时的内容保存在服务端，仅任务所有者与管理员可查看；非 CSV 文件请下载后用 Office 打开查看。
+      </div>
+    </el-dialog>
 
     <el-dialog v-model="editVisible" title="修改导入行" width="560px">
       <el-form label-width="120px" class="edit-form">
@@ -1480,9 +2053,181 @@ onBeforeUnmount(stopPolling)
   color: var(--text-muted);
 }
 
+/* 全局抽屉 / 业务上下文嵌入模式 */
+.page.is-embedded {
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px 22px 28px;
+  box-sizing: border-box;
+}
+
+.embedded-header {
+  align-items: center;
+}
+
+.embedded-title-icon {
+  font-size: 22px;
+  color: var(--erp-primary, var(--brand));
+  vertical-align: -4px;
+  margin-right: 2px;
+}
+
+.embedded-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.context-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--erp-primary-soft, #eef2ff);
+  border: 1px solid var(--erp-primary-border, #c7d2fe);
+  border-radius: 8px;
+}
+
+.context-banner-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.context-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.context-note {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.target-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+
+.target-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.target-select {
+  width: 220px;
+}
+
+.target-hint {
+  flex: 1;
+  min-width: 200px;
+}
+
+.template-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--erp-bg-subtle, #f8fafc);
+}
+
+.template-chip {
+  cursor: pointer;
+  user-select: none;
+}
+
+.template-recent-label {
+  margin-left: 6px;
+}
+
+.upload-progress {
+  margin-top: 10px;
+}
+
+.upload-error {
+  margin-top: 10px;
+  margin-bottom: 0;
+}
+
+.match-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  line-height: 1.5;
+}
+
+.match-name {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.original-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.original-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.original-actions a {
+  text-decoration: none;
+}
+
+.original-preview {
+  max-height: 380px;
+  overflow: auto;
+  padding: 10px 12px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--erp-bg-subtle, #f8fafc);
+  border: 1px solid var(--border-light, #e5e7eb);
+  border-radius: 8px;
+}
+
+.original-hint {
+  line-height: 1.7;
+}
+
 @media (max-width: 1100px) {
   .stat-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page.is-embedded {
+    padding: 12px 12px 22px;
   }
 }
 </style>

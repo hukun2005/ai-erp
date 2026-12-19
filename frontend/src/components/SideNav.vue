@@ -126,6 +126,7 @@ function clearKeyword() {
         <div v-for="item in favoriteItems" :key="`fav-${item.name}`" class="nav-row">
           <router-link
             :to="item.path"
+            :data-page="item.name"
             class="nav-item recent-item"
             :class="{ active: item.path === activePath }"
             :title="item.desc"
@@ -150,6 +151,7 @@ function clearKeyword() {
           v-for="item in recentItems"
           :key="`recent-${item.name}`"
           :to="item.path"
+          :data-page="item.name"
           class="nav-item recent-item"
           :class="{ active: item.path === activePath }"
         >
@@ -174,6 +176,7 @@ function clearKeyword() {
           <div v-for="item in group.items" :key="item.name" class="nav-row">
             <router-link
               :to="item.path"
+              :data-page="item.name"
               class="nav-item"
               :class="{ active: item.path === activePath }"
               :title="collapsed ? `${item.title} · ${item.desc}` : item.desc"

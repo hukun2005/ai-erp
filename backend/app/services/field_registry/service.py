@@ -23,8 +23,11 @@ from ...models import (
 )
 from ...permissions import (
     can_manage_view_config,
+    effective_role_keys,
     has_permission,
     sensitive_baseline_ok,
+    sensitive_baseline_ok_for_user,
+    user_has_permission,
 )
 from . import catalog
 
@@ -281,7 +284,23 @@ def definitions(
 
 
 def permission_rows(db: Session, tenant_id: str) -> Dict[tuple, dict]:
-    key = ("perms", tenant_id, catalog.field_catalog_version())
+    # 权限行签名为变化检测键：其它进程/管理员修改字段权限后缓存立即失效，
+    # 不再依赖 30 秒 TTL 才能生效。
+    count, max_id, latest = db.execute(
+        select(
+            func.count(BusinessFieldPermission.id),
+            func.max(BusinessFieldPermission.id),
+            func.max(BusinessFieldPermission.updated_at),
+        ).where(BusinessFieldPermission.tenant_id == tenant_id)
+    ).one()
+    key = (
+        "perms",
+        tenant_id,
+        catalog.field_catalog_version(),
+        int(count or 0),
+        int(max_id or 0),
+        latest.isoformat() if latest else None,
+    )
     cached = _cache_get(_PERM_CACHE, key)
     if cached is not None:
         return cached
@@ -316,7 +335,13 @@ def _find_row(rows: Dict[tuple, dict], module_key: str, field_key: str, subject_
 
 
 def caps_for(user: User, field: dict, rows: Dict[tuple, dict]) -> dict:
-    """计算当前用户对某字段的六维权限；敏感字段先过系统基线，失败关闭。"""
+    """计算当前用户对某字段的六维权限；敏感字段先过系统基线，失败关闭。
+
+    - 敏感字段基线按「最终有效权限」判定（用户级 deny / 多角色授权同样生效）；
+    - 多角色：逐角色用各自字段配置收紧后取并集（与角色权限并集一致）；
+    - 用户级字段配置再在此基础上收紧（只能收紧，不能放宽）；
+    - 任一角色或用户级配置 locked 时该字段保持锁定。
+    """
     caps = {
         "view": bool(field.get("listable") or field.get("detailable") or field.get("printable")),
         "print": bool(field.get("printable")),
@@ -327,22 +352,34 @@ def caps_for(user: User, field: dict, rows: Dict[tuple, dict]) -> dict:
         "locked": False,
     }
 
-    if field.get("sensitive") and not sensitive_baseline_ok(
-        user.role, field.get("sensitive_group", "")
+    if field.get("sensitive") and not sensitive_baseline_ok_for_user(
+        user, field.get("sensitive_group", "")
     ):
         closed = {name: False for name in CAP_KEYS}
         closed["locked"] = False
         return closed
 
-    role_row = _find_row(rows, field["module_key"], field["field_key"], "role", user.role)
-    user_row = _find_row(rows, field["module_key"], field["field_key"], "user", user.username)
-    for row in (role_row, user_row):
-        if not row:
-            continue
+    role_keys = effective_role_keys(user)
+    merged = {name: False for name in CAP_KEYS}
+    locked = False
+    for role_key in role_keys:
+        role_row = _find_row(rows, field["module_key"], field["field_key"], "role", role_key)
+        role_caps = dict(caps)
+        if role_row is not None:
+            for name in CAP_KEYS:
+                role_caps[name] = role_caps[name] and bool(role_row[CAP_COLUMNS[name]])
+            locked = locked or bool(role_row["locked"])
         for name in CAP_KEYS:
-            caps[name] = caps[name] and bool(row[CAP_COLUMNS[name]])
-        caps["locked"] = caps["locked"] or bool(row["locked"])
-    return caps
+            merged[name] = merged[name] or role_caps[name]
+    if not role_keys:
+        merged = dict(caps)
+    user_row = _find_row(rows, field["module_key"], field["field_key"], "user", user.username)
+    if user_row is not None:
+        for name in CAP_KEYS:
+            merged[name] = merged[name] and bool(user_row[CAP_COLUMNS[name]])
+        locked = locked or bool(user_row["locked"])
+    merged["locked"] = locked
+    return merged
 
 
 ALIAS_LEVELS = ("enterprise", "department", "position", "personal")
@@ -398,6 +435,7 @@ def user_fields(
     capability: str = "view",
 ) -> List[dict]:
     """当前用户在某模块下可见（且具备指定能力）的字段。"""
+    _ensure_effective_context(db, user)
     rows = permission_rows(db, tenant_of(user))
     aliases = alias_map(db, user, module_key)
     result = []
@@ -422,6 +460,18 @@ def user_fields(
             }
         )
     return result
+
+
+def _ensure_effective_context(db: Session, user: User) -> None:
+    """按需把最终有效权限/角色快照挂到用户对象，兼容未经 get_current_user 的直接调用。"""
+    if getattr(user, "_effective_permissions", None) is not None:
+        return
+    try:
+        from .. import access_control
+
+        access_control.attach_effective_context(db, user)
+    except Exception:  # noqa: BLE001 上下文解析失败时保留按主角色判定的旧行为
+        pass
 
 
 def pending_fields(
@@ -473,19 +523,21 @@ def set_alias(db: Session, user: User, payload: dict) -> dict:
     if level_type == "personal":
         level_key = user.username
     elif level_type == "enterprise":
-        if not has_permission(user.role, "field:permission:manage") and not has_permission(
-            user.role, "user:manage"
+        if not user_has_permission(user, "field:permission:manage") and not user_has_permission(
+            user, "user:manage"
         ):
             raise PermissionError("只有企业管理员可以维护企业级字段名称")
         level_key = ""
     else:
-        if not can_manage_view_config(user.role) and not has_permission(user.role, "user:manage"):
+        if not user_has_permission(user, "view:config:manage") and not user_has_permission(
+            user, "user:manage"
+        ):
             raise PermissionError("当前角色不能维护部门/岗位字段名称")
         if not level_key:
             level_key = (user.department if level_type == "department" else user.position) or ""
         if not level_key:
             raise ValueError("请填写部门或岗位名称")
-        if not has_permission(user.role, "user:manage"):
+        if not user_has_permission(user, "user:manage"):
             own = user.department if level_type == "department" else user.position
             if own != level_key:
                 raise PermissionError("只能维护自己所属部门/岗位的字段名称")
@@ -535,7 +587,7 @@ def module_access(user: User, module_key: str) -> bool:
     module = catalog.module_of(module_key)
     if not module:
         return False
-    return has_permission(user.role, module["permission"])
+    return user_has_permission(user, module["permission"])
 
 
 def narrow_record(
@@ -575,8 +627,9 @@ def narrow_record(
 
 def modules_for_user(db: Session, user: User) -> List[dict]:
     result = []
+    _ensure_effective_context(db, user)
     for module in catalog.MODULES:
-        if not has_permission(user.role, module["permission"]):
+        if not user_has_permission(user, module["permission"]):
             continue
         fields = user_fields(db, user, module["key"])
         if not fields:

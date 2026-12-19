@@ -18,7 +18,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import nav
-from ..models import PermissionChangeLog, RoleTemplate, User, UserPermissionGrant, UserRoleBinding
+from ..models import (
+    DataScopeRule,
+    PermissionChangeLog,
+    RoleTemplate,
+    User,
+    UserPermissionGrant,
+    UserRoleBinding,
+)
 from ..permissions import (
     ALL_PERMISSIONS,
     ROLE_DEFINITIONS,
@@ -27,6 +34,16 @@ from ..permissions import (
 )
 
 SYSTEM_ADMIN_ROLE = "admin"
+
+# 数据范围资源；与 permissions/scoping 的角色默认范围共同构成「最终有效数据范围」。
+SCOPE_RESOURCES = ("sales", "purchase", "inventory", "customer", "supplier", "bom")
+# 新纳入数据范围的资源默认仍为全部可见，只有管理员显式配置后才收紧，
+# 避免给既有角色（销售/生产等已有 bom:view）带来不可见回归。
+RESOURCE_DEFAULT_SCOPE = {"bom": "all"}
+SCOPE_TYPES = ("all", "own", "department", "warehouse", "customer", "supplier")
+# 多角色且多个角色都配置了显式规则时，取最宽松的一条（与角色权限并集保持一致）；
+# all 最宽，own 最窄，部门/指定对象介于两者之间。
+_SCOPE_RANK = {"all": 0, "department": 1, "warehouse": 2, "customer": 2, "supplier": 2, "own": 3}
 
 # 15 类初始角色模板；只是初始配置，企业管理员可以继续修改或新增自定义角色
 DEFAULT_ROLE_TEMPLATES: Dict[str, dict] = {
@@ -334,23 +351,41 @@ def _active_grants(db: Session, user_id: int) -> List[UserPermissionGrant]:
 
 
 def effective_permissions(db: Session, user: User) -> List[str]:
-    """角色权限并集 + 用户级 allow − 用户级 deny；deny 永远优先。"""
+    """最终有效权限：多角色权限并集 + 用户级 allow − 用户级 deny。
+
+    - deny 永远优先：即使账号拥有通配权限（admin/owner），用户级 deny 也会收回对应权限；
+    - 通配角色在没有任何 deny 时返回 ``["*"]``（兼容既有调用方），
+      存在 deny 时枚举为「全部已知权限 − deny」，避免 ``"*"`` 绕过用户级限制；
+    - effect 只认 ``allow`` / ``deny``，其他脏值按 deny 处理（失败关闭）；
+    - 每次调用直读数据库并过滤过期授权，授权到期后下一次请求立即失效。
+    """
     perms: set[str] = set()
+    wildcard = False
     for key in role_keys_for_user(db, user):
         role_perms = role_permissions(db, key)
         if "*" in role_perms:
-            return ["*"]
-        perms.update(role_perms)
+            wildcard = True
+            continue
+        perms.update(p for p in role_perms if p)
     allow: set[str] = set()
     deny: set[str] = set()
     for grant in _active_grants(db, user.id):
-        if grant.effect == "deny":
-            deny.add(grant.permission)
+        permission = (grant.permission or "").strip()
+        if not permission:
+            continue
+        if grant.effect == "allow":
+            allow.add(permission)
         else:
-            allow.add(grant.permission)
+            deny.add(permission)
+    if "*" in allow:
+        wildcard = True
     if "*" in deny:
         return []
-    return sorted((perms | allow) - deny)
+    if wildcard:
+        if not deny:
+            return ["*"]
+        return sorted(set(ALL_PERMISSIONS) - deny)
+    return sorted((perms | {p for p in allow if p != "*"}) - deny)
 
 
 def has_permission(db: Session, user: User, permission: str) -> bool:
@@ -359,9 +394,111 @@ def has_permission(db: Session, user: User, permission: str) -> bool:
 
 
 def effective_data_scope(db: Session, user: User) -> str:
-    scopes = [role_scope(db, key) for key in role_keys_for_user(db, user)]
-    return "all" if "all" in scopes else "own"
+    """兼容旧接口的粗粒度范围：以销售资源最终范围折算为 all/own。
 
+    细粒度（部门/仓库/客户/供应商）范围请使用 ``effective_resource_scope``；
+    ``effective_data_scope`` 与 ``scoping.scope_owner`` 共用同一份解析结果，避免
+    /auth/me 声明的范围与实际 SQL 过滤不一致。
+    """
+    rule = effective_resource_scope(db, user, "sales")
+    return "all" if rule.get("scope_type") == "all" else "own"
+
+
+def _parse_ids(raw: str) -> List[int]:
+    result: List[int] = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            value = int(part)
+        except ValueError:
+            continue
+        if value > 0 and value not in result:
+            result.append(value)
+    return result
+
+
+def _scope_row(db: Session, user: User, subject_type: str, subject: str, resource: str):
+    return db.scalar(
+        select(DataScopeRule)
+        .where(DataScopeRule.tenant_id == (user.tenant_id or "default"))
+        .where(DataScopeRule.subject_type == subject_type)
+        .where(DataScopeRule.subject == subject)
+        .where(DataScopeRule.resource == resource)
+    )
+
+
+def _scope_payload(row: DataScopeRule, source: str) -> dict:
+    scope_type = (row.scope_type or "").strip()
+    if scope_type not in SCOPE_TYPES:
+        # 脏配置失败关闭：按本人负责处理，不能落回 all
+        scope_type = "own"
+    return {
+        "scope_type": scope_type,
+        "warehouse_ids": _parse_ids(row.warehouse_ids),
+        "customer_ids": _parse_ids(row.customer_ids),
+        "supplier_ids": _parse_ids(row.supplier_ids),
+        "source": source,
+        "subject": row.subject,
+    }
+
+
+def effective_resource_scope(db: Session, user: User, resource: str) -> dict:
+    """某资源上的最终有效数据范围（唯一权威实现）。
+
+    优先级：用户级规则（显式配置覆盖） > 角色级规则（多角色取最宽松） >
+    角色模板 data_scope 默认值（任一角色 all 即 all）；``bom`` 未显式配置时默认 all。
+    """
+    user_row = _scope_row(db, user, "user", user.username, resource)
+    if user_row is not None:
+        return _scope_payload(user_row, "user")
+    keys = role_keys_for_user(db, user)
+    role_rows = []
+    for key in keys:
+        row = _scope_row(db, user, "role", key, resource)
+        if row is not None:
+            role_rows.append(row)
+    if role_rows:
+        best = min(
+            role_rows,
+            key=lambda row: _SCOPE_RANK.get((row.scope_type or "").strip(), 99),
+        )
+        return _scope_payload(best, "role")
+    default = RESOURCE_DEFAULT_SCOPE.get(resource)
+    if default is None:
+        scopes = [role_scope(db, key) for key in keys]
+        default = "all" if "all" in scopes else "own"
+    return {
+        "scope_type": default,
+        "warehouse_ids": [],
+        "customer_ids": [],
+        "supplier_ids": [],
+        "source": "default",
+        "subject": user.role,
+    }
+
+
+def attach_effective_context(db: Session, user: User) -> None:
+    """把当前请求的最终有效权限/范围挂到 User 实例上（非持久化属性）。
+
+    ``get_current_user`` 每次请求调用，供历史 ``user_has_permission(user, ...)``、
+    ``scoping.scope_owner(user)``、字段权限基线等内联判断复用，保证与
+    ``require_perm`` 的数据库判定一致（多角色 + 用户级授权/回收 + 模板）。
+    """
+    keys = role_keys_for_user(db, user)
+    perms = effective_permissions(db, user)
+    user._effective_role_keys = keys
+    user._effective_permissions = perms
+    user._effective_data_scope = effective_data_scope(db, user)
+
+
+def next_grant_expiry(db: Session, user_id: int) -> Optional[datetime]:
+    """当前仍生效的临时授权中最近的一个到期时间；前端据此安排权限刷新。"""
+    now = datetime.now()
+    rows = db.scalars(select(UserPermissionGrant).where(UserPermissionGrant.user_id == user_id)).all()
+    pending = [row.expires_at for row in rows if row.expires_at is not None and row.expires_at > now]
+    return min(pending) if pending else None
 
 def menu_for_user(db: Session, user: User) -> List[dict]:
     perms = effective_permissions(db, user)

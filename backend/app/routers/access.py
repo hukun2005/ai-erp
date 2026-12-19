@@ -82,6 +82,16 @@ def _log(db: Session, user: User, action: str, resource: str, detail: str, reque
     )
 
 
+def _invalidate_field_cache() -> None:
+    """权限/角色变更后清理字段权限进程缓存，保证 narrow_record 立即按新权限裁剪。"""
+    try:
+        from ..services.field_registry import service as field_service
+
+        field_service.invalidate_cache()
+    except Exception:  # noqa: BLE001 缓存清理失败不阻断授权主流程
+        pass
+
+
 @router.get("/catalog", summary="标签权限树与操作权限目录")
 def catalog():
     groups = nav.catalog()
@@ -138,6 +148,7 @@ def create_role(
     )
     db.commit()
     db.refresh(row)
+    _invalidate_field_cache()
     _log(db, current, "新建角色", f"角色 {row.name}", f"权限 {len(permissions)} 项", request)
     return access_control.role_payload(db, row)
 
@@ -169,6 +180,9 @@ def update_role(
         row.color = payload.color
     if payload.permissions is not None:
         permissions = access_control.validate_permissions(payload.permissions)
+        # 与新建角色一致：通配权限只能属于系统管理员角色，不能通过编辑赋给其它角色
+        if "*" in permissions and row.role_key != "admin":
+            raise HTTPException(status_code=400, detail="仅系统管理员角色可以使用全部权限")
         row.permissions = ["*"] if row.role_key == "admin" else permissions
     if payload.data_scope is not None:
         row.data_scope = _validate_scope(payload.data_scope)
@@ -185,6 +199,7 @@ def update_role(
     )
     db.commit()
     db.refresh(row)
+    _invalidate_field_cache()
     _log(
         db,
         current,
@@ -217,6 +232,7 @@ def delete_role(
     db.delete(row)
     access_control.log_change(db, current.username, "role", role_key, "删除自定义角色")
     db.commit()
+    _invalidate_field_cache()
     _log(db, current, "删除角色", f"角色 {row.name}", "自定义角色已删除", request)
     return {"ok": True}
 
@@ -238,6 +254,71 @@ def user_access(
     return data
 
 
+@router.get("/users/{user_id}/preview", summary="预览指定账号的最终有效权限与菜单（只读）")
+def preview_user_access(
+    user_id: int,
+    db: Session = Depends(get_db),
+):
+    """管理员查看指定账号「如果以该身份请求」会得到的有效权限与菜单。
+
+    只读取并返回计算结果：不签发令牌、不改变当前登录身份、不绕过任何真实权限校验；
+    真正的接口访问仍由该账号自己的凭证按同一套 access_control 规则判定。
+    """
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    access_control.ensure_templates(db)
+    snapshot = access_control.access_snapshot(db, user)
+    perms = set(snapshot["permissions"])
+
+    def allowed(permission: str) -> bool:
+        return "*" in perms or permission in perms
+
+    pages = []
+    for group in snapshot["menu"]:
+        for page in group["pages"]:
+            allowed_actions = [
+                action for action in page.get("actions", []) if allowed(action["permission"])
+            ]
+            pages.append(
+                {
+                    "name": page["name"],
+                    "title": page["title"],
+                    "group": group["name"],
+                    "perm": page.get("perm", ""),
+                    "perms_any": page.get("perms_any", []),
+                    "allowed_actions": allowed_actions,
+                }
+            )
+    grants = snapshot["grants"]
+    expiry = access_control.next_grant_expiry(db, user.id)
+    return {
+        "preview": True,
+        "readonly": True,
+        "impersonation": False,
+        "generated_at": datetime.now().isoformat(),
+        "user_id": user.id,
+        "username": user.username,
+        "full_name": user.full_name,
+        "is_active": bool(user.is_active),
+        "role_keys": snapshot["role_keys"],
+        "primary_role": snapshot["primary_role"],
+        "permissions": snapshot["permissions"],
+        "data_scope": snapshot["data_scope"],
+        "perm_version": snapshot["perm_version"],
+        "menu": snapshot["menu"],
+        "pages": pages,
+        "page_count": len(pages),
+        "group_count": len(snapshot["menu"]),
+        "grants": grants,
+        "denied_permissions": [
+            row["permission"] for row in grants if row["effect"] == "deny" and not row["expired"]
+        ],
+        "expired_grants": [row for row in grants if row.get("expired")],
+        "next_expiry": expiry.isoformat() if expiry else None,
+    }
+
+
 @router.put("/users/{user_id}/roles", summary="分配多角色")
 def update_user_roles(
     user_id: int,
@@ -257,6 +338,9 @@ def update_user_roles(
     before = access_control.role_keys_for_user(db, user)
     for binding in db.scalars(select(UserRoleBinding).where(UserRoleBinding.user_id == user.id)).all():
         db.delete(binding)
+    # 先落库删除旧绑定，再插入新绑定：同一事务里 SQLAlchemy 可能先 INSERT 后 DELETE，
+    # 重新分配已存在的角色时会触发 (user_id, role_key) 唯一约束。
+    db.flush()
     for key in keys:
         db.add(UserRoleBinding(user_id=user.id, role_key=key, created_by=current.username))
     access_control.bump_versions(db, [user])
@@ -265,6 +349,7 @@ def update_user_roles(
         before=",".join(before), after=",".join([user.role] + keys),
     )
     db.commit()
+    _invalidate_field_cache()
     _log(db, current, "分配多角色", f"用户 {user.username}", "角色：" + "、".join([user.role] + keys), request)
     return access_control.access_snapshot(db, user)
 
@@ -315,6 +400,7 @@ def update_user_grants(
         ),
     )
     db.commit()
+    _invalidate_field_cache()
     _log(db, current, "调整单独授权", f"用户 {user.username}", f"共 {len(checked)} 条用户级授权", request)
     return access_control.access_snapshot(db, user)
 

@@ -270,9 +270,9 @@ def _next_no(db: Session, model, prefix: str) -> str:
 
 
 def own_order_blocked(db: Session, order, user) -> bool:
-    from ..scoping import own_scope
+    from ..scoping import is_own_scope
 
-    return own_scope(user.role) and (order.created_by or "") != user.username
+    return is_own_scope(user) and (order.created_by or "") != user.username
 
 
 # ---------------- 确认 / 取消 ----------------
