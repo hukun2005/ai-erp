@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段九交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上九个连续交付切片：**阶段一：公共 EnterpriseSpreadsheetGrid + 库存调拨真实闭环；阶段二：库存盘点；阶段三：入库单；阶段四：库存调整单；阶段五：采购订单；阶段六：销售订单；阶段七：销售出库单；阶段八：销售/采购退货；阶段九：BOM 主从管理（成品/版本/子件单位用量网格、草稿 PUT、提交审核与审核通过生效）**。仓储中心四类单据、采购、销售、销售出库、两类退货与 BOM 已接入同一工作表引擎与工作空间。其余业务模块、文件导入、识别、摄像头扫码等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十个连续交付切片：**阶段一：公共 EnterpriseSpreadsheetGrid + 库存调拨；阶段二：库存盘点；阶段三：入库单；阶段四：库存调整单；阶段五：采购订单；阶段六：销售订单；阶段七：销售出库单；阶段八：销售/采购退货；阶段九：BOM 主从管理；阶段十：生产订单执行（BOM 计划预览、草稿下达、网格部分领料真实扣库存/流水、工序报工下一步）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM 与生产订单执行已接入同一工作表引擎与工作空间。其余业务模块、文件导入、识别、摄像头扫码等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段九；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -101,7 +101,7 @@ SKU-1003    A-01    1    E-01
 | 销售退货 / 采购退货 | **COMPLETED（第八阶段追加）** | 新表格工作空间：按原订单可退数量录入、草稿不影响库存/往来、确认后销售退货入库回补库存/冲减应收、采购退货出库扣减库存/冲减应付，并验证真实库存流水；见第 27 节 |
 | 采购订单 | **COMPLETED（第五阶段追加）** | 新工作空间 + 真实草稿新建/PUT 更新 + 提交审批 + 跨角色财务审批 + 确认入库库存增加；见第 24 节 |
 | BOM 工程 | **COMPLETED（第九阶段追加）** | 新表格工作空间：成品/版本/子件单位用量、草稿新建与 PUT、已审核修改后端新版本、提交审核/审批生效；见第 28 节 |
-| 生产领料 / 报工 | 未开始 | 审计完成；计划/实际口径未改 |
+| 生产领料 / 报工 | **COMPLETED（第十阶段追加）** | 新生产执行工作空间：成品/数量/仓库、BOM 计划用料预览、草稿、下达、网格部分领料真实扣库存/流水、幂等键、逐道工序报工并触发 IPQC；见第 29 节 |
 | 质量检验 | 未开始 | 审计完成；放行/处置沿用原服务 |
 | 财务明细 | 未开始 | 审计完成；未触碰记账/审批/过账 |
 
@@ -179,7 +179,8 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-outbound.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第七阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-return.spec.js` | 2/2 PASS（真实后端 + 真实浏览器，第八阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-bom.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第九阶段追加） |
-| 全量前端 E2E | 35 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `npm run test:e2e -- e2e/hybrid-production.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十阶段追加） |
+| 全量前端 E2E | 36 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -221,12 +222,15 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/return-purchase-confirmed.png`：采购退货确认扣减库存
 - `docs/qa/HYBRID_ERP/bom-pasted.png`：BOM 两行子件粘贴、自动补全、单位用量/损耗率/工序
 - `docs/qa/HYBRID_ERP/bom-approved.png`：BOM 提交审核并审核通过生效（已审核）
+- `docs/qa/HYBRID_ERP/production-planned.png`：生产订单选择成品/数量后的 BOM 计划用料预览
+- `docs/qa/HYBRID_ERP/production-issue-grid.png`：已下达生产订单的可编辑领料网格（部分领料 2/4）
+- `docs/qa/HYBRID_ERP/production-progress.png`：部分领料过账并工序报工后的生产中状态
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
 ## 17. 未完成项目
 
-- 除仓储中心四类单据（调拨、盘点、入库、库存调整）、采购订单、销售订单、销售出库、两类退货与 BOM 外的其余业务中心尚未接入新网格；没有完成生产领料/报工、质量检验、财务明细的完整闭环。
+- 除仓储中心四类单据（调拨、盘点、入库、库存调整）、采购订单、销售订单、销售出库、两类退货、BOM 与生产订单执行外的其余业务中心尚未接入新网格；没有完成质量检验、财务明细的完整闭环。
 - Excel 文件导入任务/字段映射/导出模板接入网格未完成；只有剪贴板复制粘贴与已有后端能力审计。
 - AI 照片/Excel/PDF 识别结果进入网格草稿及逐字段置信度未完成。
 - 摄像头/手机扫码、扫码时间/操作人持久化、误扫码撤销 UI 未完成。
@@ -246,6 +250,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 销售出库分批数量、确认出库/签收/超发拦截是否接受；出库审批规则开启时“确认出库被拒、需提交审批后自动出库”的流程未在本轮 E2E 覆盖。
 - 销售退货入“退货仓 RTN”、采购退货扣减默认仓库存、草稿与确认的库存/往来时点是否接受；审批规则、取消已确认退货回滚、超额/零可退明细未在本轮 E2E 覆盖。
 - BOM 子件单位用量可小数、损耗率 0–1、已审核修改自动生成新版本、审核通过使旧有效版本停用的业务口径是否接受。
+- 生产订单计划需求按 BOM 前端预览（实际下达后后端按 ceil 取整展开）、部分领料按待领上限校验、报工下一步由当前账号记录并触发 IPQC 的业务口径是否接受。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -520,6 +525,53 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 采购退货草稿的 `warehouse_id` 默认来自原后端的退货仓 RTN，但实际扣减由原 `deduct_stock` 默认仓优先跨库位执行，本轮只验证 MAIN 总库存 -1；没有改动这个既有语义。
 - 退货对具体应收/应付金额的财务影响/凭证只依赖既有后端，本轮未单独比对财务台账。
 - BOM、生产、质量、财务、Excel 文件导入导出、AI 识别置信度进网格、摄像头/移动扫码、虚拟滚动、草稿并发版本令牌仍未完成。
+
+## 29. 第十阶段追加交付：生产订单执行（BOM 预览 / 领料 / 报工）
+
+### 29.1 范围与代码
+
+- 新增 `frontend/src/views/warehouse/ProductionEntryWorkspace.vue`；
+- 改造 `frontend/src/views/Production.vue`：保留原列表、筛选、详情抽屉、原状态/领料/报工/完工/费用/删除等全部操作；顶部“新建生产订单”和列表新增“表格执行”进入新工作空间；
+- 复用 `DocumentEntryWorkspace`、`EnterpriseSpreadsheetGrid`；调用既有 `productionApi.create/detail/changeStatus/release/issuePreview/issue/scanProcess`、`bomApi.activeFor`、`productApi.list`、`warehouseApi.options`；
+- 同时修复公共网格 `EnterpriseSpreadsheetGrid` 的列集合动态变化：`watch(columns, syncColumns)` 同步列宽。生产工作空间在同一网格上从只读 BOM 预览列切换为可编辑领料列时，原本新增列没有 colgroup 宽度会被挤出可视区域；修复后 9 列领料网格可正常横向排布/编辑。
+
+### 29.2 真实能力
+
+- 新建：成品（finished_good）下拉、生产数量（>0 整数）、入库仓库、订单备注；选择成品自动加载启用 BOM，只读网格预览计划用料（SKU/名称/单位/单位用量/损耗率/计划需求/当前库存）；计划需求=ceil(单位用量×生产数量/base_qty)，实际以下达后端为准。
+- 保存 `POST /production-orders` → 草稿（不扣库存、尚未展开材料/工序）。
+- 下达 `POST /production-orders/{id}/status {action:'release'}`：原后端校验/固化 BOM 版本与快照、按 ceil 展开 ProductionMaterial 需求、生成默认工序并返回已下达。
+- 领料网格：切换为 `productionApi.issuePreview` 实时物料行（SKU/名称/单位/需求/已领/待领/可用库存/库存状态），可编辑“本次领料数量”（≥0、≤待领，默认待领）；支持单列粘贴、错误列表定位。
+- 确认领料 `POST /production-orders/{id}/issue`：body `{items:[{product_id,quantity}], warehouse_id, idempotency_key}`；幂等键每次预览/成功后轮换；原后端按物料真实扣库存并写 `生产领料` 流水，返回后刷新详情与预览。
+- 工序报工：工具栏“报工下一步：<工序>”调用 `POST /production-orders/{id}/processes/{process_id}/scan`，由后端记录当前账号/时间，订单 released→in_progress，并触发既有 IPQC；可重复逐道报工直到完成。
+- 完工入库/费用/取消/删除仍走原生产页面既有 UI/后端，本阶段不改动；不修改任何后端库存/财务逻辑。
+
+### 29.3 E2E 证据
+
+- API 新建隔离成品 `E2E 混合生产成品` 及启用 BOM（RM-1001 单位用量 2、RM-2001 1.5，审批通过）；MAIN 仓基线 SKU 数量记录。
+- 生产中心点击“新建生产订单”，工作空间选成品，只读网格 2 行：RM-1001 计划 2、RM-2001 计划 2；数量改 2 后计划需求 4 / 3、计划总需求 7。
+- 保存 → MO 单号、草稿；API 回读 draft、product_id=新成品、quantity=2、remark 正确、materials=[]。
+- 点击“下达生产”确认：
+  - released、bom_id 正确
+  - materials required_qty `[4,3]`、issued_qty `[0,0]`
+  - process_total>0、process_done=0、首工序 pending
+  - 下达后库存数量仍等于基线（未领料）
+- 领料网格切换为 9 列编辑模式（RM-1001 本次默认 4、RM-2001 本次默认 3）。
+- 将 RM-1001 本次领料改 2（部分领料），本次领料合计 5；确认领料后：
+  - API 回读 RM-1001 issued=2/remaining=2，RM-2001 issued=3/remaining=0
+  - MAIN 仓 RM-1001 库存较基线 −2，RM-2001 较基线 −3
+  - `/api/inventory/logs` 关键字 MO：`生产领料` 2 条，变动绝对值合计 5
+- 点击“报工下一步：备料”确认：
+  - 订单状态 in_progress
+  - process_done=1，首工序 completed、operator=admin、scanned_at 有值
+- 全量前端 E2E：36 passed / 1 skipped；新增生产执行 1 条通过，全部既有 hybrid 与回归通过。
+
+### 29.4 第十阶段仍未完成
+
+- 新工作空间只覆盖：新建草稿 → 下达 → 领料 → 工序报工下一步；完工入库/取消/删除/生产费用/超领审批/费用成本结算仍走原页面，未迁入新网格。
+- 报工只实现逐道“报工下一步”，不含批量报工、不良品/返工/报废/派工高级报工模块（生产中心的高级协同另有既有页面）；领料网格未展示/编辑批次库位（原抽屉的批次详情与高级领料仍保留）。
+- 未单独 E2E 覆盖：缺料后端拒绝、幂等重复提交、无 BOM 下达失败、全部领齐后完工入库回写成本、工序全部完成、质检 IPQC 检验闭环。
+- 新生产工作空间无本地草稿恢复、无服务器草稿并发版本令牌。
+- 质量检验、财务明细、Excel 文件导入导出、AI 识别置信度进网格、摄像头/移动扫码、虚拟滚动、草稿并发版本令牌仍未完成。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 

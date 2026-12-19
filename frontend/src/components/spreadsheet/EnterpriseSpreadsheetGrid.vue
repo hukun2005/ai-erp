@@ -44,6 +44,9 @@ const syncColumns = () => {
   }
 }
 syncColumns()
+// 生产订单等工作空间会在只读 BOM 预览与可编辑领料网格之间动态切换列集合：
+// 列变化时必须同步列宽，否则新增列没有 colgroup 宽度会被挤出可视区域。
+watch(columns, () => syncColumns())
 
 const leftOffsets = computed(() => {
   const offsets = []
