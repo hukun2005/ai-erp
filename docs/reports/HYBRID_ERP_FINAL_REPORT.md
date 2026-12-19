@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十二交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十三交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上十二个连续交付切片：**阶段一：公共 EnterpriseSpreadsheetGrid + 库存调拨；阶段二：库存盘点；阶段三：入库单；阶段四：库存调整单；阶段五：采购订单；阶段六：销售订单；阶段七：销售出库单；阶段八：销售/采购退货；阶段九：BOM 主从管理；阶段十：生产订单执行；阶段十一：质量检验登记；阶段十二：财务总账手工凭证（真实科目补全、借贷分录网格、平衡校验、后端过账/作废）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记与财务总账手工凭证已接入同一工作表引擎与工作空间。其余财务明细（应收/应付/发票/银行/税务等）、文件导入、识别、摄像头扫码等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十三个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码（getUserMedia + 原生 BarcodeDetector，真实商品查询回填网格，能力不足降级提示）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证与摄像头扫码已接入工作表引擎/公共扫码组件。其余财务明细（应收/应付/发票/银行/税务等）、文件导入、AI 识别置信度等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十二；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十三；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -95,6 +95,7 @@ SKU-1003    A-01    1    E-01
 | 库存调拨（仓储中心） | **COMPLETED** | 新工作空间 + 真实闭环；见第 6、13、21 节 |
 | 库存盘点（仓储中心） | **COMPLETED（第二阶段追加）** | 新工作空间 + 真实服务器草稿编辑/差异审批/库存调整；见第 21 节 |
 | 入库单（仓储中心） | **COMPLETED（第三阶段追加）** | 新工作空间 + 供应商/仓库库位/价格/批次日期/扫码/OCR入口 + PUT 草稿 + 确认入库库存闭环；见第 22 节 |
+| 摄像头 / 移动扫码（公共 ScanInput） | **COMPLETED（第十三阶段追加）** | 新增摄像头扫码对话框：getUserMedia 后置摄像头 + 原生 BarcodeDetector；识别后查真实商品回填调拨/入库/盘点/出库扫码；不支持/权限拒绝/未匹配降级提示；见第 32 节 |
 | 库存调整（仓储中心） | **COMPLETED（第四阶段追加）** | 新工作空间 + 盘盈/盘亏/成本调整 + 本地草稿 + 只读服务器草稿 + 过账库存/成本闭环；见第 23 节 |
 | 销售订单 | **COMPLETED（第六阶段追加）** | 新工作空间 + 真实草稿新建/PUT + 优惠/税率 + 财务跨角色审批 + 完成订单；默认出库模式只确认占用、不直接扣数量；见第 25 节 |
 | 销售出库 | **COMPLETED（第七阶段追加）** | 新表格工作空间：按订单未发数量分批创建、草稿不扣库存、确认出库真实扣库存/流水、签收不重复扣库存、超发即时校验；见第 26 节 |
@@ -182,7 +183,8 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-production.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-quality.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十一阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-ledger.spec.js` | 1/1 PASS（真实后端 + 真实浏览器，第十二阶段追加） |
-| 全量前端 E2E | 38 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `npm run test:e2e -- e2e/hybrid-camera-scan.spec.js` | 1/1 PASS（真实后端 + 真实浏览器 + 假媒体流/BarcodeDetector 接口，第十三阶段追加） |
+| 全量前端 E2E | 39 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -231,6 +233,8 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/quality-inspection-submitted.png`：提交后部分合格、不合格报告 NCR 与隔离提示
 - `docs/qa/HYBRID_ERP/voucher-filled.png`：手工总账凭证借贷分录网格与借贷平衡
 - `docs/qa/HYBRID_ERP/voucher-posted.png`：后端过账 posted 后的凭证
+- `docs/qa/HYBRID_ERP/camera-scan-filled.png`：摄像头扫码识别 SKU-1001 查真实商品回填调拨网格
+- `docs/qa/HYBRID_ERP/camera-scan-fallback.png`：浏览器无 BarcodeDetector 时的能力不足降级提示
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
@@ -259,6 +263,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 生产订单计划需求按 BOM 前端预览（实际下达后后端按 ceil 取整展开）、部分领料按待领上限校验、报工下一步由当前账号记录并触发 IPQC 的业务口径是否接受。
 - 质量检验只登记整单汇总数量（不逐条标准指标），部分合格会生成 NCR 并冻结/隔离不合格数量；该口径是否接受。
 - 手工总账凭证借贷平衡、借贷分录行、保存即过账 posted、作废后不计报表的财务口径是否接受；未做审批制凭证与真实报表数值比对。
+- 摄像头扫码需手动在真实手机/笔记本上验收：HTTPS/localhost + 权限授权 + 原生 BarcodeDetector 支持；本轮 E2E 用假 canvas 媒体流和假 BarcodeDetector 验证接口接线，不是实体摄像头实拍。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -663,6 +668,43 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 未单独 E2E：pass/fail 分支、免检、重复提交被拒、抽检超到货、NCR 后续处置/关闭、hold 模式下实际冻结核对、库存隔离后的出库拦截。
 - 质量工作空间无本地草稿恢复/并发版本令牌。
 - 财务明细、Excel 文件导入导出、AI 识别置信度进网格、摄像头/移动扫码、虚拟滚动、草稿并发版本令牌仍未完成。
+
+## 32. 第十三阶段追加交付：摄像头 / 移动扫码
+
+### 32.1 范围与代码
+
+- 改造公共 `frontend/src/components/ScanInput.vue`（被调拨、盘点、入库、出库列表详情等使用）：保留扫码枪/手输回车与真实 `productApi.scan` 查询；
+- 新增摄像头按钮/对话框：`navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false})` 打开后置摄像头预览，原生 `window.BarcodeDetector` 检测常见条码/二维码；
+- 识别条码后走同一真实商品查询与 `productType` 类型校验，再 `emit('select', product)`；成功后关闭摄像头并回填当前网格；组件卸载/关闭/成功时停止媒体轨道并清理定时器；
+- 清除/错误/权限拒绝/不支持 `BarcodeDetector` 时给出明确降级提示，扫码枪与手输继续可用；无新增后端接口、未伪造扫码日志或持久化操作人。
+
+### 32.2 真实能力
+
+- 摄像头扫码按钮 aria-label/data-test `open-camera-scan`；对话框 `摄像头扫码` 含 `<video>` 预览、状态/错误提示、关闭/重试按钮。
+- 需要安全上下文与浏览器支持原生 BarcodeDetector（建议新版 Chrome/Android）；不支持时：`当前浏览器不支持原生 BarcodeDetector 摄像头扫码…`。
+- 权限/设备错误处理：NotAllowedError/SecurityError 提示允许摄像头权限；设备不可用显示原因，并保留扫码枪/手输输入。
+- 识别循环 260ms 调度，识别后调用真实 `productApi.scan`；未匹配/类型不符不会写网格并显示提示；成功后关闭摄像头停止媒体轨道。
+- 复用现有调拨、盘点、入库、出库等工作空间的扫码回填能力（摄像头只是同一个 `select` 事件的另一种输入源），库存与业务仍由原后端保存/校验。
+
+### 32.3 E2E 证据
+
+- Playwright 启动时加入假 `BarcodeDetector` 和假 `getUserMedia`（用 canvas.captureStream 生成可播放视频流，经 `navigator.mediaDevices.getUserMedia` 返回）只用于验证真实浏览器 API 接线；后端、商品查询、调拨网格全部真实。
+- `wh01` 登录 → 仓储中心 → 调拨 → 新建调拨单 → 从华东分仓（苏州）到主仓（上海）；等待源库存加载。
+- 点击摄像头扫码按钮 → 对话框可见、`<video>` 已挂载 → 识别 `SKU-1001` → 后端商品查询命中 → 网格第一行自动回填：
+  - product_sku=SKU-1001
+  - product_name 工业级螺丝刀套装
+  - from_location_code=E-01
+  - 汇总“明细 1 / 50 行”
+  - 摄像头对话框关闭
+- 删除 `window.BarcodeDetector` 后再次打开摄像头 → 出现明确降级错误（包含 BarcodeDetector），关闭对话框后原扫码/手输输入仍可输入 SKU-1001 并保持首行真实商品，无回归。
+- 全量前端 E2E：39 passed / 1 skipped；新增摄像头扫码 1 条通过，全部既有 hybrid 与回归通过。
+
+### 32.4 第十三阶段仍未完成 / 限制
+
+- **实体摄像头实拍/真实手机权限授权未由自动 E2E 验证**：E2E 用假 canvas MediaStream 和假 BarcodeDetector，仅证明组件调用真实浏览器 getUserMedia/BarcodeDetector 接口、真实商品查询与网格回填；需人工在 HTTPS/localhost 真机验收实际识别准确率/对焦/权限弹窗。
+- 目前只支持浏览器原生 BarcodeDetector 可解码的条码格式；未见原生接口的浏览器没有引入第三方 JS 解码库，只显示降级提示。
+- 没有独立扫码日志、操作人持久化、误扫撤销 UI、手电筒/切换摄像头/变焦控制；扫码结果仍需人工确认后保存。
+- 剩余大项：Excel 文件导入导出映射、AI 识别逐字段置信度进网格、大规模虚拟滚动、服务器草稿并发版本令牌/乐观锁、其他财务明细新工作空间。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 
