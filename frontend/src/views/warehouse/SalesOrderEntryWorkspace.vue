@@ -125,6 +125,10 @@ function makeRow(overrides = {}) {
     raw_unit: '',
     match_status: '',
     candidates: [],
+    recognition_confidence: null,
+    recognition_match_score: null,
+    recognition_fields: null,
+    recognition_uncertain: [],
     ...overrides,
   }
 }
@@ -168,6 +172,10 @@ function autocompleteProduct(query, row) {
         product_name: product.name || '',
         unit: product.unit || '',
         match_status: 'matched',
+        recognition_confidence: null,
+        recognition_match_score: null,
+        recognition_fields: null,
+        recognition_uncertain: [],
       }
       if (row && (row.unit_price === '' || row.unit_price === null || Number(row.unit_price) === 0)) {
         patch.unit_price = Number(product.sale_price || 0)
@@ -186,7 +194,7 @@ const columns = computed(() => [
   {
     key: 'product_sku', label: '物料编码', width: 140, required: true, editable: true, fixed: 'left', trim: true,
     autocomplete: autocompleteProduct, autocompleteMinChars: 0,
-    clearPatch: { product_id: null, product_name: '', unit: '', match_status: '', candidates: [], raw_name: '' },
+    clearPatch: { product_id: null, product_name: '', unit: '', match_status: '', candidates: [], raw_name: '', recognition_confidence: null, recognition_match_score: null, recognition_fields: null, recognition_uncertain: [] },
     validate: (value, row) => {
       if (!value) return null
       if (!row.product_id) return '请从候选项选择真实成品商品，或重新扫描条码'
@@ -214,6 +222,22 @@ const columns = computed(() => [
     },
   },
   { key: 'amount', label: '金额', width: 110, readonly: true, align: 'right', display: (row) => formatAmount(row) },
+  {
+    key: 'recognition_confidence', label: '识别置信度', width: 150, readonly: true,
+    display: (row) => row.recognition_confidence === null || row.recognition_confidence === undefined || row.recognition_confidence === ''
+      ? '—'
+      : `综合 ${Math.round(Number(row.recognition_confidence))}% · 匹配 ${Math.round(Number(row.recognition_match_score ?? 0))}%`,
+    validate: (value, row) => {
+      if (value === null || value === undefined || value === '') return null
+      if (Number(value) >= 60) return null
+      const labels = { name: '名称', quantity: '数量', unit_price: '单价' }
+      const uncertain = (row.recognition_uncertain || []).map((key) => labels[key] || key)
+      return {
+        level: 'warning',
+        message: `识别置信度 ${Math.round(Number(value))}%（低于60）：${uncertain.length ? `请核对 ${uncertain.join('、')}` : '请核对商品匹配与数量/单价'}；警告不阻止保存`,
+      }
+    },
+  },
 ])
 const pasteColumns = ['product_sku', 'quantity', 'unit_price']
 
@@ -297,6 +321,10 @@ function onRecognized(result) {
       raw_unit: item.raw_unit || '',
       match_status: item.match_status || 'unmatched',
       candidates: item.candidates || [],
+      recognition_confidence: item.confidence?.overall ?? null,
+      recognition_match_score: item.confidence?.product_match ?? null,
+      recognition_fields: item.confidence?.fields || null,
+      recognition_uncertain: item.confidence?.uncertain_fields || [],
     })
     if (product) applyProduct(row, product, false)
     else {
@@ -344,6 +372,10 @@ function serializeItem(item) {
     raw_unit: item.raw_unit || '',
     match_status: item.match_status || '',
     candidates: item.candidates || [],
+    recognition_confidence: item.recognition_confidence ?? null,
+    recognition_match_score: item.recognition_match_score ?? null,
+    recognition_fields: item.recognition_fields || null,
+    recognition_uncertain: item.recognition_uncertain || [],
   }
 }
 
@@ -809,7 +841,7 @@ onBeforeUnmount(() => {
         <el-button size="small" :loading="loading" @click="loadAll">重新加载</el-button>
       </div>
       <h3>即时校验</h3>
-      <div v-if="!errorCount" class="aside-ok">暂未发现校验问题（保存时后端仍会再次验证）</div>
+        <div v-if="!errors.filter((entry) => entry.level !== 'info').length" class="aside-ok">暂未发现校验问题（保存时后端仍会再次验证）</div>
       <ul v-else class="error-list">
         <li v-for="item in errors.filter((entry) => entry.level !== 'info')" :key="item.id">
           <button type="button" @click="gridRef?.focusCell(item.rowIndex, item.columnKey)">

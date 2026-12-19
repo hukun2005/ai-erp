@@ -1,8 +1,8 @@
-# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十五交付报告
+# AI-ERP 企业级混合式交互架构升级 — 阶段一至阶段十六交付报告
 
 报告日期：2026-12-18
 
-本报告记录 PR #97 上十五个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁；阶段十五：真实 XLSX 文件导入字段映射与导出（后端 openpyxl 解析/生成，采购+销售工作空间入口）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码、五类草稿版本保护与采购/销售 XLSX 文件映射已接入。其余财务明细（应收/应付/发票/银行/税务等）、AI 识别置信度、虚拟滚动等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
+本报告记录 PR #97 上十六个连续交付切片：**阶段一至阶段十二：公共工作表网格与仓储/采购/销售/出库/退货/BOM/生产/质量/财务总账手工凭证真实业务闭环；阶段十三：摄像头/移动扫码；阶段十四：服务器草稿乐观锁；阶段十五：真实 XLSX 文件导入字段映射与导出；阶段十六：AI 识别逐行启发式置信度进采购/销售网格（高/低分、黄色警告与 aside 警告明细，低分不阻止保存）**。仓储中心四类单据、采购、销售、销售出库、两类退货、BOM、生产订单执行、质量检验登记、财务总账手工凭证、摄像头扫码、五类草稿版本保护、采购/销售 XLSX 文件映射与识别置信度网格已接入。其余财务明细（应收/应付/发票/银行/税务等）、虚拟滚动等仍按后续 PR 推进；未完成项明确标记，不以静态页面或按钮冒充完成。
 
 ## 1. 最新 main SHA
 
@@ -17,7 +17,7 @@
 | #96 | `feat/ui-ux-2.0-phase2-workspaces` | OPEN / MERGEABLE / 非 Draft | 上一轮 UI/UX 2.0 提测中，部分检查通过、部分进行 |
 | #95 | `feat/ui-ux-2.0-ai-center-resilience` | OPEN / MERGEABLE | 后端测试失败，其余通过 |
 | #83 | `feat/pro-erp-open-api-ops` | OPEN / CLEAN | 全部通过 |
-| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十五；最新提交的 CI 结果见 PR checks |
+| **#97（本 PR）** | `feat/hybrid-erp-interaction` | **OPEN / 非 Draft** | 含阶段一至阶段十六；最新提交的 CI 结果见 PR checks |
 
 本 PR 从 main `9ae173e` 独立新建，没有覆盖、合并或关闭 #96/#95/#83；没有依赖 PR #96 未合并的 ProTable/工作台改动。没有 Auto Merge、没有 force push、没有修改生产、没有更新安装包或创建 Release。
 
@@ -107,6 +107,7 @@ SKU-1003    A-01    1    E-01
 | 财务明细（总账手工凭证） | **COMPLETED（第十二阶段追加，财务子集）** | 真实会计科目补全、借贷分录网格、平衡校验、凭证过账 posted、作废留痕；见第 31 节；其他财务明细仍原页面保留、未接入新网格 |
 | 服务器草稿并发版本保护 | **COMPLETED（第十四阶段追加，五类草稿）** | 销售订单/采购订单/入库单/盘点单/出库单新增 `row_version`（老库补列默认1），带 expected_version 更新校验、成功版本+1、过期 409 不覆盖；见第 33 节；转调拨无 PUT 等不在覆盖范围 |
 | Excel 文件导入导出映射 | **COMPLETED（第十五阶段追加，采购+销售）** | 新增后端真实 XLSX 解析/导出（openpyxl）；公共 SpreadsheetFileIo 上传→自定义表头字段映射→TSV 交网格真实补全/校验→可保存后端；导出当前列 XLSX 可用后端重新解析；见第 34 节；其他模块未全部放按钮 |
+| AI 识别逐行置信度进网格 | **COMPLETED（第十六阶段追加，启发式）** | 后端 vision 返回逐行 confidence（候选匹配分 + 模型 uncertain 标记 + 字段/推导状态，heuristic_v1 非校准概率）；采购/销售网格显示综合/匹配百分比，低于60黄色警告且 aside 可读明细、不阻止保存；见第 35 节 |
 
 没有为了统一界面重写稳定后端业务逻辑或数据库结构。
 
@@ -188,7 +189,9 @@ SKU-1003    A-01    1    E-01
 | `npm run test:e2e -- e2e/hybrid-camera-scan.spec.js` | 1/1 PASS（真实后端 + 真实浏览器 + 假媒体流/BarcodeDetector 接口，第十三阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-versioning.spec.js` | 1/1 PASS（真实后端 PUT/POST 返回 409 与版本递增，第十四阶段追加） |
 | `npm run test:e2e -- e2e/hybrid-excel-io.spec.js` | 1/1 PASS（真实 XLSX 上传/字段映射/保存/导出/后端重新解析，第十五阶段追加） |
-| 全量前端 E2E | 41 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
+| `python -m pytest tests/test_vision_confidence.py -q` | 4/4 PASS（第十六阶段后端启发式置信度 helper） |
+| `npm run test:e2e -- e2e/hybrid-ai-confidence.spec.js` | 1/1 PASS（第十六阶段：拦截识别 API 返回 confidence 合同，页面真实校验/警告/保存） |
+| 全量前端 E2E | 42 passed / 1 skipped（仅需显式开启的 spreadsheet 性能基准被跳过） |
 | `RUN_SPREADSHEET_BENCH=1` 性能基准 | 1/1 PASS，100/500/1000/5000 全完成 |
 | 后端 `test_pr04_warehouse_closure.py` | 6/6 PASS |
 
@@ -242,8 +245,9 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - `docs/qa/HYBRID_ERP/version-conflict-purchase.png`：采购草稿并发冲突 409、本地输入保留提示
 - `docs/qa/HYBRID_ERP/excel-import-mapping.png`：真实 XLSX 上传后的自定义表头字段映射弹窗
 - `docs/qa/HYBRID_ERP/excel-import-applied.png`：映射应用到采购网格并真实商品补全、金额合计 284
-- `docs/qa/HYBRID_ERP/purchase-order-items.xlsx`：由当前采购网格导出的真实 XLSX（6列/2数据行，openpyxl 回读验证）
+- `docs/qa/HYBRID_ERP/purchase-order-items.xlsx`：由当前采购网格导出的真实 XLSX（7列/2数据行，含识别置信度列，openpyxl 回读验证）
 - `frontend/e2e/fixtures/purchase-items-import.xlsx`：E2E 上传的真实 XLSX 输入（自定义表头 4 列 2 行）
+- `docs/qa/HYBRID_ERP/ai-confidence-grid.png`：采购识别网格高置信95% / 低置信55%黄色警告与 aside 明细
 
 当前是运行截图人工/自动布局检查，不是跨 OS 像素 diff 基线。
 
@@ -275,6 +279,7 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 摄像头扫码需手动在真实手机/笔记本上验收：HTTPS/localhost + 权限授权 + 原生 BarcodeDetector 支持；本轮 E2E 用假 canvas 媒体流和假 BarcodeDetector 验证接口接线，不是实体摄像头实拍。
 - 草稿并发版本保护是否允许旧 API 调用方不传 expected_version 继续兼容（新工作空间全部带令牌）；若要求强制拒绝旧调用方需另做兼容评估。
 - XLSX 导入导出目前只在采购订单与销售订单工作空间提供入口；入库/盘点/调拨等仍只有原 Excel 可复制粘贴文本入口，未接入文件映射弹窗；导出只含当前网格已填数据与当前列，不含后端未保存计算结果/审核状态。
+- AI 置信度是**启发式分数**（`heuristic_v1`），不是模型校准概率：真实模型当前只返回 uncertain 字段列表，不是逐字段数字置信；e2e 识别 API 被 Playwright 拦截返回合同 mock（无真实外部视觉模型 Key），后端 helper 单测4条验证数值逻辑；需要真实视觉 Key 的人工样本验收。
 - 真实仓库人员对扫码枪连续扫描、不同库位/批次拆分、误扫撤销的接受度。
 - 审批规则开启时，多级审批/驳回/自动发出的权限矩阵与业务责任。
 - 后续各业务中心接入优先级，以及是否需要先补齐后端草稿更新/版本控制 API。
@@ -777,9 +782,9 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
   - 手动映射：物料编码←物料编号、数量←订购数量、单价←含税单价；截图 `excel-import-mapping.png`
   - 应用后公共网格 2 行：SKU RM-1001/RM-2001，名称真实补全冷轧钢板 Q235/原木浆纸张 70g，数量 4/2、单价 42/58、金额 168.00/116.00，汇总金额 ¥284.00、错误0；截图 `excel-import-applied.png`
 - 点击导出 Excel → 下载文件名匹配 `purchase-order-items-<14位时间>.xlsx`；保存 `docs/qa/HYBRID_ERP/purchase-order-items.xlsx`；用后端 `/parse` 重新读取该下载：
-  - 工作表名采购订单明细；2 行数据；headers 精确为 [物料编码,物料名称,单位,数量,单价,金额]
+  - 工作表名采购订单明细；2 行数据；headers 精确为 [物料编码,物料名称,单位,数量,单价,金额,识别置信度]
   - 回读行 [RM-1001,4,42]、[RM-2001,2,58]
-  - 另用 openpyxl 本地回读确认 3 行 6 列（表头+2数据）
+  - 另用 openpyxl 本地回读确认 3 行 7 列（表头+2数据）
 - 再点保存草稿 → POST `/api/purchase-orders` 成功生成真实草稿：items 名称/数量/单价 为冷轧钢板 Q235 4 42、原木浆纸张 70g 2 58，total_amount=284，`.workspace-no` 显示真实 order_no。
 - 全量前端 E2E：41 passed / 1 skipped（仅 spreadsheet-performance 显式跳过）；新增 XLSX IO 1 条通过，全部既有回归通过。
 - 回归修复：CI 曾出现入库测试在供应商下拉加载中的抖动（等待选项被重渲染），入库工作空间给供应商 select 增加 `loading` 禁用与 `data-options-ready`，测试等待 ready；后续 CI 需要重新验证。
@@ -791,6 +796,44 @@ E2E 过程已修复真实问题：工作空间 setup 的 `rowSeq` 初始化顺�
 - 导入会把映射数据从当前选中起始行写入（可能覆盖当前网格已有内容），没有单独追加/去重/逐行提交预览；行数上限遵守网格 maxRows；最终需人工保存业务单据。
 - 导出只含当前网格已填数据/当前列，不包含审核状态/后端计算但未显示字段；没有导出审计日志/文件权限新模型。
 - 仍剩：AI 识别逐字段置信度进网格、大规模虚拟滚动、其他财务明细新工作空间及质量高级路径等。
+
+## 35. 第十六阶段追加交付：AI 识别逐行置信度进网格
+
+### 35.1 范围与真实口径
+
+- 后端 `backend/app/services/vision.py`：
+  - 每页识别后把模型 `uncertain` 字符串列表传入 `_normalize_item`；
+  - 每行输出 `confidence = { product_match, fields:{name,quantity,unit_price}, overall, uncertain_fields, basis:'heuristic_v1' }`；
+  - `product_match` 直接来自商品候选匹配分（score 0–100，best/candidates[0]）；字段分为启发式：字段存在/模型未标不确定=95，推导(由金额推数量/单价)=70，缺失=45，模型 uncertain 标记=44；overall 结合匹配分和字段分，未匹配商品或 uncertain 时上限55/59；`confidence_basis` 顶层明确说明非校准概率、低分只提示不阻止保存；
+  - `uncertain` 中行号 tokens 对 `items[i]/item i/第i行/line i` 保守匹配（0/1 基歧义时可能同时影响相邻行），无行号但字段名如数量/单价会影响对应字段；
+  - 新 `backend/tests/test_vision_confidence.py` 4 条单测：高分、uncertain 数量低分、无候选低分、推导/缺失单价分差。
+- 前端采购/销售工作空间：
+  - 网格新增只读列 `recognition_confidence` 标签“识别置信度”：显示 `综合 95% · 匹配 95%` / `综合 55% · 匹配 92%`；
+  - 低于60 的单元格黄色 `.is-warning`，`validate` 返回 warning（不是 error），不增加错误数、不阻止保存；
+  - aside 修改为即使错误数为0也显示 warning 列表（原先只显示“暂未发现校验问题”），可读“识别置信度55%（低于60）：请核对 数量；警告不阻止保存”；
+  - 从识别响应映射 confidence 到行，local draft `serializeItem` 保留；手动清空/重选商品会清空该行旧 confidence（避免把旧识别分当新选择）。
+
+### 35.2 E2E 证据
+
+- 真实外部视觉模型未配置 Key：E2E 用 Playwright 拦截 `/api/vision/recognize`，返回符合后端 confidence 合同的识别响应（两行：RM-1001 高分95/95、RM-2001 候选92但数量 uncertain 字段44、overall55）；页面其余真实商品查询、校验、保存走真实后端。
+- 管理员新建采购工作空间→上传照片 mock 文件→点击“识别 1 页”→真实 `DocRecognize` 处理 mock 响应：
+  - 网格两行 SKU RM-1001/RM-2001
+  - 第一行“综合 95% · 匹配 95%”非 warning
+  - 第二行“综合 55% · 匹配 92%”有 `.is-warning`
+  - aside 显示识别置信度55%（低于60）、请核对 数量、警告不阻止保存
+  - 汇总错误 0
+  - 截图 `ai-confidence-grid.png`
+- 点击保存草稿 → POST `/api/purchase-orders` 成功真实草稿：status=draft、total_amount=284、两行数量/单价 [[4,42],[2,58]]、workspace-no 真实 order_no；低置信只是警告，不阻止保存。
+- 后端 `python -m pytest tests/test_vision_confidence.py -q`：4 passed。
+- 全量前端 E2E：42 passed / 1 skipped（仅 spreadsheet-performance 显式跳过）。
+- 回归：新增 confidence 列后，XLSX 导出表头增加“识别置信度”，同步修正 Excel 回读断言并重跑通过。
+
+### 35.3 第十六阶段仍未完成 / 限制
+
+- **不是模型校准概率**：未修改 LLM prompt 要求模型输出逐字段数字概率，也未训练校准；只是已有候选匹配分 + uncertain 标记 + 字段存在/推导状态的启发式。若需要真实模型逐字段概率，需接入模型结构化 confidence 并重新校准。
+- 没有用真实视觉 API Key/真实图片跑端到端（E2E 仅拦截识别 API 返回合同 mock；后端数值 helper 用单测验证）；真实模型 uncertain 文本与 heuristics 的匹配效果需要人工样本验证。
+- 仅采购订单、销售订单网格有新列；入库/生产/出库等其它 DocRecognize 消费方未加 confidence 列；confidence 不写入业务单据持久字段/不进入审批/不改变后端保存规则；手工选择商品清空旧分后无新分。
+- 仍剩：大规模虚拟滚动、其他财务明细新工作空间（应收/应付/发票/银行/税务）、质量高级路径等。
 
 ## 28. 第九阶段追加交付：BOM 主从管理
 

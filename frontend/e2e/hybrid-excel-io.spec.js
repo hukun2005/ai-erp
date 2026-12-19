@@ -109,7 +109,7 @@ test('真实 XLSX 文件导入导出：上传自定义表头→字段映射→�
   expect(roundtrip.status).toBe(200)
   expect(roundtrip.data.sheet_name).toBe('采购订单明细')
   expect(roundtrip.data.row_count).toBe(2)
-  expect(roundtrip.data.headers).toEqual(['物料编码', '物料名称', '单位', '数量', '单价', '金额'])
+  expect(roundtrip.data.headers).toEqual(['物料编码', '物料名称', '单位', '数量', '单价', '金额', '识别置信度'])
   const skuIndex = roundtrip.data.headers.indexOf('物料编码')
   const quantityIndex = roundtrip.data.headers.indexOf('数量')
   const priceIndex = roundtrip.data.headers.indexOf('单价')

@@ -12,12 +12,11 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from pydantic import BaseModel, Field
 
-from ..deps import get_current_user
+from ..deps import require_perm
 
 router = APIRouter(
     prefix="/api/spreadsheet-io",
     tags=["电子表格文件导入导出"],
-    dependencies=[Depends(get_current_user)],
 )
 XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -59,7 +58,11 @@ def _safe_excel_text(value: Any) -> Any:
     return value
 
 
-@router.post("/parse", summary="读取上传的真实 XLSX 首个工作表（表头+数据）")
+@router.post(
+    "/parse",
+    summary="读取上传的真实 XLSX 首个工作表（表头+数据）",
+    dependencies=[Depends(require_perm("document:import"))],
+)
 async def parse_xlsx(file: UploadFile = File(...)):
     filename = file.filename or ""
     if not filename.lower().endswith(".xlsx"):
@@ -113,7 +116,11 @@ async def parse_xlsx(file: UploadFile = File(...)):
         workbook.close()
 
 
-@router.post("/export", summary="按当前网格列映射导出真实 XLSX")
+@router.post(
+    "/export",
+    summary="按当前网格列映射导出真实 XLSX",
+    dependencies=[Depends(require_perm("document:view"))],
+)
 def export_xlsx(payload: ExportRequest):
     workbook = Workbook()
     sheet = workbook.active
