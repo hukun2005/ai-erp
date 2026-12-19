@@ -974,7 +974,7 @@ onBeforeUnmount(() => {
         <div class="inbound-grid">
           <el-form-item label="供应商" required>
             <div class="field-with-action">
-              <el-select v-model="form.supplier_id" filterable placeholder="选择供应商" :disabled="!editable" data-test="inbound-supplier" style="width: 100%">
+            <el-select v-model="form.supplier_id" filterable placeholder="选择供应商" :disabled="!editable || loading" data-test="inbound-supplier" :data-options-ready="loading ? '0' : '1'" style="width: 100%">
                 <el-option v-for="supplier in suppliers" :key="supplier.id" :label="supplier.name" :value="supplier.id" />
               </el-select>
               <el-button v-if="editable" link type="primary" @click="openQuickSupplier">新建</el-button>

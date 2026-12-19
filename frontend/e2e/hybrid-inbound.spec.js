@@ -56,6 +56,9 @@ async function chooseSelect(page, testId, text) {
 async function chooseFirstSelectOption(page, testId) {
   const select = page.locator(`[data-test="${testId}"]`)
   await expect(select).toBeVisible()
+  if (testId === 'inbound-supplier') {
+    await expect(select).toHaveAttribute('data-options-ready', '1')
+  }
   await select.click()
   const popperId = await select.locator('input').first().getAttribute('aria-controls')
   expect(popperId).toBeTruthy()
