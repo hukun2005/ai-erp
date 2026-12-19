@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adjustmentApi, productApi, warehouseApi } from '../api'
 import DocDetailDrawer from '../components/DocDetailDrawer.vue'
+import StockAdjustmentEntryWorkspace from './warehouse/StockAdjustmentEntryWorkspace.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -13,6 +14,7 @@ const products = ref([])
 const warehouses = ref([])
 
 const dialogVisible = ref(false)
+const workspaceVisible = ref(false)
 const detailVisible = ref(false)
 const detailId = ref(null)
 const form = reactive({
@@ -50,13 +52,7 @@ function search() {
 }
 
 function openCreate() {
-  Object.assign(form, {
-    adjust_type: 'gain',
-    warehouse_id: warehouses.value.find((w) => w.is_default)?.id || warehouses.value[0]?.id || null,
-    reason: '',
-    items: [{ product_id: null, quantity: 1, unit_cost: 0 }],
-  })
-  dialogVisible.value = true
+  workspaceVisible.value = true
 }
 
 function onProductChange(item) {
@@ -289,6 +285,11 @@ onMounted(async () => {
     </el-dialog>
 
     <DocDetailDrawer v-model="detailVisible" doc-type="stock_adjustment" :doc-id="detailId" />
+    <StockAdjustmentEntryWorkspace
+      v-if="workspaceVisible"
+      @close="workspaceVisible = false; load()"
+      @changed="load"
+    />
   </div>
 </template>
 
