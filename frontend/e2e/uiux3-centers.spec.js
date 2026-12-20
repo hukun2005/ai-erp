@@ -222,14 +222,19 @@ test.describe.serial('UI/UX 3.0 业务中心导航与密度（Batch 3-4）', () 
       return main.scrollTop
     })
     expect(scrollTarget, '销售订单页应可滚动以验证滚动位置保留').toBeGreaterThan(0)
-    await centerTabItems(page).filter({ hasText: '销售报价' }).click()
+    // 点击标签前先让标签进入可点击区域，再记录实际应被保存的滚动位置（点击自动滚动不属于恢复偏差）
+    const quoteTab = centerTabItems(page).filter({ hasText: '销售报价' })
+    await quoteTab.scrollIntoViewIfNeeded()
+    const savedScroll = await page.evaluate(() => document.querySelector('.content')?.scrollTop || 0)
+    expect(savedScroll, '切换前应处于可保存的滚动位置').toBeGreaterThan(0)
+    await quoteTab.click()
     await expect(centerStage(page)).toHaveAttribute('data-active-tab', 'quotes')
     await centerTabItems(page).filter({ hasText: '销售订单' }).click()
     await expect(centerStage(page)).toHaveAttribute('data-active-tab', 'orders')
     await expect(page.locator('[data-center-tab="orders"] input[placeholder="搜索订单号 / 客户"]')).toHaveValue('KEEP-E2E-订单号')
     await expect
       .poll(
-        () => page.evaluate((target) => Math.abs((document.querySelector('.content')?.scrollTop || 0) - target), scrollTarget),
+        () => page.evaluate((target) => Math.abs((document.querySelector('.content')?.scrollTop || 0) - target), savedScroll),
         { message: '切回后应恢复该标签的滚动位置' },
       )
       .toBeLessThanOrEqual(2)

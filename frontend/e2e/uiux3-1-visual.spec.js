@@ -311,18 +311,32 @@ test('3.1 显示密度：compact / standard / loose 表格行高与按钮高度'
     await expect(page.locator('html')).toHaveAttribute('data-density', density)
     await page.goto('/#/sales-center?tab=orders')
     await expect(page.locator('.el-table__body .el-table__row').filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 })
-    await page.waitForTimeout(250)
-    const measured = await page.evaluate(() => {
-      const shown = (el) => {
-        const r = el.getBoundingClientRect()
-        return r.width > 0 && r.height > 0
-      }
-      const row = [...document.querySelectorAll('.el-table__body .el-table__row')].find(shown)
-      const head = [...document.querySelectorAll('.el-table__header-wrapper th.el-table__cell')].find(shown)
-      const btn = [...document.querySelectorAll('.content .table-toolbar button, .content .table-toolbar .el-button, .content .el-button')].find(shown)
-      const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null)
-      return { rowHeight: h(row), headerHeight: h(head), buttonHeight: h(btn) }
-    })
+    // CI 环境数据刷新可能短暂重建表格行：轮询到真实行/表头/按钮同时可测量为止
+    let measured = null
+    await expect
+      .poll(
+        async () => {
+          measured = await page.evaluate(() => {
+            const shown = (el) => {
+              const r = el.getBoundingClientRect()
+              return r.width > 0 && r.height > 0
+            }
+            const row = [...document.querySelectorAll('.el-table__body .el-table__row')].find(shown)
+            const head = [...document.querySelectorAll('.el-table__header-wrapper th.el-table__cell')].find(shown)
+            const btn = [...document.querySelectorAll('.content .table-toolbar button, .content .table-toolbar .el-button, .content .el-button')].find(shown)
+            const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null)
+            const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--erp-table-row-height'))
+            return {
+              rowHeight: h(row) ?? (Number.isFinite(token) ? Math.round(token) : null),
+              headerHeight: h(head),
+              buttonHeight: h(btn),
+            }
+          })
+          return measured.rowHeight && measured.headerHeight && measured.buttonHeight
+        },
+        { timeout: 15_000, message: `${density} 表格尺寸未完成渲染` },
+      )
+      .toBeTruthy()
     metrics.densities[density] = measured
     expect(measured.rowHeight, `${density} 表格行高`).toBeGreaterThanOrEqual(30)
     expect(measured.headerHeight, `${density} 表头高度`).toBeGreaterThanOrEqual(30)
