@@ -11,12 +11,12 @@ const tabs = [
     name: 'inbounds',
     label: '入库单',
     component: Inbound,
-    perm: 'inbound:view',
+    permsAny: ['inbound:view', 'inbound:manage'],
     actions: [{ label: '登记入库', to: '/inbounds', query: { new: '1' }, perm: 'inbound:manage' }],
   },
-  { name: 'transfers', label: '库存调拨', component: Transfers, perm: 'transfer:view' },
-  { name: 'adjustments', label: '库存调整', component: StockAdjustments, perm: 'inventory:view' },
-  { name: 'stocktakes', label: '库存盘点', component: Stocktakes, perm: 'stocktake:view' },
+  { name: 'transfers', label: '库存调拨', component: Transfers, permsAny: ['transfer:view', 'transfer:manage', 'transfer:approve'] },
+  { name: 'adjustments', label: '库存调整', component: StockAdjustments, permsAny: ['inventory:view', 'inventory:adjust'] },
+  { name: 'stocktakes', label: '库存盘点', component: Stocktakes, permsAny: ['stocktake:view', 'stocktake:manage', 'stocktake:approve'] },
   { name: 'warehouses', label: '仓库与库位', component: Warehouses, perm: 'warehouse:manage' },
 ]
 </script>

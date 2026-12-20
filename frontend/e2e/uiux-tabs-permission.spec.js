@@ -108,7 +108,6 @@ const ROLE_CASES = [
     account: ACCOUNTS.warehouse,
     centers: {
       '/sales-center': ['销售出库'],
-      '/purchase-center': ['入库结算明细'],
       '/inventory-center': ['库存总览', '库存明细', '库存预警', '批次追溯'],
       '/warehouse-center': ['入库单', '库存调拨', '库存调整', '库存盘点'],
       '/bom-center': ['BOM 清单', 'BOM 工作台'],
@@ -116,20 +115,21 @@ const ROLE_CASES = [
       '/ai-hub': ['AI 助手', '风险预警', '智能文档导入'],
     },
     productionTabs: PRODUCTION_VIEW_ONLY,
-    forbidden: ['/partner-center', '/finance-center', '/system-center'],
+    forbidden: ['/partner-center', '/purchase-center', '/finance-center', '/system-center'],
   },
   {
     key: 'production',
     account: ACCOUNTS.production,
     centers: {
       '/inventory-center': ['库存总览', '库存明细', '库存预警', '批次追溯'],
-      '/warehouse-center': ['库存调整'],
       '/bom-center': ['BOM 清单', 'BOM 工作台'],
       '/production-center': ['生产订单', '生产协同'],
-      '/ai-hub': ['风险预警', '智能文档导入'],
     },
     productionTabs: PRODUCTION_ALL.filter((label) => label !== 'AI 智能排程'),
-    forbidden: ['/sales-center', '/purchase-center', '/partner-center', '/finance-center', '/system-center'],
+    forbidden: [
+      '/sales-center', '/purchase-center', '/partner-center', '/warehouse-center',
+      '/ai-hub', '/finance-center', '/system-center',
+    ],
   },
   {
     key: 'finance',
@@ -138,7 +138,7 @@ const ROLE_CASES = [
       '/sales-center': ['销售订单', '销售出库', '退货管理'],
       '/purchase-center': ['采购申请', '采购询价', '采购订单', '入库结算明细'],
       '/partner-center': ['客户管理', '供应商管理'],
-      '/warehouse-center': ['入库单', '库存调拨'],
+      '/warehouse-center': ['入库单', '库存调拨', '库存盘点'],
       '/bom-center': ['BOM 清单', 'BOM 工作台'],
       '/production-center': ['生产订单', '生产协同'],
       '/finance-center': [
@@ -146,20 +146,18 @@ const ROLE_CASES = [
         '发票三单匹配', '总账与报表', '税务报表', '银行对账',
       ],
       '/ai-hub': ['AI 经营分析', 'AI 助手', 'AI 自动工作', '风险预警', '智能文档导入'],
-      '/system-center': ['数据交换'],
     },
     productionTabs: [
       '生产总览', '生产订单', 'BOM 与工艺', '批次追溯', '交接班', '成本与利润',
       'MRP 与采购协同', '生产超领', '异常中心', 'AI 生产知识', 'AI 学习与分析',
     ],
-    forbidden: ['/inventory-center'],
+    forbidden: ['/inventory-center', '/system-center'],
   },
   {
     key: 'multi',
     account: ACCOUNTS.multi,
     centers: {
       '/sales-center': ['销售报价', '销售订单', '销售出库', '退货管理'],
-      '/purchase-center': ['入库结算明细'],
       '/partner-center': ['客户管理'],
       '/inventory-center': ['库存总览', '库存明细', '库存预警', '批次追溯'],
       '/warehouse-center': ['入库单', '库存调拨', '库存调整', '库存盘点'],
@@ -168,7 +166,7 @@ const ROLE_CASES = [
       '/ai-hub': ['AI 经营分析', 'AI 助手', 'AI 自动工作', '风险预警', '智能文档导入'],
     },
     productionTabs: PRODUCTION_VIEW_ONLY,
-    forbidden: ['/finance-center', '/system-center'],
+    forbidden: ['/purchase-center', '/finance-center', '/system-center'],
   },
 ]
 

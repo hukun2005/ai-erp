@@ -16,8 +16,8 @@ const tabs = [
   { name: 'access-control', label: '角色权限', component: AccessControl, perm: 'user:manage' },
   { name: 'data-scope', label: '数据范围', component: DataScope, perm: 'user:manage' },
   { name: 'audit-logs', label: '审计日志', component: AuditLogs, perm: 'audit:view' },
-  { name: 'system-settings', label: '系统配置', component: SystemSettings, perm: 'notify:manage' },
-  { name: 'automation', label: '自动化管理', component: Automation, perm: 'automation:view' },
+  { name: 'system-settings', label: '系统配置', component: SystemSettings, permsAny: ['notify:manage', 'api:manage'] },
+  { name: 'automation', label: '自动化管理', component: Automation, permsAny: ['automation:view', 'automation:manage'] },
   { name: 'data-exchange', label: '数据交换', component: DataExchange, perm: 'finance:view' },
   {
     name: 'approval-settings',

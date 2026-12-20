@@ -4,8 +4,8 @@ import Production from './Production.vue'
 import ProductionCenter from './ProductionCenter.vue'
 
 const tabs = [
-  { name: 'orders', label: '生产订单', component: Production, perm: 'production:view' },
-  { name: 'collab', label: '生产协同', component: ProductionCenter, perm: 'production:view' },
+  { name: 'orders', label: '生产订单', component: Production, permsAny: ['production:view', 'production:manage', 'production:schedule', 'production:issue', 'production:approve'] },
+  { name: 'collab', label: '生产协同', component: ProductionCenter, permsAny: ['production:view', 'production:manage', 'production:schedule', 'production:issue', 'production:approve'] },
 ]
 </script>
 

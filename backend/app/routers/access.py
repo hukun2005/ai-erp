@@ -17,11 +17,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import nav
+from .. import nav, nav_mapping
 from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import PermissionChangeLog, RoleTemplate, User, UserPermissionGrant, UserRoleBinding
+from ..permissions import ALL_PERMISSIONS
 from ..services import access_control
 
 router = APIRouter(
@@ -97,11 +98,14 @@ def catalog():
     groups = nav.catalog()
     total_pages = sum(len(group["pages"]) for group in groups)
     total_actions = sum(
-        len(page["actions"]) for group in groups for page in group["pages"]
+        len(page["operations"]) for group in groups for page in group["pages"]
     )
     return {
         "groups": groups,
         "permission_labels": nav.PERMISSION_LABELS,
+        "centers": nav_mapping.centers_catalog(),
+        "permission_map": nav_mapping.mapping_entries(),
+        "mapping_audit": nav_mapping.audit_mapping(ALL_PERMISSIONS),
         "summary": {"group_count": len(groups), "page_count": total_pages, "action_count": total_actions},
     }
 
@@ -307,6 +311,7 @@ def preview_user_access(
         "data_scope": snapshot["data_scope"],
         "perm_version": snapshot["perm_version"],
         "menu": snapshot["menu"],
+        "centers": snapshot.get("centers", []),
         "pages": pages,
         "page_count": len(pages),
         "group_count": len(snapshot["menu"]),

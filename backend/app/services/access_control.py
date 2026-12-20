@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import nav
+from .. import nav, nav_mapping
 from ..models import (
     DataScopeRule,
     PermissionChangeLog,
@@ -506,12 +506,38 @@ def next_grant_expiry(db: Session, user_id: int) -> Optional[datetime]:
     pending = [row.expires_at for row in rows if row.expires_at is not None and row.expires_at > now]
     return min(pending) if pending else None
 
+def has_explicit_deny(db: Session, user: User, permission: str) -> bool:
+    """账号是否存在针对该权限的生效中用户级收回（deny 优先，且不受通配影响）。"""
+    now = datetime.now()
+    rows = db.scalars(
+        select(UserPermissionGrant).where(
+            UserPermissionGrant.user_id == user.id,
+            UserPermissionGrant.permission == permission,
+            UserPermissionGrant.effect == "deny",
+        )
+    ).all()
+    return any(row.expires_at is None or row.expires_at > now for row in rows)
+
+
 def menu_for_user(db: Session, user: User) -> List[dict]:
     perms = effective_permissions(db, user)
     if "*" in perms:
         return nav.menu_for(lambda _perm: True)
     allowed = set(perms)
     return nav.menu_for(lambda perm: perm in allowed)
+
+
+def centers_for_user(db: Session, user: User) -> List[dict]:
+    """按最终有效权限自动计算业务中心 / 菜单单元可见性与触发权限。
+
+    业务中心标签不再由管理员单独授权：只要拥有该中心映射的任意一项有效业务操作权限
+    （含查看权限）即自动显示；权限撤销或临时授权到期后下一次计算立即隐藏。
+    """
+    perms = effective_permissions(db, user)
+    if "*" in perms:
+        return nav_mapping.center_visibility(lambda _perm: True)
+    allowed = set(perms)
+    return nav_mapping.center_visibility(lambda perm: perm in allowed)
 
 
 def grants_payload(db: Session, user_id: int) -> List[dict]:
@@ -551,6 +577,7 @@ def access_snapshot(db: Session, user: User) -> dict:
         "perm_version": int(user.perm_version or 1),
         "grants": grants_payload(db, user.id),
         "menu": menu_for_user(db, user),
+        "centers": centers_for_user(db, user),
     }
 
 

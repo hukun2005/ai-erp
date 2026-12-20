@@ -94,7 +94,7 @@ def test_role_menus_are_filtered_by_final_permissions(api):
         "warehouse": {
             "role": "warehouse",
             "must_have": {"dashboard", "inventory-center", "warehouse-center", "sales-center", "production-center"},
-            "must_not_have": {"partner-center", "finance-center", "system-center"},
+            "must_not_have": {"partner-center", "purchase-center", "finance-center", "system-center"},
         },
         "production_manager": {
             "role": "production_manager",
@@ -103,8 +103,9 @@ def test_role_menus_are_filtered_by_final_permissions(api):
         },
         "finance": {
             "role": "finance",
-            "must_have": {"dashboard", "finance-center", "system-center", "purchase-center", "sales-center"},
-            "must_not_have": {"access-control"},
+            "must_have": {"dashboard", "finance-center", "purchase-center", "sales-center", "data-exchange"},
+            # 系统管理中心不再由跨中心的 finance:view 触发；数据交换独立页面仍可见
+            "must_not_have": {"access-control", "system-center"},
         },
     }
     for username, case in cases.items():

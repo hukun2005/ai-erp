@@ -10,12 +10,12 @@ const tabs = [
     name: 'overview',
     label: '库存总览',
     component: Inventory,
-    perm: 'inventory:view',
+    permsAny: ['inventory:view', 'inventory:adjust'],
     actions: [{ label: '查看库存预警', to: '/inventory', query: { low: '1' }, perm: 'inventory:view' }],
   },
-  { name: 'detail', label: '库存明细', component: ProInventory, perm: 'inventory:view' },
-  { name: 'alert', label: '库存预警', component: AlertLogs, perm: 'inventory:view' },
-  { name: 'trace', label: '批次追溯', component: BatchTrace, perm: 'inventory:view' },
+  { name: 'detail', label: '库存明细', component: ProInventory, permsAny: ['inventory:view', 'inventory:adjust'] },
+  { name: 'alert', label: '库存预警', component: AlertLogs, permsAny: ['inventory:view', 'inventory:adjust'] },
+  { name: 'trace', label: '批次追溯', component: BatchTrace, permsAny: ['inventory:view', 'inventory:adjust'] },
 ]
 </script>
 

@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from . import nav_mapping
 from .database import get_db
 from .models import User
 from .security import decode_token
@@ -32,6 +33,21 @@ def get_current_user(
     return user
 
 
+def _has_perm_with_read_extension(db: Session, user: User, permission: str) -> bool:
+    """校验操作权限；对 `*:view` 只读接口，同页面映射的其它业务操作权限可只读访问。
+
+    例如仅有 purchase:receive 的账号可以读取采购订单列表/详情以完成入库确认，
+    但审核、编辑、删除、过账等写接口仍只认各自的操作权限，数据范围照常生效。
+    """
+    if access_control.has_permission(db, user, permission):
+        return True
+    # 用户级显式收回（deny）优先于只读扩展，避免被同页面其它操作权限绕过
+    if access_control.has_explicit_deny(db, user, permission):
+        return False
+    related = nav_mapping.related_read_permissions(permission)
+    return any(access_control.has_permission(db, user, item) for item in related)
+
+
 def require_perm(permission: str):
     """生成权限校验依赖：require_perm("product:manage")。
 
@@ -44,7 +60,7 @@ def require_perm(permission: str):
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
-        if not access_control.has_permission(db, user, permission):
+        if not _has_perm_with_read_extension(db, user, permission):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"当前账号无此操作权限（{permission}）",
@@ -63,7 +79,7 @@ def require_any_perm(*permissions: str):
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
-        if not any(access_control.has_permission(db, user, perm) for perm in permissions):
+        if not any(_has_perm_with_read_extension(db, user, perm) for perm in permissions):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"当前账号无此操作权限（{' / '.join(permissions)}）",

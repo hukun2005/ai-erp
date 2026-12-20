@@ -97,6 +97,7 @@ def menus(user: User = Depends(get_current_user), db: Session = Depends(get_db))
     return {
         "perm_version": int(user.perm_version or 1),
         "menu": access_control.menu_for_user(db, user),
+        "centers": access_control.centers_for_user(db, user),
         "permissions": access_control.effective_permissions(db, user),
         "data_scope": access_control.effective_data_scope(db, user),
         "next_expiry": expiry.isoformat() if expiry else None,
