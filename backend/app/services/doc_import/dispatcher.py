@@ -10,7 +10,8 @@ import datetime as dt
 import json
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,8 @@ from ...models import (
     BomItem,
     Customer,
     DocumentImportTask,
+    InboundItem,
+    InboundOrder,
     Product,
     ProductionOrder,
     PurchaseOrder,
@@ -28,11 +31,13 @@ from ...models import (
     SalesOrder,
     SalesOrderItem,
     Supplier,
+    Warehouse,
 )
 from ...scoping import own_scope
 from ...utils import gen_order_no
 from .. import access_control
 from . import mapping, matching, normalize, registry, validation
+from .. import units as unit_service
 from ..stock import apply_stock_change, default_location, default_warehouse
 
 
@@ -473,6 +478,190 @@ def _commit_bom_group(
     }
 
 
+def _parse_import_datetime(value, label: str):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return dt.datetime.strptime(text, "%Y-%m-%d")
+    except ValueError as exc:
+        raise DispatchError("%s格式不合法：%s" % (label, text)) from exc
+
+
+def _group_inbound_rows(task: DocumentImportTask) -> List[Tuple[str, List]]:
+    """按入库单号分组成草稿；没有单号时整个任务作为一张入库单。"""
+    groups: Dict[str, List] = {}
+    for row in task.rows:
+        if row.excluded or row.status not in ("ready", "warning", "failed"):
+            continue
+        values = _loads(row.normalized_json, {})
+        inbound_no = str(values.get("inbound_no") or "").strip()
+        groups.setdefault(inbound_no or "__TASK__", []).append(row)
+    return list(groups.items())
+
+
+def _commit_inbound_group(
+    db: Session, task: DocumentImportTask, group_key: str, rows: List
+) -> Tuple[str, dict]:
+    """把一组入库明细创建为一张入库单草稿。
+
+    只写 inbound_orders / inbound_items，状态固定 draft；不调用 apply_stock_change、
+    不确认入库、不更新采购订单状态。与入库单新建接口相同的供应商/仓库/采购订单关联约束。
+    """
+    first = _loads(rows[0].normalized_json, {})
+    first_match = _loads(rows[0].match_json, {})
+    supplier_id = _extract_entity_id(first_match, "partner")
+    warehouse_id = _extract_entity_id(first_match, "warehouse")
+    purchase_order_id = _extract_entity_id(first_match, "purchase_order")
+    if not supplier_id:
+        raise DispatchError("供应商在系统中不存在，请先导入供应商资料")
+    if not warehouse_id:
+        raise DispatchError("入库仓库在系统中不存在，请先在仓库与库位中新建")
+    supplier = db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise DispatchError("供应商不存在")
+    warehouse = db.get(Warehouse, warehouse_id)
+    if warehouse is None:
+        raise DispatchError("入库仓库不存在")
+    if not warehouse.is_active:
+        raise DispatchError("入库仓库「%s」已停用，不能用于入库" % warehouse.name)
+
+    for row in rows[1:]:
+        row_match = _loads(row.match_json, {})
+        if (
+            _extract_entity_id(row_match, "partner") != supplier_id
+            or _extract_entity_id(row_match, "warehouse") != warehouse_id
+            or _extract_entity_id(row_match, "purchase_order") != purchase_order_id
+        ):
+            raise DispatchError(
+                "第 %d 行的供应商/入库仓库/关联采购订单与同一入库单的其他行不一致，请拆分为不同入库单号"
+                % row.row_no
+            )
+
+    order = None
+    ordered_ids = set()
+    if purchase_order_id:
+        order = db.get(PurchaseOrder, purchase_order_id)
+        if order is None:
+            raise DispatchError("关联的采购订单不存在")
+        if order.status == "cancelled":
+            raise DispatchError("采购订单 %s 已取消，不能再入库" % order.order_no)
+        if order.supplier_id != supplier_id:
+            raise DispatchError("入库供应商与采购订单 %s 的供应商不一致" % order.order_no)
+        ordered_ids = {item.product_id for item in order.items}
+
+    inbound_no = group_key if group_key != "__TASK__" else ""
+    if inbound_no:
+        if len(inbound_no) > 40:
+            raise DispatchError("入库单号最多 40 个字符")
+        if db.scalar(select(InboundOrder.id).where(InboundOrder.inbound_no == inbound_no)):
+            raise DispatchError("入库单号 %s 已存在，不能重复导入" % inbound_no)
+    else:
+        inbound_no = gen_order_no(db, InboundOrder, "RK", field="inbound_no")
+
+    receipt_date = _parse_import_datetime(first.get("receipt_date"), "入库日期") or dt.datetime.now()
+    meta_lines = ["来源：智能文档导入（任务 %s，文件 %s）" % (task.task_no, task.filename)]
+    inbound_type = str(first.get("inbound_type") or "").strip()
+    handler = str(first.get("handler") or "").strip()
+    if inbound_type:
+        meta_lines.append("入库类型：%s" % inbound_type)
+    if handler:
+        meta_lines.append("经办人：%s" % handler)
+
+    inbound = InboundOrder(
+        inbound_no=inbound_no,
+        purchase_order_id=purchase_order_id,
+        supplier_id=supplier_id,
+        warehouse_id=warehouse_id,
+        location_id=None,
+        receipt_date=receipt_date,
+        remark=str(first.get("remark") or ""),
+        ocr_status="manual",
+        ocr_raw="\n".join(meta_lines)[:2000],
+        total_amount=0.0,
+        created_by=task.username,
+        status="draft",
+    )
+
+    total = 0.0
+    for row in rows:
+        values = _loads(row.normalized_json, {})
+        row_match = _loads(row.match_json, {})
+        product_id = _extract_entity_id(row_match, "product")
+        if not product_id:
+            raise DispatchError("第 %d 行商品在系统中不存在，请先导入商品资料" % row.row_no)
+        product = db.get(Product, int(product_id))
+        if product is None:
+            raise DispatchError("第 %d 行商品不存在" % row.row_no)
+        if product.product_type != "raw_material":
+            raise DispatchError(
+                "第 %d 行商品「%s」不是原料，入库单只能使用原料商品" % (row.row_no, product.name)
+            )
+        if purchase_order_id and product.id not in ordered_ids:
+            raise DispatchError(
+                "第 %d 行商品不在采购订单 %s 的明细中，请拆单入库" % (row.row_no, order.order_no)
+            )
+        try:
+            quantity = float(values.get("item.quantity") or 0)
+            unit_price = float(values.get("item.unit_price") or 0)
+            tax_rate = float(values.get("item.tax_rate") or 0)
+        except (TypeError, ValueError) as exc:
+            raise DispatchError("第 %d 行数量/单价/税率格式不合法" % row.row_no) from exc
+        if quantity <= 0:
+            raise DispatchError("第 %d 行数量必须大于 0" % row.row_no)
+        if unit_price < 0:
+            raise DispatchError("第 %d 行单价不能为负数" % row.row_no)
+        if tax_rate < 0 or tax_rate > 100:
+            raise DispatchError("第 %d 行税率必须在 0 到 100 之间" % row.row_no)
+        unit = str(values.get("item.unit") or "").strip()
+        try:
+            base_qty, factor, transaction_qty, base_unit = unit_service.to_base(
+                db, product, quantity, unit
+            )
+        except HTTPException as exc:
+            raise DispatchError("第 %d 行%s" % (row.row_no, getattr(exc, "detail", str(exc)))) from exc
+        batch_no = str(values.get("item.batch_no") or "").strip()[:60]
+        if product.batch_managed and not batch_no:
+            raise DispatchError(
+                "第 %d 行商品「%s」已启用批次管理，入库必须填写批次号" % (row.row_no, product.name)
+            )
+        production_date = _parse_import_datetime(
+            values.get("item.production_date"), "第 %d 行生产日期" % row.row_no
+        )
+        expiry_date = _parse_import_datetime(
+            values.get("item.expiry_date"), "第 %d 行有效期" % row.row_no
+        )
+        amount = round(transaction_qty * unit_price, 2)
+        total += amount
+        inbound.items.append(
+            InboundItem(
+                product_id=product.id,
+                quantity=base_qty,
+                transaction_qty=transaction_qty,
+                unit=(unit or base_unit)[:20],
+                unit_factor=factor,
+                unit_price=unit_price,
+                amount=amount,
+                tax_rate=tax_rate,
+                batch_no=batch_no,
+                production_date=production_date,
+                expiry_date=expiry_date,
+                remark=str(values.get("item.remark") or "")[:200],
+            )
+        )
+    if not inbound.items:
+        raise DispatchError("入库单没有可导入的明细行")
+    inbound.total_amount = round(total, 2)
+    db.add(inbound)
+    db.flush()
+    return "imported", {
+        "entity_type": "InboundOrder",
+        "entity_id": inbound.id,
+        "entity_no": inbound.inbound_no,
+        "action": "create_draft",
+    }
+
+
 def _commit_inventory(
     db: Session, task, row, values: Dict[str, object], match: dict, options: dict
 ) -> Tuple[str, dict]:
@@ -533,6 +722,17 @@ def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[d
     if task.status in ("COMPLETED", "PARTIALLY_COMPLETED"):
         raise DispatchError("该任务已经导入完成；如需重试失败行，请使用失败重试")
 
+    # 原子抢占任务状态：并发的第二次提交（同一任务）会因状态条件不满足被拒绝，
+    # 避免在两次请求都读到 PREVIEW_READY 时创建出重复草稿。
+    claimed = db.execute(
+        update(DocumentImportTask)
+        .where(DocumentImportTask.id == task.id)
+        .where(DocumentImportTask.status.in_(("PREVIEW_READY", "FAILED")))
+        .values(status="IMPORTING")
+    )
+    if claimed.rowcount != 1:
+        raise DispatchError("任务正在导入中或已经导入完成，请勿重复提交")
+    db.expire(task, ["status"])
     task.status = "IMPORTING"
     db.add(task)
     db.flush()
@@ -588,6 +788,37 @@ def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[d
                 for row in group_rows:
                     handled[row.id] = (status, info)
             except Exception as exc:  # noqa: BLE001 一张 BOM 失败只影响该 BOM
+                savepoint.rollback()
+                reason = str(exc)
+                for row in group_rows:
+                    handled[row.id] = (
+                        "failed",
+                        {"entity_type": "", "entity_id": None, "entity_no": "", "error": reason},
+                    )
+        for row in rows:
+            if row.id not in handled:
+                continue  # 校验错误行原样保留，由下方统一计入失败
+            status, info = handled[row.id]
+            _apply_row_result(row, status, info)
+            if status == "imported":
+                imported += 1
+            elif status == "skipped":
+                skipped += 1
+            else:
+                failed += 1
+                failures.append({"row": row.row_no, "reason": info.get("error", "")})
+            results.append({"row_no": row.row_no, **info, "status": status})
+    elif module == "inbound":
+        groups = _group_inbound_rows(task)
+        handled: Dict[int, Tuple[str, dict]] = {}
+        for group_key, group_rows in groups:
+            savepoint = db.begin_nested()
+            try:
+                status, info = _commit_inbound_group(db, task, group_key, group_rows)
+                savepoint.commit()
+                for row in group_rows:
+                    handled[row.id] = (status, info)
+            except Exception as exc:  # noqa: BLE001 一张入库单失败只影响该入库单
                 savepoint.rollback()
                 reason = str(exc)
                 for row in group_rows:
@@ -744,6 +975,7 @@ def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
     undone = 0
     blocked: List[dict] = []
     details: List[dict] = []
+    undone_drafts: set = set()
 
     for row in task.rows:
         if row.status != "imported":
@@ -789,8 +1021,21 @@ def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
                 row.error = "已撤销导入"
                 undone += 1
                 details.append({"row": row.row_no, "action": "delete", "entity": entity_type})
-            elif entity_type in ("PurchaseOrder", "SalesOrder", "Quotation") and action == "create_draft":
-                model = {"PurchaseOrder": PurchaseOrder, "SalesOrder": SalesOrder, "Quotation": Quotation}[entity_type]
+            elif entity_type in ("PurchaseOrder", "SalesOrder", "Quotation", "InboundOrder") and action == "create_draft":
+                model = {
+                    "PurchaseOrder": PurchaseOrder,
+                    "SalesOrder": SalesOrder,
+                    "Quotation": Quotation,
+                    "InboundOrder": InboundOrder,
+                }[entity_type]
+                draft_key = (entity_type, row.entity_id)
+                if draft_key in undone_drafts:
+                    # 多行明细共用同一张草稿单据：首行已删除，其余行同步标记为已撤销
+                    row.status = "skipped"
+                    row.error = "已撤销草稿单据"
+                    undone += 1
+                    details.append({"row": row.row_no, "action": "delete_draft", "entity": entity_type})
+                    continue
                 record = db.get(model, row.entity_id)
                 if record is None:
                     continue
@@ -798,6 +1043,7 @@ def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
                     blocked.append({"row": row.row_no, "reason": "单据已不是草稿，不能自动删除"})
                     continue
                 db.delete(record)
+                undone_drafts.add(draft_key)
                 row.status = "skipped"
                 row.error = "已撤销草稿单据"
                 undone += 1

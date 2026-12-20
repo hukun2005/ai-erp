@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { inquiryApi, productApi, supplierApi } from '../api'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -46,6 +47,7 @@ function openCreate() {
   Object.assign(form, { product_id: null, quantity: 1, deadline: null, remark: '' })
   dialogVisible.value = true
 }
+useQuickCreate(openCreate)
 
 async function submit() {
   if (!form.product_id || form.quantity <= 0) return ElMessage.warning('请选择商品并填写数量')

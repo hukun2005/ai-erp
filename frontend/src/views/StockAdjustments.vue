@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adjustmentApi, productApi, warehouseApi } from '../api'
 import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 import StockAdjustmentEntryWorkspace from './warehouse/StockAdjustmentEntryWorkspace.vue'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -54,6 +55,7 @@ function search() {
 function openCreate() {
   workspaceVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function onProductChange(item) {
   const product = products.value.find((p) => p.id === item.product_id)

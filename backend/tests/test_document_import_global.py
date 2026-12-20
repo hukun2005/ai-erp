@@ -114,10 +114,12 @@ def test_status_uses_effective_permissions_and_target_module_is_validated(api):
     assert denied.status_code == 403, denied.text
     assert "sales:manage" in denied.json()["detail"]
 
-    # 指定不支持的类型 / 不存在的类型都不能上传
-    unsupported = upload(api.client, "入库.xlsx", content, headers=trimmed, module="inbound")
-    assert unsupported.status_code == 400
-    assert "入库单" in unsupported.json()["detail"]
+    # 入库单现已支持导入：但没有 inbound:manage 的销售账号指定 module=inbound 仍被最终有效权限拒绝
+    no_inbound_permission = upload(api.client, "入库.xlsx", content, headers=trimmed, module="inbound")
+    assert no_inbound_permission.status_code == 403
+    assert "入库单" in no_inbound_permission.json()["detail"]
+    assert "inbound:manage" in no_inbound_permission.json()["detail"]
+    # 不存在的类型不能上传
     unknown = upload(api.client, "未知.xlsx", content, headers=trimmed, module="not_a_module")
     assert unknown.status_code == 400
 

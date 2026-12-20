@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...models import Customer, Product, Supplier, Warehouse
+from ...models import Customer, Product, PurchaseOrder, Supplier, Warehouse
 
 
 def _norm(text: str) -> str:
@@ -202,6 +202,27 @@ def match_warehouse(db: Session, name: str) -> Optional[Warehouse]:
     return db.scalar(select(Warehouse).where(Warehouse.code == text))
 
 
+def match_purchase_order(db: Session, order_no: str) -> dict:
+    """按采购订单号精确匹配（只作为入库单的可选关联，不改变采购订单状态）。"""
+    text = (order_no or "").strip()
+    if not text:
+        return _result("none")
+    order = db.scalar(select(PurchaseOrder).where(PurchaseOrder.order_no == text))
+    if order is None:
+        return _result("none", name=text)
+    warnings: List[str] = []
+    if order.status == "cancelled":
+        warnings.append("采购订单 %s 已取消，不能用于入库" % order.order_no)
+    return _result(
+        "matched",
+        entity_id=order.id,
+        name=order.order_no,
+        method="采购单号一致",
+        confidence=1.0,
+        warnings=warnings,
+    )
+
+
 def apply_match(module: str, normalized: Dict[str, object], db: Session) -> Dict[str, object]:
     """根据模块选择匹配策略，返回统一结构。"""
     if module == "customer":
@@ -243,6 +264,37 @@ def apply_match(module: str, normalized: Dict[str, object], db: Session) -> Dict
                 "entity_id": warehouse.id if warehouse else None,
                 "name": warehouse.name if warehouse else "",
             },
+        }
+    if module == "inbound":
+        partner = match_supplier(db, {"name": normalized.get("supplier_name", "")})
+        product = match_product(
+            db,
+            {
+                "sku": normalized.get("item.sku", ""),
+                "item.sku": normalized.get("item.sku", ""),
+                "name": normalized.get("item.product_name", ""),
+                "item.product_name": normalized.get("item.product_name", ""),
+                "spec": normalized.get("item.spec", ""),
+                "unit": normalized.get("item.unit", ""),
+            },
+        )
+        warehouse = match_warehouse(db, str(normalized.get("warehouse_name") or ""))
+        purchase_order = match_purchase_order(db, str(normalized.get("purchase_order_no") or ""))
+        return {
+            "status": "matched"
+            if partner.get("status") == "matched" and product.get("status") == "matched"
+            else partner.get("status", "none"),
+            "partner": partner,
+            "product": product,
+            "warehouse": {
+                "status": "matched" if warehouse else "none",
+                "entity_id": warehouse.id if warehouse else None,
+                "name": warehouse.name if warehouse else "",
+                "code": warehouse.code if warehouse else "",
+                "is_active": bool(warehouse.is_active) if warehouse else False,
+            },
+            "purchase_order": purchase_order,
+            "warnings": list(partner.get("warnings") or []) + list(product.get("warnings") or []),
         }
     if module == "bom":
         product = match_product(

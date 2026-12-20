@@ -10,9 +10,21 @@ import { useRouter } from 'vue-router'
 import { aiApi, approvalApi, inboxApi, riskApi } from '../api'
 import StatusTag from '../components/StatusTag.vue'
 import { useTabsStore } from '../stores/tabs'
+import { useUserStore } from '../stores/user'
+import { canAccessLocation } from '../utils/centerPermissions'
 
 const router = useRouter()
 const tabsStore = useTabsStore()
+const userStore = useUserStore()
+
+// 首页常用入口与侧栏/命令面板同一权限口径：最终有效权限 + 后端菜单（或合法 legacy 路由）
+const canOpenApprovals = computed(() => canAccessLocation(userStore, '/approvals'))
+const canOpenRiskRadar = computed(() => canAccessLocation(userStore, '/risk-radar'))
+const canOpenWorkflow = computed(() => canAccessLocation(userStore, '/workflow-overview'))
+const canOpenInbox = computed(() => canAccessLocation(userStore, '/inbox'))
+const canOpenAiAssistant = computed(
+  () => userStore.hasPerm('ai:assist') && canAccessLocation(userStore, '/ai'),
+)
 
 const loading = ref(true)
 const approvals = ref({ items: [], total: 0, stats: null })
@@ -115,22 +127,22 @@ onMounted(load)
     />
 
     <div class="kpi-grid">
-      <button type="button" class="kpi" @click="router.push('/approvals')">
+      <button v-if="canOpenApprovals" type="button" class="kpi" @click="router.push('/approvals')">
         <span class="kpi-label">我的待审批</span>
         <strong class="kpi-value">{{ approvalCount }}</strong>
         <span class="kpi-hint">进入审批列表处理</span>
       </button>
-      <button type="button" class="kpi" @click="router.push('/inbox')">
+      <button v-if="canOpenInbox" type="button" class="kpi" @click="router.push('/inbox')">
         <span class="kpi-label">未读消息</span>
         <strong class="kpi-value">{{ unread }}</strong>
         <span class="kpi-hint">审批、超时与库存预警</span>
       </button>
-      <button type="button" class="kpi" @click="router.push('/risk-radar')">
+      <button v-if="canOpenRiskRadar" type="button" class="kpi" @click="router.push('/risk-radar')">
         <span class="kpi-label">风险事项</span>
         <strong class="kpi-value" :class="{ danger: riskCount > 0 }">{{ riskCount }}</strong>
         <span class="kpi-hint">来自风险雷达的待处理项</span>
       </button>
-      <button type="button" class="kpi" @click="router.push('/workflow-overview')">
+      <button v-if="canOpenWorkflow" type="button" class="kpi" @click="router.push('/workflow-overview')">
         <span class="kpi-label">流程总览</span>
         <strong class="kpi-value">→</strong>
         <span class="kpi-hint">八个业务节点进度</span>
@@ -141,7 +153,7 @@ onMounted(load)
       <section class="panel">
         <header class="panel-head">
           <h2>我的待办审批</h2>
-          <el-button link type="primary" @click="router.push('/approvals')">全部</el-button>
+          <el-button v-if="canOpenApprovals" link type="primary" @click="router.push('/approvals')">全部</el-button>
         </header>
         <div v-loading="loading" class="panel-body">
           <div v-if="!approvals.items.length" class="empty">当前没有待审批单据</div>
@@ -164,7 +176,7 @@ onMounted(load)
       <section class="panel">
         <header class="panel-head">
           <h2>消息与异常</h2>
-          <el-button link type="primary" @click="router.push('/inbox')">消息中心</el-button>
+          <el-button v-if="canOpenInbox" link type="primary" @click="router.push('/inbox')">消息中心</el-button>
         </header>
         <div v-loading="loading" class="panel-body">
           <div v-if="!messages.length" class="empty">暂无新消息</div>
@@ -188,7 +200,7 @@ onMounted(load)
       <section class="panel">
         <header class="panel-head">
           <h2>异常与风险</h2>
-          <el-button link type="primary" @click="router.push('/risk-radar')">风险雷达</el-button>
+          <el-button v-if="canOpenRiskRadar" link type="primary" @click="router.push('/risk-radar')">风险雷达</el-button>
         </header>
         <div v-loading="loading" class="panel-body">
           <div v-if="!risks.length" class="empty">暂无风险提示</div>
@@ -207,7 +219,7 @@ onMounted(load)
       <section class="panel">
         <header class="panel-head">
           <h2>AI 建议</h2>
-          <el-button link type="primary" @click="router.push('/ai')">AI 助手</el-button>
+          <el-button v-if="canOpenAiAssistant" link type="primary" @click="router.push('/ai')">AI 助手</el-button>
         </header>
         <div v-loading="loading" class="panel-body">
           <div v-if="!suggestions.length" class="empty">AI 暂未生成建议</div>

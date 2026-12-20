@@ -129,14 +129,36 @@ MODULES: Dict[str, dict] = {
             "item.amount": {"label": "金额", "type": "float", "item": True},
         },
     },
-    # 以下业务在现有 ERP 中存在页面与数据模型，但缺少可安全复用的导入入口
     "inbound": {
-        "label": "仓库管理（入库单）",
-        "supported": False,
+        "label": "入库单",
+        "supported": True,
         "permission": "inbound:manage",
-        "reason": "入库单必须关联采购订单或仓库库位，首期请使用入库单页面或照片识别建单",
-        "fields": {},
+        "entity": "InboundOrder",
+        "fields": {
+            # ---- 表头区：来自「标签：值」信息块；除备注外也可作为平铺表的列 ----
+            "inbound_no": {"label": "入库单号", "type": "text"},
+            "inbound_type": {"label": "入库类型", "type": "text"},
+            "supplier_name": {"label": "供应商", "type": "text"},
+            "purchase_order_no": {"label": "关联采购订单", "type": "text"},
+            "warehouse_name": {"label": "入库仓库", "type": "text"},
+            "receipt_date": {"label": "入库日期", "type": "date"},
+            "handler": {"label": "经办人", "type": "text"},
+            "remark": {"label": "单据备注", "type": "text", "context_only": True},
+            # ---- 明细列：一行一条入库明细 ----
+            "item.sku": {"label": "商品编码", "type": "text", "item": True},
+            "item.product_name": {"label": "商品名称", "type": "text", "item": True},
+            "item.spec": {"label": "规格", "type": "text", "item": True},
+            "item.unit": {"label": "单位", "type": "text", "item": True},
+            "item.quantity": {"label": "数量", "type": "number", "required": True, "item": True},
+            "item.unit_price": {"label": "单价", "type": "float", "required": True, "item": True},
+            "item.tax_rate": {"label": "税率", "type": "float", "item": True},
+            "item.batch_no": {"label": "批次号", "type": "text", "item": True},
+            "item.production_date": {"label": "生产日期", "type": "date", "item": True},
+            "item.expiry_date": {"label": "有效期", "type": "date", "item": True},
+            "item.remark": {"label": "明细备注", "type": "text", "item": True},
+        },
     },
+    # 以下业务在现有 ERP 中存在页面与数据模型，但缺少可安全复用的导入入口
     "outbound": {
         "label": "仓库管理（出库单）",
         "supported": False,
@@ -319,6 +341,66 @@ CONTEXT_ALIASES: Dict[str, Dict[str, List[str]]] = {
     },
 }
 
+# 入库单表头：入库单号/入库类型/供应商/关联采购订单/入库仓库/入库日期/经办人/备注。
+# 除备注外这些字段也可以直接作为平铺表（CSV 每行重复表头值）的列。
+INBOUND_HEADER_ALIASES: Dict[str, List[str]] = {
+    "inbound_no": [
+        "入库单号", "入库单编号", "入库编号", "收货单号", "到货单号", "入库单据号",
+        "单据编号", "单据号", "单号", "inbound no", "inbound_no", "receipt no",
+    ],
+    "inbound_type": ["入库类型", "入库方式", "入库业务类型", "业务类型", "类型", "inbound type"],
+    "supplier_name": [
+        "供应商", "供应商名称", "供货单位", "供货商", "供货单位名称", "供应单位", "厂家",
+        "supplier", "supplier name", "vendor",
+    ],
+    "purchase_order_no": [
+        "关联采购订单", "关联采购单", "采购订单号", "采购订单编号", "采购订单", "采购单号",
+        "采购单编号", "采购单", "po no", "purchase order no", "purchase order",
+    ],
+    "warehouse_name": [
+        "入库仓库", "收货仓库", "到货仓库", "仓库", "仓库名称", "入库仓", "warehouse",
+        "warehouse name",
+    ],
+    "receipt_date": ["入库日期", "收货日期", "到货日期", "入库时间", "日期", "receipt date", "inbound date", "date"],
+    "handler": ["经办人", "经办", "经办人员", "制单人", "制单员", "收货人", "操作员", "handler", "operator"],
+    "remark": ["备注", "单据备注", "说明", "remark", "remarks", "note"],
+}
+CONTEXT_ALIASES["inbound"] = {field: list(names) for field, names in INBOUND_HEADER_ALIASES.items()}
+for _field, _names in INBOUND_HEADER_ALIASES.items():
+    if _field != "remark":  # 单据备注只从表头信息区读取，表内「备注」列归明细备注
+        ALIASES["inbound.%s" % _field] = list(_names)
+del _field, _names
+
+# 入库单明细列：一行一条入库明细；规格/单位用于匹配商品与校验单位换算
+ALIASES.update(
+    {
+        "inbound.item.sku": [
+            "商品编码", "商品编号", "产品编码", "产品编号", "物料编码", "物料编号", "货号", "料号",
+            "编码", "商品代码", "sku", "item code", "product code", "code",
+        ],
+        "inbound.item.product_name": [
+            "商品名称", "产品名称", "品名", "物料名称", "货品名称", "名称", "商品", "产品",
+            "product name", "item name", "name",
+        ],
+        "inbound.item.spec": ["规格", "规格型号", "型号", "规格/型号", "规格及型号", "spec", "model", "specification"],
+        "inbound.item.unit": ["单位", "计量单位", "基本单位", "交易单位", "unit", "uom"],
+        "inbound.item.quantity": [
+            "数量", "入库数量", "实收数量", "收货数量", "到货数量", "qty", "quantity",
+        ],
+        "inbound.item.unit_price": [
+            "单价", "入库单价", "采购单价", "含税单价", "不含税单价", "价格", "unit price", "price",
+        ],
+        "inbound.item.tax_rate": ["税率", "进项税率", "增值税率", "tax rate", "tax"],
+        "inbound.item.batch_no": ["批次", "批次号", "批号", "batch", "batch no"],
+        "inbound.item.production_date": ["生产日期", "制造日期", "production date", "mfg date"],
+        "inbound.item.expiry_date": [
+            "有效期", "有效期至", "到期日", "失效日期", "失效期", "效期", "expiry", "expiry date",
+            "expiration date", "expire date",
+        ],
+        "inbound.item.remark": ["备注", "明细备注", "行备注", "入库备注", "说明", "remarks", "remark", "note"],
+    }
+)
+
 
 CLASSIFY_KEYWORDS: Dict[str, List[str]] = {
     "customer": ["客户资料", "客户信息", "客户名称", "客户清单", "客户列表", "联系人", "联系电话", "信用额度", "客户等级"],
@@ -328,8 +410,8 @@ CLASSIFY_KEYWORDS: Dict[str, List[str]] = {
     "purchase_order": ["采购订单", "采购单", "采购日期", "采购数量", "采购单价", "订购", "供应商"],
     "sales_order": ["销售订单", "销售单", "销售日期", "销售数量", "销售单价", "购货单位", "订货"],
     "quotation": ["报价单", "报价", "报价日期", "有效期", "报价明细", "销售报价"],
-    "inbound": ["入库单", "入库", "收货单", "到货单"],
-    "outbound": ["出库单", "出库", "发货单", "送货单"],
+    "inbound": ["入库单", "采购入库", "入库", "收货单", "到货单", "送货单", "送货", "收料单", "入库通知单"],
+    "outbound": ["出库单", "出库", "发货单", "销售出库单"],
     "return": ["退货单", "退货", "退款", "退料"],
     "receivable": ["应收账款", "应收", "欠款", "账单", "对账单"],
     "payable": ["应付账款", "应付", "付款计划", "供应商对账"],

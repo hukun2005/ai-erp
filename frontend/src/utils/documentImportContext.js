@@ -36,8 +36,24 @@ export const DOC_IMPORT_CENTER_CONTEXTS = {
     module: 'inventory',
     docType: 'inventory',
     source: 'warehouse-center',
-    // 入库单在 registry 中标记 supported=false，这里只做禁用原因说明，不提供导入
+    // 入库单是否可选以 /document-import/status 的 supported/allowed 为准，
+    // 这里只声明「仓储中心还关心入库单」，不硬编码可导入结论。
     noteModules: ['inbound'],
+  },
+  // 入库单专用入口：上传时预选 module=inbound，仍未绕过解析、映射、校验与人工确认。
+  inbound: {
+    center: '入库单',
+    module: 'inbound',
+    docType: 'inbound',
+    source: 'inbound-entry',
+    noteModules: [],
+  },
+  warehouse_inbound: {
+    center: '仓储中心',
+    module: 'inbound',
+    docType: 'inbound',
+    source: 'warehouse-inbound',
+    noteModules: [],
   },
   production: {
     center: '生产中心',

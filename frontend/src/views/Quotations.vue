@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { customerApi, productApi, quoteApi } from '../api'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -62,6 +63,7 @@ function openCreate() {
   Object.assign(form, blank())
   dialogVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function openEdit(row) {
   editingId.value = row.id

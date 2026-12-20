@@ -5,9 +5,11 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { searchApi } from '../api'
 import { useUserStore } from '../stores/user'
-import { availableQuickActions, recentNavItems, toNavItem, visibleRoutes } from '../utils/nav'
+import { availableQuickActions, recentNavItems, toNavItem } from '../utils/nav'
+import { accessibleRoutesFor, canAccessLocation } from '../utils/centerPermissions'
 
 const route = useRoute()
 const router = useRouter()
@@ -43,15 +45,13 @@ function rememberKeyword(text) {
 let debounceTimer = null
 let requestSeq = 0
 
-const routes = computed(() => {
-  const base = visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm)
-  // 与侧栏共用后端菜单授权，旧系统地址不在命令面板重复出现。
-  const allowed = userStore.menuPageNames
-  if (!allowed.length) return base
-  return base.filter((item) => allowed.includes(item.name))
-})
+// 与侧栏/顶栏共用统一口径：最终有效权限 + 后端菜单（或明确 legacy）+ 当前账号有可用菜单快照。
+// 旧系统地址（legacy）仅保留直达兼容，不在命令面板重复出现。
+const routes = computed(() => accessibleRoutesFor(userStore).filter((item) => !item.meta?.legacy))
 const navPool = computed(() => routes.value.map(toNavItem))
-const quickPool = computed(() => availableQuickActions(userStore.hasPerm))
+const quickPool = computed(() =>
+  availableQuickActions(userStore.hasPerm, (action) => canAccessLocation(userStore, action.path)),
+)
 const recent = computed(() => recentNavItems(routes.value).filter((item) => item.path !== route.path))
 
 function navEntry(item) {
@@ -153,12 +153,17 @@ function open() {
   visible.value = true
   keyword.value = ''
   remoteGroups.value = []
+  requestSeq += 1
+  loading.value = false
   activeIndex.value = 0
   nextTick(() => inputRef.value?.focus())
 }
 
 function close() {
   visible.value = false
+  remoteGroups.value = []
+  loading.value = false
+  requestSeq += 1
 }
 
 function choose(item) {
@@ -167,6 +172,11 @@ function choose(item) {
   if (item.history) {
     keyword.value = item.title
     nextTick(() => inputRef.value?.focus())
+    return
+  }
+  if (item.path && !canAccessLocation(userStore, item.path)) {
+    ElMessage.warning('当前账号无权访问该入口')
+    remoteGroups.value = []
     return
   }
   if (item.badge) rememberKeyword(keyword.value)
@@ -207,18 +217,37 @@ watch(keyword, (value) => {
     return
   }
   loading.value = true
+  const ownerId = userStore.user?.id
   debounceTimer = setTimeout(async () => {
     const seq = ++requestSeq
     try {
       const data = await searchApi.search(text)
-      if (seq === requestSeq) remoteGroups.value = data.groups || []
+      if (seq !== requestSeq || ownerId !== userStore.user?.id || !userStore.token) return
+      // 后端结果已按最终有效权限过滤；前端再按菜单/路由口径复核入口，过滤越权或已失效的旧链接。
+      remoteGroups.value = (data.groups || [])
+        .map((group) => ({
+          ...group,
+          items: (group.items || []).filter((item) => !item.path || canAccessLocation(userStore, item.path)),
+        }))
+        .filter((group) => group.items.length)
     } catch (err) {
-      if (seq === requestSeq) remoteGroups.value = []
+      if (seq === requestSeq && ownerId === userStore.user?.id) remoteGroups.value = []
     } finally {
-      if (seq === requestSeq) loading.value = false
+      if (seq === requestSeq && ownerId === userStore.user?.id) loading.value = false
     }
   }, 180)
 })
+
+// 切换账号 / 权限刷新后，上一个账号或旧权限口径的远程搜索结果立即作废。
+watch(
+  () => [userStore.user?.id, userStore.menu],
+  () => {
+    remoteGroups.value = []
+    loading.value = false
+    requestSeq += 1
+    activeIndex.value = 0
+  },
+)
 
 function isTypingTarget(target) {
   if (!target || !(target instanceof HTMLElement)) return false

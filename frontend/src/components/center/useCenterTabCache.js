@@ -83,7 +83,9 @@ export function useCenterTabCache({ prefix, active, availableTabs, attribute = '
     }
   }
 
-  watch([active, availableKey], ([name]) => touch(name), { immediate: true })
+  // 同步维护 LRU：切标签后 DOM/插件立即读取 data-cached-tabs 时顺序已确定，
+  // 也避免权限过滤触发的 availableTabs 重算把 touch 延后到下一次渲染。
+  watch([active, availableKey], ([name]) => touch(name), { immediate: true, flush: 'sync' })
 
   const cacheInclude = computed(() => visited.value.map((name) => cacheName(name)))
 

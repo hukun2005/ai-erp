@@ -1,12 +1,15 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { purchaseApi, returnsApi, salesApi, templateApi } from '../api'
 import { printDocument } from '../utils/print'
 import { useUserStore } from '../stores/user'
+import { useQuickCreate } from '../utils/quickCreate'
 import ReturnEntryWorkspace from './warehouse/ReturnEntryWorkspace.vue'
 
 const userStore = useUserStore()
+const route = useRoute()
 const salesPrintTemplate = ref(null)
 const purchasePrintTemplate = ref(null)
 const canSales = computed(() => userStore.hasPerm('sales:view'))
@@ -80,6 +83,16 @@ async function openCreate() {
   workspaceKind.value = kind.value
   workspaceVisible.value = true
 }
+
+// 顶栏统一创建中心带 ?new=1（采购退货附带 kind=purchase）时直接打开原退货工作区，
+// 并按 query.kind 切换到销售/采购退货，不改变页面内「新建」按钮的现有行为。
+function openCreateFromQuick() {
+  const wanted = String(route.query.kind || '')
+  if (wanted === 'purchase' && canPurchase.value && kind.value !== 'purchase') switchKind('purchase')
+  if (wanted === 'sales' && canSales.value && kind.value !== 'sales') switchKind('sales')
+  openCreate()
+}
+useQuickCreate(openCreateFromQuick)
 
 async function onOrderChange(orderId) {
   const api = kind.value === 'sales' ? returnsApi.salesAvailable : returnsApi.purchaseAvailable

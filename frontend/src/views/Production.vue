@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useQuickCreate } from '../utils/quickCreate'
 import DynamicTableView from '../components/DynamicTableView.vue'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
@@ -90,6 +91,7 @@ function openCreate() {
   productionWorkspaceId.value = null
   productionWorkspaceVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function openWorkspace(row) {
   productionWorkspaceId.value = row.id

@@ -8,6 +8,7 @@ import StockDetailPanel from '../components/StockDetailPanel.vue'
 import BomTreeExplorer from '../components/bom/BomTreeExplorer.vue'
 import BomImpactPanel from '../components/bom/BomImpactPanel.vue'
 import BomMaterialDrawer from '../components/bom/BomMaterialDrawer.vue'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -115,6 +116,7 @@ function openCreate() {
   bomWorkspaceId.value = null
   bomWorkspaceVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function openEdit(row) {
   bomWorkspaceId.value = row.id

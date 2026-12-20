@@ -18,18 +18,24 @@ import { useUiStore } from '../stores/ui'
 import { useTabsStore } from '../stores/tabs'
 import { inboxApi } from '../api'
 import {
-  availableQuickActions,
-  buildNavGroups,
   buildNavGroupsFromMenu,
   recentNavItems,
   rememberVisit,
-  visibleRoutes,
 } from '../utils/nav'
+import {
+  accessibleRoutesFor,
+  canAccessLocation,
+  canAccessRouteName,
+  canAccessTopTab,
+  filterTopTabsByPermissions,
+  firstAccessibleRoute,
+} from '../utils/centerPermissions'
 import CommandPalette from '../components/CommandPalette.vue'
 import AiContextPanel from '../components/AiContextPanel.vue'
 import MobileTabBar from '../components/MobileTabBar.vue'
 import SideNav from '../components/SideNav.vue'
 import GlobalDocumentImportDrawer from '../components/GlobalDocumentImportDrawer.vue'
+import BusinessCreationCenter from '../components/creation/BusinessCreationCenter.vue'
 import { useBreakpoint } from '../composables/useBreakpoint'
 import { loadDocumentImportStatus, useDocumentImportAccess } from '../composables/useDocumentImportAccess'
 import { openDocumentImport } from '../utils/documentImportContext'
@@ -69,26 +75,13 @@ async function loadUnread() {
   }
 }
 
-const baseRoutes = computed(() => visibleRoutes(userStore.hasPerm, userStore.hasAnyPerm))
-const routes = computed(() => {
-  const base = baseRoutes.value
-  // 后端菜单是导航权威：旧系统地址仅保留直达兼容，不重复出现在侧栏。
-  const allowed = userStore.menuPageNames
-  if (!allowed.length) return base
-  return base.filter((item) => allowed.includes(item.name))
-})
-const accessibleRoutes = computed(() => {
-  const base = baseRoutes.value
-  const allowed = userStore.menuPageNames
-  if (!allowed.length) return base
-  return base.filter((item) => allowed.includes(item.name) || item.meta.legacy)
-})
-// 侧栏分组以 /auth/menus 的后端最终权限结果为权威：分组名/顺序/页面均来自后端，
-// 本地路由表只提供图标/描述/路径；后端菜单为空时回退到本地过滤（守卫会同步）。
-const groups = computed(() =>
-  userStore.menu?.length ? buildNavGroupsFromMenu(userStore.menu, routes.value) : buildNavGroups(routes.value),
-)
-const tabs = computed(() => tabsStore.tabs)
+// 后端 /auth/menus 最终菜单是唯一权威：未加载 / 失败且无同账号快照时不回退本地路由；
+// 成功空菜单也不回退本地全量路由；旧系统页仅保留 legacy 直达兼容，不重复出现在侧栏。
+const menuUsable = computed(() => userStore.menuUsable)
+const accessibleRoutes = computed(() => accessibleRoutesFor(userStore))
+const routes = computed(() => accessibleRoutes.value.filter((item) => !item.meta?.legacy))
+const groups = computed(() => (menuUsable.value ? buildNavGroupsFromMenu(userStore.menu, routes.value) : []))
+const tabs = computed(() => filterTopTabsByPermissions(tabsStore.tabs, userStore))
 const recent = computed(() => {
   recentVersion.value
   return recentNavItems(routes.value)
@@ -96,19 +89,28 @@ const recent = computed(() => {
 const currentRoute = computed(() =>
   accessibleRoutes.value.find((item) => `/${item.path}` === route.path),
 )
+const canAccessCurrentRoute = computed(() => (route.name ? canAccessRouteName(userStore, route.name) : false))
 const currentGroupName = computed(() => currentRoute.value?.meta.group || '经营工作台')
 const currentTitle = computed(() => route.meta.title || currentRoute.value?.meta.title || '经营看板')
-
-// 快捷新建：从任何页面一步进入开单，权限不足的入口直接不显示
-const quickActions = computed(() => availableQuickActions(userStore.hasPerm))
-
-// 智能文档导入：复用现有 /document-import → ai-hub?tab=document-import 路由与 document:view 权限。
-// 路由守卫以 ai-hub 的后端菜单授权为准；未拿到菜单时与守卫一致地回退到权限判断。
-const canImportDocuments = computed(() => {
-  if (!userStore.hasPerm('document:view')) return false
-  const allowed = userStore.menuPageNames
-  return !allowed.length || allowed.includes('ai-hub')
+const navState = computed(() => {
+  if (!menuUsable.value) return userStore.menuStatus === 'error' ? 'error' : 'loading'
+  return routes.value.length ? 'ready' : 'empty'
 })
+const navStateText = computed(() => {
+  if (navState.value === 'error') return '导航权限加载失败，请重试'
+  if (navState.value === 'empty') return '当前账号没有任何可访问的模块，请联系管理员'
+  return ''
+})
+
+// 快捷入口（AI 助手 / 智能文档导入 / 消息中心）与侧栏、顶部标签同一口径：
+// 最终有效权限 + 后端菜单（或明确 legacy 路由）+ 当前账号有可用菜单快照。
+const canOpenAiAssistant = computed(
+  () => userStore.hasPerm('ai:assist') && canAccessLocation(userStore, '/ai'),
+)
+const canOpenDocumentImport = computed(
+  () => canUseGlobalEntry.value && canAccessLocation(userStore, '/document-import'),
+)
+const canOpenInbox = computed(() => canAccessRouteName(userStore, 'inbox'))
 
 const navToggleLabel = computed(() => {
   if (isNarrow.value) return drawerOpen.value ? '关闭导航' : '打开导航'
@@ -126,26 +128,24 @@ const themeOptions = [
   { value: 'dark', label: '深色模式', icon: 'Moon' },
 ]
 
-// 手机端「更多工具」菜单：低频工具与快捷新建统一收纳，入口仍按权限裁剪。
+// 手机端「更多工具」菜单：低频工具统一收纳，入口仍按权限 + 菜单裁剪。
+// 快捷新建仅由顶栏的 BusinessCreationCenter 提供，避免出现两个「新建」入口。
 const toolMenuItems = computed(() => {
-  const items = quickActions.value.map((action, index) => ({
-    key: `quick-${index}`,
-    label: action.label,
-    icon: action.icon,
-    command: { kind: 'quick', action },
-  }))
-  items.push({
-    key: 'inbox',
-    label: unreadCount.value ? `消息中心（${unreadCount.value} 条未读）` : '消息中心',
-    icon: 'Bell',
-    divided: items.length > 0,
-    command: { kind: 'route', to: '/inbox' },
-  })
-  if (userStore.hasPerm('ai:assist')) {
+  const items = []
+  if (canOpenInbox.value) {
+    items.push({
+      key: 'inbox',
+      label: unreadCount.value ? `消息中心（${unreadCount.value} 条未读）` : '消息中心',
+      icon: 'Bell',
+      command: { kind: 'route', to: '/inbox' },
+    })
+  }
+  if (canOpenAiAssistant.value) {
     items.push({
       key: 'ai',
       label: 'AI 助手',
       icon: 'MagicStick',
+      divided: items.length > 0,
       command: { kind: 'route', to: '/ai' },
     })
   }
@@ -154,8 +154,7 @@ const toolMenuItems = computed(() => {
 
 function onToolCommand(command) {
   if (!command) return
-  if (command.kind === 'quick') goQuick(command.action)
-  else if (command.kind === 'route') router.push(command.to)
+  if (command.kind === 'route') router.push(command.to)
 }
 
 // 业务中心页面：内部 ?tab= 由 BusinessCenterTabs 承载，切换 tab 不应重建整页。
@@ -191,14 +190,16 @@ function centerVersion(path) {
  */
 const contentCacheKey = computed(() => {
   const current = route
-  if (!CENTER_CACHE_ROUTES.has(current.name)) return tabsStore.cacheKey(current)
+  // 账号维度纳入 KeepAlive key：即使发生同页签路径的账号切换也绝不命中上一个账号的组件实例
+  const accountKey = `u${userStore.userId || 'none'}`
+  if (!CENTER_CACHE_ROUTES.has(current.name)) return `${accountKey}:${tabsStore.cacheKey(current)}`
   const query = {}
   for (const [key, value] of Object.entries(current.query)) {
     // tab 是中心内页签，new 是一次性快捷新建动作；两者都不应销毁业务中心实例。
     if (!['tab', 'new'].includes(key)) query[key] = value
   }
   const base = router.resolve({ path: current.path, query, hash: current.hash }).fullPath
-  return `${base}#${centerVersion(current.path)}`
+  return `${accountKey}:${base}#${centerVersion(current.path)}`
 })
 
 function toggleNav() {
@@ -224,17 +225,33 @@ function openPalette() {
   window.dispatchEvent(new CustomEvent('erp-command-palette'))
 }
 
-function goQuick(action) {
-  router.push({ path: action.path, query: action.query })
+function tabAccessPredicate(tab) {
+  return canAccessTopTab(userStore, tab)
 }
+
+// 账号隔离 + 权限感知：绑定/恢复当前账号的页签，并按最新最终有效权限清理（被撤销的页签 bump 版本）。
+watch(
+  [() => userStore.user?.id, () => userStore.menu, () => userStore.menuUsable],
+  () => {
+    tabsStore.bindAccount(userStore.user?.id, tabAccessPredicate)
+    // 菜单快照由失败恢复为可用（或守卫刚写入新快照）后，补记当前合法页面的一级页签
+    if (route.name && route.meta?.title && canAccessRouteName(userStore, route.name)) {
+      tabsStore.addTab(route, tabAccessPredicate)
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => route.name,
   (name) => {
     if (!name) return
-    rememberVisit(name)
-    recentVersion.value += 1
-    if (route.meta?.title) tabsStore.addTab(route)
+    // 只有最终有效权限 + 菜单允许（或合法 legacy）的访问才记录最近访问 / 一级页签
+    if (canAccessRouteName(userStore, name)) {
+      rememberVisit(name)
+      recentVersion.value += 1
+      if (route.meta?.title) tabsStore.addTab(route, tabAccessPredicate)
+    }
     if (isNarrow.value) drawerOpen.value = false
   },
   { immediate: true },
@@ -254,12 +271,22 @@ function isActiveTab(tab) {
 
 function openTab(tab) {
   if (isActiveTab(tab)) return
+  if (!canAccessTopTab(userStore, tab)) {
+    ElMessage.warning(`当前账号无权访问「${tab.title || '该页面'}」`)
+    tabsStore.bindAccount(userStore.user?.id, tabAccessPredicate)
+    return
+  }
   router.push(tab.path)
+}
+
+function firstAllowedPath() {
+  const target = firstAccessibleRoute(userStore)
+  return target ? `/${target.path}` : '/dashboard'
 }
 
 function closeTab(tab) {
   const next = tabsStore.removeTab(tab.path)
-  if (isActiveTab(tab)) router.push(next || '/dashboard')
+  if (isActiveTab(tab)) router.push(next || firstAllowedPath())
 }
 
 function closeOtherTabs() {
@@ -268,7 +295,7 @@ function closeOtherTabs() {
 
 function closeAllTabs() {
   const next = tabsStore.closeAll()
-  router.push(next || '/dashboard')
+  router.push(next || firstAllowedPath())
 }
 
 function refreshCurrent() {
@@ -294,27 +321,20 @@ async function refreshPermissions() {
   try {
     // /auth/menus 返回最终有效权限 + 菜单 + perm_version + 最近到期时间（与路由守卫同源）
     await userStore.refreshMenu()
-    scheduleExpiryRefresh()
-    // 权限变化后同步刷新文档导入可用类型（allowed 由后端按最终有效权限计算）
-    if (userStore.hasPerm('document:view')) loadDocumentImportStatus(true).catch(() => {})
-    // 已打开的无权限页面立即重新检查授权
-    if (
-      route.name &&
-      !route.meta?.public &&
-      !accessibleRoutes.value.some((item) => item.name === route.name)
-    ) {
-      const target = routes.value[0]
-        ? `/${routes.value[0].path}`
-        : accessibleRoutes.value[0]
-          ? `/${accessibleRoutes.value[0].path}`
-          : ''
-      if (target && target !== route.path) {
-        ElMessage.warning(`当前账号已无权访问「${route.meta?.title || '当前页面'}」`)
-        await router.replace(target)
-      }
-    }
   } catch {
-    // 网络异常时保留当前界面，下一个周期继续尝试
+    // 网络异常 / 权限校验失败：同一账号保留上一次成功快照并在外壳提示；无快照时外壳显示失败态，不回退本地路由
+  }
+  scheduleExpiryRefresh()
+  // 权限变化后同步刷新文档导入可用类型（allowed 由后端按最终有效权限计算）
+  if (userStore.hasPerm('document:view')) loadDocumentImportStatus(true).catch(() => {})
+  // 已打开的无权限页面立即重新检查授权（保留路由守卫 + 后端 403 通知链路，不绕过）
+  if (!route.name || route.meta?.public) return
+  if (!userStore.menuUsable) return
+  if (accessibleRoutes.value.some((item) => item.name === route.name)) return
+  const target = firstAccessibleRoute(userStore)
+  if (target && target.name !== route.name) {
+    ElMessage.warning(`当前账号已无权访问「${route.meta?.title || '当前页面'}」`)
+    await router.replace(`/${target.path}`)
   }
 }
 
@@ -357,6 +377,7 @@ onBeforeUnmount(() => {
 async function handleLogout() {
   await ElMessageBox.confirm('确定要退出登录吗？', '提示', { type: 'warning' })
   userStore.logout()
+  tabsStore.resetMemory()
   router.push('/login')
 }
 </script>
@@ -375,11 +396,18 @@ async function handleLogout() {
           <span>智能管理系统</span>
         </div>
       </div>
+      <p v-if="menuUsable && userStore.menuStatus === 'error'" class="nav-stale" role="status" data-testid="nav-stale-banner">
+        <span>权限校验暂不可用，显示最近一次成功校验的菜单</span>
+        <button type="button" @click="refreshPermissions">重试</button>
+      </p>
       <SideNav
         :groups="groups"
         :recent="recent"
         :active-path="route.path"
         :collapsed="collapsed"
+        :state="navState"
+        :state-text="navStateText"
+        @retry="refreshPermissions"
       />
     </aside>
 
@@ -396,7 +424,14 @@ async function handleLogout() {
               <el-icon><Close /></el-icon>
             </button>
           </div>
-          <SideNav :groups="groups" :recent="recent" :active-path="route.path" />
+          <SideNav
+            :groups="groups"
+            :recent="recent"
+            :active-path="route.path"
+            :state="navState"
+            :state-text="navStateText"
+            @retry="refreshPermissions"
+          />
         </aside>
       </div>
     </template>
@@ -443,7 +478,7 @@ async function handleLogout() {
           </button>
 
           <button
-            v-if="canUseGlobalEntry"
+            v-if="canOpenDocumentImport"
             type="button"
             class="doc-import-btn"
             aria-label="智能文档导入"
@@ -455,35 +490,11 @@ async function handleLogout() {
             <span class="doc-import-text">智能文档导入</span>
           </button>
 
-          <el-dropdown
-            v-if="quickActions.length"
-            trigger="click"
-            placement="bottom-end"
-            class="quick-create-dropdown"
-            @command="goQuick"
-          >
-            <button
-              type="button"
-              class="create-btn"
-              aria-label="快捷新建"
-              title="快捷新建"
-              data-testid="topbar-quick-create"
-            >
-
-              <el-icon><Plus /></el-icon>
-              <span>新建</span>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu class="quick-menu">
-                <el-dropdown-item v-for="action in quickActions" :key="action.label" :command="action">
-                  <el-icon><component :is="action.icon" /></el-icon>
-                  <span>{{ action.label }}</span>
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <!-- 统一业务创建中心：单个「新建」触发按钮 + 按最终权限过滤的创建对话框（自包含组件） -->
+          <BusinessCreationCenter />
 
           <el-dropdown
+            v-if="toolMenuItems.length"
             trigger="click"
             placement="bottom-end"
             class="topbar-tools"
@@ -516,6 +527,7 @@ async function handleLogout() {
 
         <div class="topbar-right" data-testid="topbar-right">
           <router-link
+            v-if="canOpenInbox"
             to="/inbox"
             class="bell-btn"
             :aria-label="`消息中心（${unreadCount} 条未读）`"
@@ -528,7 +540,7 @@ async function handleLogout() {
           </router-link>
 
           <router-link
-            v-if="userStore.hasPerm('ai:assist')"
+            v-if="canOpenAiAssistant"
             to="/ai"
             class="ai-chip"
             aria-label="AI 助手"
@@ -622,7 +634,7 @@ async function handleLogout() {
         </div>
       </header>
 
-      <nav v-if="!isMobile" class="page-tabs" aria-label="已打开页面">
+      <nav v-if="!isMobile && tabs.length" class="page-tabs" aria-label="已打开页面" data-testid="page-tabs">
         <div class="tabs-scroll">
           <button
             v-for="tab in tabs"
@@ -660,13 +672,42 @@ async function handleLogout() {
       </nav>
 
       <main class="content">
-        <router-view v-slot="{ Component }">
-          <transition name="page-fade" mode="out-in">
-            <keep-alive :max="10">
-              <component :is="Component" :key="contentCacheKey" />
-            </keep-alive>
-          </transition>
-        </router-view>
+        <div v-if="!menuUsable" class="shell-state" data-testid="menu-state" role="status">
+          <template v-if="navState === 'error'">
+            <el-icon class="shell-state-icon"><WarningFilled /></el-icon>
+            <h2>导航权限加载失败</h2>
+            <p>{{ userStore.menuError || '暂时无法连接权限服务，请稍后重试。' }}</p>
+            <el-button type="primary" @click="refreshPermissions">重新加载</el-button>
+          </template>
+          <template v-else>
+            <el-icon class="shell-state-icon is-loading"><Loading /></el-icon>
+            <h2>正在加载导航权限…</h2>
+            <p>正在获取当前账号可访问的菜单与页面。</p>
+          </template>
+        </div>
+        <div v-else-if="!accessibleRoutes.length" class="shell-state" data-testid="no-accessible-pages" role="alert">
+          <el-icon class="shell-state-icon"><Lock /></el-icon>
+          <h2>当前账号没有可访问的业务页面</h2>
+          <p>后端返回的最终有效菜单为空，请联系管理员为当前账号授权后再使用。</p>
+          <el-button @click="handleLogout">退出登录</el-button>
+        </div>
+        <template v-else>
+          <!-- 当前页权限被撤销到跳转完成之间：隐藏内容但不销毁 KeepAlive（合法页面筛选/草稿缓存保留） -->
+          <div v-show="canAccessCurrentRoute" class="router-stage">
+            <router-view v-slot="{ Component }">
+              <transition name="page-fade" mode="out-in">
+                <keep-alive :max="10">
+                  <component :is="Component" :key="contentCacheKey" />
+                </keep-alive>
+              </transition>
+            </router-view>
+          </div>
+          <div v-if="!canAccessCurrentRoute" class="shell-state" data-testid="current-route-denied" role="alert">
+            <el-icon class="shell-state-icon"><Lock /></el-icon>
+            <h2>当前账号无权访问「{{ route.meta?.title || '该页面' }}」</h2>
+            <p>正在校验最新权限，请稍候…</p>
+          </div>
+        </template>
       </main>
     </div>
 
@@ -1358,5 +1399,72 @@ async function handleLogout() {
 /* 手机端：底部快捷导航固定，内容区留出安全距离 */
 .with-mobile-tabbar .content {
   padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 权限菜单同步失败但仍有当前账号上一次成功快照时的非阻塞提示 */
+.nav-stale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 10px 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: var(--erp-radius-sm);
+  color: #fcd34d;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.nav-stale button {
+  flex-shrink: 0;
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: #fcd34d;
+  text-decoration: underline;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+}
+
+/* 外壳权限状态（加载中 / 加载失败 / 空菜单 / 当前页无权）——不渲染 router-view，避免加载页面组件或展示经营数据 */
+.shell-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 60vh;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--erp-text-secondary);
+}
+
+.shell-state h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--erp-text-primary);
+}
+
+.shell-state p {
+  margin: 0;
+  max-width: 520px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.shell-state-icon {
+  font-size: 36px;
+  color: var(--erp-text-tertiary);
+}
+
+.shell-state-icon.is-loading {
+  animation: shell-state-spin 1.1s linear infinite;
+}
+
+@keyframes shell-state-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

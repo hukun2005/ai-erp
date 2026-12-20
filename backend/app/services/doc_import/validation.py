@@ -8,10 +8,12 @@ from __future__ import annotations
 import re
 from typing import Dict, Iterable, List, Optional
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...models import Product, PurchaseOrder, Quotation, SalesOrder
+from ...models import InboundOrder, Product, PurchaseOrder, Quotation, SalesOrder, Warehouse
+from .. import units as unit_service
 from . import registry
 
 
@@ -76,6 +78,8 @@ def validate_row(
         _validate_order(db, module, normalized, match, issues)
     elif module == "bom":
         _validate_bom(normalized, match, issues)
+    elif module == "inbound":
+        _validate_inbound(db, normalized, match, issues)
 
     if duplicate_keys and row_no:
         key = duplicate_key(module, normalized)
@@ -239,6 +243,189 @@ def _validate_bom(normalized: Dict[str, object], match: dict, issues: List[dict]
         )
 
 
+def _validate_inbound(db: Session, normalized: Dict[str, object], match: dict, issues: List[dict]) -> None:
+    """入库单导入校验：只创建草稿，所以主数据必须已存在且精确匹配，不做自动创建。
+
+    与入库单创建接口保持同一套约束：供应商/仓库必填、商品必须是原料、启用批次管理的商品
+    必须填批次号、关联采购订单时供应商与商品必须属于该订单、单位换算后基本单位数量必须为整数。
+    """
+    partner = match.get("partner") or {}
+    if partner.get("status") == "conflict":
+        issues.append(_issue("error", "供应商匹配存在冲突，请先处理主数据", "supplier_name"))
+    elif partner.get("status") != "matched":
+        issues.append(
+            _issue(
+                "error",
+                "供应商在系统中不存在或未精确匹配，请先导入供应商资料或核对名称（不会自动创建）",
+                "supplier_name",
+            )
+        )
+
+    product = match.get("product") or {}
+    if product.get("status") == "conflict":
+        issues.append(_issue("error", "商品匹配存在冲突，请补充商品编码或规格", "item.sku"))
+    elif product.get("status") != "matched":
+        issues.append(
+            _issue(
+                "error",
+                "商品在系统中不存在或未精确匹配，请先导入商品资料或核对编码/名称（不会自动创建）",
+                "item.sku",
+            )
+        )
+    for warning in match.get("warnings") or []:
+        issues.append(_issue("warning", str(warning), ""))
+
+    product_record = None
+    if product.get("entity_id"):
+        product_record = db.get(Product, int(product["entity_id"]))
+        if product_record is not None:
+            if product_record.product_type != "raw_material":
+                issues.append(
+                    _issue(
+                        "error",
+                        "入库单只能使用原料商品：「%s」不是原料" % product_record.name,
+                        "item.sku",
+                    )
+                )
+            if product_record.batch_managed and _empty(normalized.get("item.batch_no")):
+                issues.append(
+                    _issue(
+                        "error",
+                        "商品「%s」已启用批次管理，入库必须填写批次号" % product_record.name,
+                        "item.batch_no",
+                    )
+                )
+
+    warehouse_name = str(normalized.get("warehouse_name") or "").strip()
+    warehouse_match = match.get("warehouse") or {}
+    if not warehouse_match.get("entity_id"):
+        if not warehouse_name:
+            issues.append(_issue("error", "缺少入库仓库，请补充「入库仓库」", "warehouse_name"))
+        else:
+            issues.append(
+                _issue(
+                    "error",
+                    "入库仓库「%s」在系统中不存在，请先在仓库与库位中新建（不会自动创建）" % warehouse_name,
+                    "warehouse_name",
+                )
+            )
+    else:
+        warehouse = db.get(Warehouse, int(warehouse_match["entity_id"]))
+        if warehouse is None:
+            issues.append(_issue("error", "入库仓库不存在", "warehouse_name"))
+        elif not warehouse.is_active:
+            issues.append(
+                _issue("error", "入库仓库「%s」已停用，不能用于入库" % warehouse.name, "warehouse_name")
+            )
+
+    quantity = normalized.get("item.quantity")
+    if not _empty(quantity):
+        qty = None
+        try:
+            qty = float(quantity)
+        except (TypeError, ValueError):
+            issues.append(_issue("error", "数量格式不合法：%s" % quantity, "item.quantity"))
+        if qty is not None:
+            if qty <= 0:
+                issues.append(_issue("error", "数量必须大于 0", "item.quantity"))
+            elif product_record is not None:
+                unit = str(normalized.get("item.unit") or "").strip()
+                try:
+                    unit_service.to_base(db, product_record, qty, unit)
+                except HTTPException as exc:
+                    issues.append(
+                        _issue(
+                            "error",
+                            str(getattr(exc, "detail", "") or "单位换算失败"),
+                            "item.unit",
+                        )
+                    )
+
+    unit_price = normalized.get("item.unit_price")
+    if not _empty(unit_price):
+        try:
+            if float(unit_price) < 0:
+                issues.append(_issue("error", "单价不能为负数", "item.unit_price"))
+        except (TypeError, ValueError):
+            issues.append(_issue("error", "单价格式不合法：%s" % unit_price, "item.unit_price"))
+
+    tax_rate = normalized.get("item.tax_rate")
+    if not _empty(tax_rate):
+        try:
+            rate = float(tax_rate)
+            if rate < 0 or rate > 100:
+                issues.append(_issue("error", "税率必须在 0 到 100 之间", "item.tax_rate"))
+        except (TypeError, ValueError):
+            issues.append(_issue("error", "税率格式不合法：%s" % tax_rate, "item.tax_rate"))
+
+    production = str(normalized.get("item.production_date") or "").strip()
+    expiry = str(normalized.get("item.expiry_date") or "").strip()
+    receipt = str(normalized.get("receipt_date") or "").strip()
+    if production and expiry and production > expiry:
+        issues.append(_issue("warning", "有效期早于生产日期，请核对", "item.expiry_date"))
+    if receipt and expiry and expiry < receipt:
+        issues.append(_issue("warning", "有效期早于入库日期，请核对", "item.expiry_date"))
+
+    po_no = str(normalized.get("purchase_order_no") or "").strip()
+    po_match = match.get("purchase_order") or {}
+    if po_no:
+        order = db.get(PurchaseOrder, int(po_match["entity_id"])) if po_match.get("entity_id") else None
+        if order is None:
+            issues.append(
+                _issue(
+                    "error",
+                    "关联采购订单「%s」不存在，不能关联" % po_no,
+                    "purchase_order_no",
+                )
+            )
+        else:
+            if order.status == "cancelled":
+                issues.append(
+                    _issue(
+                        "error",
+                        "采购订单 %s 已取消，不能再入库" % order.order_no,
+                        "purchase_order_no",
+                    )
+                )
+            if partner.get("entity_id") is not None and order.supplier_id != int(partner["entity_id"]):
+                issues.append(
+                    _issue(
+                        "error",
+                        "入库供应商与采购订单 %s 的供应商不一致" % order.order_no,
+                        "supplier_name",
+                    )
+                )
+            if product.get("entity_id") is not None:
+                ordered_ids = {item.product_id for item in order.items}
+                if int(product["entity_id"]) not in ordered_ids:
+                    issues.append(
+                        _issue(
+                            "error",
+                            "商品不在采购订单 %s 的明细中，请拆单入库" % order.order_no,
+                            "item.sku",
+                        )
+                    )
+
+    inbound_no = str(normalized.get("inbound_no") or "").strip()
+    if inbound_no:
+        if len(inbound_no) > 40:
+            issues.append(_issue("error", "入库单号最多 40 个字符", "inbound_no"))
+        elif db.scalar(select(InboundOrder.id).where(InboundOrder.inbound_no == inbound_no)):
+            issues.append(
+                _issue("error", "入库单号 %s 已存在，不能重复导入" % inbound_no, "inbound_no")
+            )
+
+    if str(normalized.get("inbound_type") or "").strip() or str(normalized.get("handler") or "").strip():
+        issues.append(
+            _issue(
+                "warning",
+                "入库单没有独立的「入库类型」「经办人」字段：这两项按原文留存在识别信息中，"
+                "不改变入库单状态、创建人或库存",
+                "",
+            )
+        )
+
+
 def duplicate_key(module: str, normalized: Dict[str, object]) -> str:
     if module == "customer":
         return str(normalized.get("name") or "").strip()
@@ -255,6 +442,11 @@ def duplicate_key(module: str, normalized: Dict[str, object]) -> str:
         parent = str(normalized.get("parent_sku") or normalized.get("parent_name") or "").strip()
         child = str(normalized.get("sku") or normalized.get("product_name") or "").strip()
         return "%s|%s" % (parent, child) if parent and child else ""
+    if module == "inbound":
+        inbound_no = str(normalized.get("inbound_no") or "").strip()
+        item_key = str(normalized.get("item.sku") or normalized.get("item.product_name") or "").strip()
+        batch_no = str(normalized.get("item.batch_no") or "").strip()
+        return "%s|%s|%s" % (inbound_no, item_key, batch_no) if item_key else ""
     order_no = str(normalized.get("order_no") or normalized.get("quote_no") or "").strip()
     sku = str(normalized.get("item.sku") or normalized.get("item.product_name") or "").strip()
     return "%s|%s" % (order_no, sku) if order_no else ""

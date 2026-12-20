@@ -249,6 +249,29 @@ def _build_rows(
         if key and key not in duplicate_keys:
             duplicate_keys[key] = position
 
+    # 入库单按「入库单号」聚合为一张草稿：同一单号的行必须共享表头信息
+    if module == "inbound":
+        group_headers: Dict[str, tuple] = {}
+        for draft in drafts:
+            if draft["excluded"]:
+                continue
+            normalized = draft["normalized"]
+            key = str(normalized.get("inbound_no") or "").strip() or "__TASK__"
+            signature = tuple(
+                str(normalized.get(field) or "").strip()
+                for field in ("supplier_name", "warehouse_name", "purchase_order_no", "receipt_date")
+            )
+            if key not in group_headers:
+                group_headers[key] = signature
+            elif group_headers[key] != signature:
+                draft["issues"].append(
+                    {
+                        "level": "error",
+                        "field": "",
+                        "message": "同一入库单号的表头信息（供应商/入库仓库/关联采购订单/入库日期）不一致，请拆分为不同入库单号",
+                    }
+                )
+
     allow_low = bool(task.options_json and _loads(task.options_json, {}).get("allow_low_confidence"))
     for position, draft in enumerate(drafts, start=1):
         if draft["status"] == "excluded":

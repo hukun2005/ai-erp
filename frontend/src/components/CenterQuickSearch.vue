@@ -1,10 +1,14 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { searchApi } from '../api'
+import { useUserStore } from '../stores/user'
+import { canAccessLocation } from '../utils/centerPermissions'
 
 const router = useRouter()
+const userStore = useUserStore()
 const keyword = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -27,9 +31,10 @@ async function runSearch() {
   loading.value = true
   error.value = ''
   open.value = true
+  const ownerId = userStore.user?.id
   try {
     const data = await searchApi.search(term)
-    if (current !== requestId) return
+    if (current !== requestId || ownerId !== userStore.user?.id || !userStore.token) return
     groups.value = data.groups || []
   } catch (err) {
     if (current !== requestId) return
@@ -60,6 +65,12 @@ function clear() {
 }
 
 async function openItem(item) {
+  // 后端结果已按权限过滤；再按最终菜单/路由复核一次，权限刚被撤销时不跳转到失效入口。
+  if (!canAccessLocation(userStore, item.path)) {
+    ElMessage.warning('当前账号无权访问该入口')
+    clear()
+    return
+  }
   open.value = false
   await router.push({ path: item.path, query: item.query || {} })
   clear()
@@ -77,6 +88,14 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   requestId += 1
 })
+
+// 切换账号 / 权限菜单刷新后，丢弃上一个账号或上一次权限口径的搜索结果。
+watch(
+  () => [userStore.user?.id, userStore.menu],
+  () => {
+    clear()
+  },
+)
 </script>
 
 <template>

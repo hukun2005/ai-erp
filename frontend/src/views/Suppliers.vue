@@ -11,6 +11,7 @@ function toggleDynMode() {
 import { useRouteKeyword } from '../utils/routeQuery'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { supplierApi } from '../api'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -50,6 +51,7 @@ function openCreate() {
   Object.assign(form, blank)
   dialogVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function openEdit(row) {
   editing.value = true

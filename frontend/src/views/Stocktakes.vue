@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { stocktakeApi, templateApi, warehouseApi, productApi } from '../api'
 import { printDocument } from '../utils/print'
 import StocktakeEntryWorkspace from './warehouse/StocktakeEntryWorkspace.vue'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -61,6 +62,7 @@ async function openCreate() {
   await loadWarehouses()
   createVisible.value = true
 }
+useQuickCreate(openCreate)
 
 async function openGenerate() {
   Object.assign(genForm, { warehouse_id: null, categories: [], location_ids: [], remark: '' })

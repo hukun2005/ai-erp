@@ -6,6 +6,7 @@ import { outboundApi } from '../api'
 import PrintDialog from '../components/PrintDialog.vue'
 import ScanInput from '../components/ScanInput.vue'
 import { useUserStore } from '../stores/user'
+import { useQuickCreate } from '../utils/quickCreate'
 import OutboundEntryWorkspace from './warehouse/OutboundEntryWorkspace.vue'
 
 const userStore = useUserStore()
@@ -38,6 +39,7 @@ const workspaceVisible = ref(false)
 function openCreate() {
   workspaceVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function openPrint(ids) {
   const rows = (Array.isArray(ids) ? ids : [ids]).filter(Boolean)
@@ -445,4 +447,3 @@ onMounted(load)
   font-size: 13px;
 }
 </style>
-

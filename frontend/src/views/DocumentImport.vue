@@ -101,14 +101,30 @@ const recentModules = computed(() =>
     .filter((item) => item && item.supported && item.allowed),
 )
 const isFavorite = computed(() => (prefs.value.favorites || []).includes(targetModule.value))
+// 上下文附带关注的业务类型：是否可选完全取决于后端 status.supported / status.allowed，
+// 不在前端写死「暂不支持」，后端开放权限后同一入口立即按真实状态展示。
 const contextNotes = computed(() =>
   (contextInfo.value.noteModules || [])
     .map((key) => moduleMap.value[key])
-    .filter((item) => item && !item.supported)
-    .map((item) => ({
-      key: item.key,
-      text: `${item.label}暂不支持文档导入：${item.reason || '后端未开放该类型导入'}`,
-    })),
+    .filter(Boolean)
+    .map((item) => {
+      if (!item.supported) {
+        return {
+          key: item.key,
+          text: `${item.label}暂不支持文档导入：${item.reason || '后端未开放该类型导入'}`,
+        }
+      }
+      if (!item.allowed) {
+        return {
+          key: item.key,
+          text: `${item.label}支持文档导入，但当前账号缺少导入权限（${item.permission || '模块权限'}）`,
+        }
+      }
+      return {
+        key: item.key,
+        text: `${item.label}也支持文档导入，可在「目标业务类型」中选择`,
+      }
+    }),
 )
 const acceptTypes = computed(() => {
   const types = statusInfo.value.file_types || []
@@ -284,7 +300,9 @@ function matchTags(row) {
       detail: [method, warnings].filter(Boolean).join('；'),
     })
   }
-  if (match.partner) push('partner', '往来单位', match.partner)
+  if (match.partner) {
+    push('partner', current.value?.module === 'inbound' ? '供应商' : '往来单位', match.partner)
+  }
   if (match.product) push('product', '商品', match.product)
   if (match.parent) push('parent', '成品', match.parent)
   if (match.warehouse && (match.warehouse.entity_id || match.warehouse.name)) {
@@ -293,7 +311,21 @@ function matchTags(row) {
       type: match.warehouse.entity_id ? 'success' : 'info',
       text: `仓库：${match.warehouse.entity_id ? '已匹配' : '未匹配'}`,
       name: match.warehouse.name || '',
-      detail: '',
+      detail: match.warehouse.code ? `编码 ${match.warehouse.code}` : '',
+    })
+  }
+  if (
+    match.purchase_order &&
+    (match.purchase_order.entity_id || match.purchase_order.name)
+  ) {
+    list.push({
+      key: 'purchase_order',
+      type: match.purchase_order.entity_id ? 'success' : 'info',
+      text: `采购订单：${match.purchase_order.entity_id ? '已匹配' : '未匹配'}`,
+      name: match.purchase_order.name || '',
+      detail: Array.isArray(match.purchase_order.warnings)
+        ? match.purchase_order.warnings.join('；')
+        : '',
     })
   }
   if (!list.length && typeof match.status === 'string') push('main', '主数据', match)
@@ -869,7 +901,7 @@ onBeforeUnmount(() => {
           智能文档导入
         </h1>
         <p class="page-subtitle">
-          上传客户清单、商品资料、库存盘点、采购/销售单据，自动识别业务类型与字段，预览确认后再写入 ERP
+          上传客户清单、商品资料、库存盘点、采购/销售单据、入库单，自动识别业务类型与字段，预览确认后再写入 ERP
         </p>
         <div
           v-if="embedded && (contextInfo.center || contextInfo.recordNo || contextInfo.label)"
@@ -1706,6 +1738,16 @@ onBeforeUnmount(() => {
       <div class="commit-tip">
         将把「可导入 + 需确认」的行写入 ERP；错误行会被跳过并在报告里列出，不会静默丢弃。
       </div>
+      <el-alert
+        v-if="current?.module === 'inbound'"
+        type="info"
+        show-icon
+        :closable="false"
+        class="notice"
+        data-testid="document-import-inbound-draft-hint"
+        title="只创建入库单草稿，不确认、不入库、不改库存"
+        description="提交后在入库单页面核对草稿，再人工确认入库；确认前库存数量保持不变。"
+      />
       <el-form label-width="150px">
         <el-form-item v-if="['customer', 'supplier', 'product'].includes(current?.module)" label="已存在记录">
           <el-radio-group v-model="commitOptions.on_existing">
