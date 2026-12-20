@@ -12,6 +12,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { payablesApi, supplierApi, templateApi } from '../api'
 import { saveBlob } from '../utils/download'
 import { printDocument } from '../utils/print'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const tab = ref('overview')
 
@@ -153,6 +154,7 @@ async function openPay(row = null) {
   payVisible.value = true
   if (row) await onSupplierChange(row.supplier_id)
 }
+useQuickCreate(openPay)
 
 async function onSupplierChange(supplierId) {
   if (!supplierId) return

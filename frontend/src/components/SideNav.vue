@@ -11,7 +11,11 @@ const props = defineProps({
   recent: { type: Array, default: () => [] },
   activePath: { type: String, default: '' },
   collapsed: { type: Boolean, default: false },
+  // 菜单加载状态：loading / error / empty / ready（默认 ready 保持旧调用方兼容）
+  state: { type: String, default: 'ready' },
+  stateText: { type: String, default: '' },
 })
+const emit = defineEmits(['retry'])
 
 const OPEN_KEY = 'erp.nav.openGroups'
 const keyword = ref('')
@@ -76,6 +80,9 @@ const filteredGroups = computed(() => {
     .filter((group) => group.items.length)
 })
 
+// 菜单未就绪（加载中/失败/空菜单）时不展示旧分组、收藏与最近访问，避免误用旧账号或本地全量菜单
+const visibleGroups = computed(() => (props.state === 'ready' ? filteredGroups.value : []))
+
 // 当前页在分组里已经有高亮，最近访问里不再重复出现
 const recentItems = computed(() => props.recent.filter((item) => item.path !== props.activePath))
 
@@ -91,7 +98,8 @@ function buildRouteProxies() {
   return props.groups.flatMap((group) =>
     group.items.map((item) => ({
       name: item.name,
-      path: item.path,
+      // 还原成与 workspaceRoutes 一致的相对 path（无前导 /），让 toNavItem 生成的绝对路径不会变成 //xxx
+      path: String(item.path || '').replace(/^\/+/, ''),
       meta: { title: item.title, icon: item.icon, desc: item.desc, group: group.name },
     })),
   )
@@ -123,7 +131,7 @@ function clearKeyword() {
     </div>
 
     <div class="nav-body">
-      <section v-if="!collapsed && !keyword.trim() && favoriteItems.length" class="nav-recent nav-favorite">
+      <section v-if="state === 'ready' && !collapsed && !keyword.trim() && favoriteItems.length" class="nav-recent nav-favorite">
         <p class="section-label">收藏</p>
         <div v-for="item in favoriteItems" :key="`fav-${item.name}`" class="nav-row">
           <router-link
@@ -147,7 +155,7 @@ function clearKeyword() {
         </div>
       </section>
 
-      <section v-if="!collapsed && !keyword.trim() && recentItems.length" class="nav-recent">
+      <section v-if="state === 'ready' && !collapsed && !keyword.trim() && recentItems.length" class="nav-recent">
         <p class="section-label">最近访问</p>
         <router-link
           v-for="item in recentItems"
@@ -162,7 +170,18 @@ function clearKeyword() {
         </router-link>
       </section>
 
-      <section v-for="group in filteredGroups" :key="group.name" class="nav-group">
+      <div v-if="state === 'loading'" class="nav-state" data-testid="nav-state-loading" role="status">
+        正在加载导航权限…
+      </div>
+      <div v-else-if="state === 'error'" class="nav-state" data-testid="nav-state-error" role="alert">
+        <span>{{ stateText || '导航权限加载失败' }}</span>
+        <button type="button" class="nav-retry" @click="emit('retry')">重试</button>
+      </div>
+      <div v-else-if="state === 'empty'" class="nav-state" data-testid="nav-state-empty" role="status">
+        {{ stateText || '当前账号没有任何可访问的模块' }}
+      </div>
+
+      <section v-for="group in visibleGroups" :key="group.name" class="nav-group">
         <button
           v-if="!collapsed"
           type="button"
@@ -203,7 +222,7 @@ function clearKeyword() {
         </div>
       </section>
 
-      <p v-if="keyword.trim() && !filteredGroups.length" class="nav-empty">
+      <p v-if="state === 'ready' && keyword.trim() && !filteredGroups.length" class="nav-empty">
         没有匹配「{{ keyword }}」的菜单
       </p>
     </div>
@@ -530,5 +549,30 @@ function clearKeyword() {
   font-size: var(--erp-font-size-sm);
   line-height: 1.6;
   color: var(--erp-nav-text-muted);
+}
+
+.nav-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 2px;
+  padding: 12px 10px;
+  border: 1px dashed var(--erp-nav-divider);
+  border-radius: var(--erp-radius-sm);
+  color: var(--erp-nav-text-muted);
+  font-size: var(--erp-font-size-sm);
+  line-height: 1.6;
+}
+
+.nav-retry {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #a5b4fc;
+  text-decoration: underline;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--erp-font-size-sm);
 }
 </style>

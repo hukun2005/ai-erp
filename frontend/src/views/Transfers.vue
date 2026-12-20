@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { transferApi } from '../api'
 import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 import TransferEntryWorkspace from './warehouse/TransferEntryWorkspace.vue'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const list = ref([])
@@ -50,6 +51,7 @@ function search() {
 function openCreate() {
   workspaceVisible.value = true
 }
+useQuickCreate(openCreate)
 
 function viewDetail(row) {
   detailId.value = row.id

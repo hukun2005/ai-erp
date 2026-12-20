@@ -9,6 +9,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
+import { canAccessLocation } from '../utils/centerPermissions'
 
 const props = defineProps({
   inboxCount: { type: Number, default: 0 },
@@ -27,7 +28,11 @@ const ITEMS = [
   { path: '/sales-orders', label: '销售', icon: 'Sell', perm: 'sales:view' },
 ]
 
-const items = computed(() => ITEMS.filter((item) => !item.perm || userStore.hasPerm(item.perm)))
+const items = computed(() =>
+  ITEMS.filter(
+    (item) => (!item.perm || userStore.hasPerm(item.perm)) && canAccessLocation(userStore, item.path),
+  ),
+)
 
 function isActive(item) {
   return route.path === item.path || route.path.startsWith(`${item.path}/`)

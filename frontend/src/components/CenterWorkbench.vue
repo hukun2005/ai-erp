@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import { CENTER_WORKBENCH } from '../config/centerWorkbench'
+import { canAccessCenterTab, canAccessLocation } from '../utils/centerPermissions'
 
 const props = defineProps({
   centerKey: { type: String, required: true },
@@ -25,9 +26,8 @@ let requestVersion = 0
 const definition = computed(() => CENTER_WORKBENCH[props.centerKey] || { tasks: [], metrics: [] })
 
 function canAccess(item) {
-  if (item.perm && !userStore.hasPerm(item.perm)) return false
-  if (item.permsAny?.length && !userStore.hasAnyPerm(item.permsAny)) return false
-  return true
+  // 与内部标签/顶部标签同一口径：显式权限 + 目标页面仍在最终有效菜单（或合法 legacy 路由）内
+  return canAccessCenterTab(item, userStore) && canAccessLocation(userStore, item.to)
 }
 
 const entries = computed(() => [
@@ -130,10 +130,6 @@ function displayCount(item) {
   return state?.count ?? 0
 }
 
-function onRefresh() {
-  if (!collapsed.value) refresh()
-}
-
 function onUserChanged() {
   requestVersion += 1
   loading.value = false
@@ -145,13 +141,26 @@ function onUserChanged() {
 
 onMounted(() => {
   readPreferences()
-  window.addEventListener('erp:permissions-changed', onRefresh)
   if (!collapsed.value) refresh()
 })
 onBeforeUnmount(() => {
   requestVersion += 1
-  window.removeEventListener('erp:permissions-changed', onRefresh)
 })
+// 权限快照变化导致可用条目变化时，只刷新一次（不监听 403 事件，避免 403 → 刷新 → 403 循环）
+watch(
+  () => visibleEntries.value.map((item) => item.key).join('|'),
+  (next, previous) => {
+    if (previous === undefined || next === previous) return
+    if (!next) {
+      requestVersion += 1
+      loading.value = false
+      refreshedAt.value = ''
+      for (const key of Object.keys(states)) delete states[key]
+      return
+    }
+    if (!collapsed.value) refresh()
+  },
+)
 watch(
   () => userStore.user?.id,
   () => {

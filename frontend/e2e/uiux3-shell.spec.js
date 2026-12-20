@@ -30,7 +30,7 @@ const DESKTOP_TOPBAR_CONTROLS = [
   'topbar-nav-toggle',
   'topbar-search',
   'global-doc-import-entry',
-  'topbar-quick-create',
+  'creation-center-trigger',
   'topbar-inbox',
   'topbar-ai',
   'theme-toggle',
@@ -270,7 +270,7 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
       await expect(topbar.getByRole('button', { name: /(收起|展开)侧栏/ })).toBeVisible()
       await expect(topbar.getByRole('button', { name: '全局搜索（Ctrl+K）' })).toBeVisible()
       await expect(topbar.getByRole('button', { name: '智能文档导入' })).toBeVisible()
-      await expect(topbar.getByRole('button', { name: '快捷新建' })).toBeVisible()
+      await expect(topbar.getByRole('button', { name: '新建', exact: true })).toBeVisible()
       await expect(topbar.getByRole('link', { name: /^消息中心/ })).toBeVisible()
       await expect(topbar.getByTestId('topbar-ai')).toBeVisible()
       await expect(topbar.getByRole('button', { name: /切换到(浅色|深色)模式/ })).toBeVisible()
@@ -327,11 +327,10 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
     await shot(page, 'uiux3-shell-doc-import-from-topbar-1280.png')
     await closeGlobalDocDrawer(page)
 
-    // 快捷新建菜单仍可用（保留原功能）
-    await page.getByTestId('topbar-quick-create').click()
-    await expect(page.locator('.quick-menu')).toBeVisible()
-    const quickLabels = await page.locator('.quick-menu .el-dropdown-menu__item').allTextContents()
-    expect(quickLabels.join(' ')).toContain('新建销售订单')
+    // 统一业务创建中心：单个「新建」入口打开创建中心，销售订单动作仍可用
+    await page.getByTestId('creation-center-trigger').click()
+    await expect(page.getByTestId('creation-center-dialog')).toBeVisible()
+    await expect(page.getByTestId('creation-action-sales_order')).toBeVisible()
     await page.keyboard.press('Escape')
 
     // 已在 AI 智能中心内（切到「AI 助手」）时，顶栏全局导入抽屉仍可打开且不丢失当前页签
@@ -635,7 +634,7 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
           { name: '面包屑当前页', selector: '.crumb-current', min: 4.5 },
           { name: '顶栏搜索按钮', selector: '.search-btn', min: 4.5 },
           { name: '顶栏智能文档导入', selector: '.doc-import-btn', min: 4.5 },
-          { name: '顶栏快捷新建', selector: '.create-btn', min: 4.5 },
+  { name: '顶栏统一新建', selector: '.creation-trigger', min: 4.5 },
           { name: '顶栏 AI 助手', selector: '.ai-chip', min: 4.5 },
           { name: 'PageHeader 主操作', selector: item.actionButton, min: 4.5 },
           { name: '当前页面页签', selector: '.page-tab.active', min: 4.5 },
@@ -724,9 +723,10 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
     await expect(page.getByTestId('topbar-tools')).toBeVisible()
 
     // 低频入口收进「更多工具」菜单（不占用顶栏宽度，但菜单里仍在）
-    for (const id of ['topbar-quick-create', 'topbar-inbox', 'topbar-ai', 'theme-toggle']) {
+    for (const id of ['topbar-inbox', 'topbar-ai', 'theme-toggle']) {
       await expect(page.getByTestId(id), `手机端 ${id} 应收进工具菜单`).toBeHidden()
     }
+    await expect(page.getByTestId('creation-center-trigger')).toBeVisible()
     await expect(page.locator('.crumb-group')).toBeHidden()
     await expect(page.locator('.crumb-current')).toBeVisible()
     const titleBox = await page.locator('.crumb-current').boundingBox()
@@ -750,11 +750,14 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
     }
     await shot(page, 'uiux3-shell-mobile-390x844-light.png')
 
-    // 更多工具菜单：快捷新建 / 消息中心 / AI 助手仍可访问
+    // 统一新建入口在手机端仍可打开创建中心
+    await page.getByTestId('creation-center-trigger').click()
+    await expect(page.getByTestId('creation-center-dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    // 更多工具菜单：消息中心 / AI 助手仍可访问
     await page.getByTestId('topbar-tools').click()
     await expect(page.locator('.tools-menu')).toBeVisible()
     const toolLabels = (await page.locator('.tools-menu .el-dropdown-menu__item').allTextContents()).join(' ')
-    expect(toolLabels).toContain('新建销售订单')
     expect(toolLabels).toContain('消息中心')
     expect(toolLabels).toContain('AI 助手')
     await shot(page, 'uiux3-shell-mobile-tools-menu.png')

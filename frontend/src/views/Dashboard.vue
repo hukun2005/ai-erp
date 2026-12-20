@@ -13,6 +13,7 @@ import PageHeader from '../components/PageHeader.vue'
 import MetricCard from '../components/MetricCard.vue'
 import ChartContainer from '../components/ChartContainer.vue'
 import CenterQuickSearch from '../components/CenterQuickSearch.vue'
+import { canAccessLocation } from '../utils/centerPermissions'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -130,7 +131,7 @@ const quickActions = computed(() =>
     },
     { label: '登记入库', icon: 'Download', to: '/inbounds', query: { new: '1' }, perm: 'inbound:manage' },
     { label: '问 AI 一句', icon: 'MagicStick', to: '/ai', query: {}, perm: 'ai:assist' },
-  ].filter((action) => userStore.hasPerm(action.perm)),
+  ].filter((action) => userStore.hasPerm(action.perm) && canAccessLocation(userStore, action.to)),
 )
 
 // 待办顺序按“最影响业务”排：审批 → 开单 → 补货 → 收货
@@ -171,7 +172,11 @@ const todos = computed(() =>
       query: { status: 'ordered' },
       perm: 'purchase:view',
     },
-  ].filter((item) => (item.permAny ? userStore.hasAnyPerm(item.permAny) : userStore.hasPerm(item.perm))),
+  ].filter(
+    (item) =>
+      (item.permAny ? userStore.hasAnyPerm(item.permAny) : userStore.hasPerm(item.perm)) &&
+      canAccessLocation(userStore, item.to),
+  ),
 )
 
 const todoTotal = computed(() => todos.value.reduce((sum, item) => sum + item.count, 0))
@@ -407,11 +412,15 @@ async function loadSimpleSection(key, fetch, apply) {
 
 const sectionLoaders = {
   summary: () => loadSimpleSection('summary', () => dashboardApi.summary(), (value) => { summary.value = value }),
-  insights: () => loadSimpleSection(
-    'insights',
-    () => aiApi.insights(),
-    (value) => { insights.value = value.slice(0, 4) },
-  ),
+  insights: async () => {
+    // 没有 AI 洞察权限时不请求该接口（避免无权限 403，也避免展示受限的 AI 数据）
+    if (!userStore.hasPerm('ai:insight')) return
+    await loadSimpleSection(
+      'insights',
+      () => aiApi.insights(),
+      (value) => { insights.value = value.slice(0, 4) },
+    )
+  },
   orders: () => loadSimpleSection('orders', () => dashboardApi.recentOrders(), (value) => { recentOrders.value = value }),
   trend: loadTrend,
   category: loadCategoryDistribution,
@@ -431,11 +440,17 @@ async function retrySection(key) {
 
 function openInsight(item) {
   if (!item || item.type !== 'stock' || !item.sku) return
+  if (!canAccessLocation(userStore, '/inventory')) return
   router.push({ path: '/inventory', query: { keyword: item.sku } })
 }
 
 function insightClickable(item) {
-  return item?.type === 'stock' && Boolean(item.sku)
+  return item?.type === 'stock' && Boolean(item.sku) && canAccessLocation(userStore, '/inventory')
+}
+
+function openCard(card) {
+  if (!card?.to || !canAccessLocation(userStore, card.to)) return
+  router.push({ path: card.to, query: card.query || {} })
 }
 
 async function refresh() {
@@ -472,7 +487,12 @@ onBeforeUnmount(() => {
         <el-button :loading="refreshing" @click="refresh">
           <el-icon><Refresh /></el-icon>&nbsp;刷新
         </el-button>
-        <el-button v-if="userStore.hasPerm('ai:assist')" type="primary" plain @click="router.push('/ai')">
+        <el-button
+          v-if="userStore.hasPerm('ai:assist') && canAccessLocation(userStore, '/ai')"
+          type="primary"
+          plain
+          @click="router.push('/ai')"
+        >
           <el-icon><MagicStick /></el-icon>&nbsp;问 AI 要建议
         </el-button>
       </template>
@@ -529,8 +549,8 @@ onBeforeUnmount(() => {
           :tone="card.hintTone === 'down' ? 'danger' : card.hintTone === 'up' ? 'success' : 'neutral'"
           :loading="summaryLoading"
           :unavailable="Boolean(summaryError)"
-          clickable
-          @action="router.push({ path: card.to, query: card.query || {} })"
+          :clickable="Boolean(card.to) && canAccessLocation(userStore, card.to)"
+          @action="openCard(card)"
         />
       </div>
     </section>
@@ -561,7 +581,10 @@ onBeforeUnmount(() => {
         <template #empty>
           <el-icon><DataLine /></el-icon>
           <p>这段时间还没有销售记录</p>
-          <router-link v-if="userStore.hasPerm('sales:manage')" to="/sales-orders?new=1">
+          <router-link
+            v-if="userStore.hasPerm('sales:manage') && canAccessLocation(userStore, '/sales-orders')"
+            to="/sales-orders?new=1"
+          >
             去开第一张销售订单 →
           </router-link>
         </template>
@@ -644,7 +667,11 @@ onBeforeUnmount(() => {
           </h3>
           <span class="card-head-right">
             <span class="data-tag data-tag--advice">AI 建议 · 非预测</span>
-            <router-link v-if="userStore.hasPerm('ai:assist')" to="/ai" class="more-link">更多 →</router-link>
+            <router-link
+              v-if="userStore.hasPerm('ai:assist') && canAccessLocation(userStore, '/ai')"
+              to="/ai"
+              class="more-link"
+            >更多 →</router-link>
           </span>
         </div>
         <div class="insight-list">
@@ -686,7 +713,9 @@ onBeforeUnmount(() => {
             最新销售订单
             <span class="data-tag data-tag--real">真实数据</span>
           </h3>
-          <router-link to="/sales-orders" class="more-link">全部 →</router-link>
+          <router-link v-if="canAccessLocation(userStore, '/sales-orders')" to="/sales-orders" class="more-link">
+            全部 →
+          </router-link>
         </div>
         <el-alert
           v-if="ordersError"

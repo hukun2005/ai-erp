@@ -105,6 +105,13 @@ export function useDocumentImportAccess() {
     }
     const meta = moduleMeta(key)
     if (!meta) return { known: false, available: false, reason: '后端未提供该业务类型' }
+    if (!canImport.value) {
+      return {
+        known: true,
+        available: false,
+        reason: '当前账号无智能文档导入权限（document:import）',
+      }
+    }
     if (!meta.allowed) {
       return {
         known: true,

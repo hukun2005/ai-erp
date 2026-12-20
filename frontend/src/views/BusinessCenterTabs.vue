@@ -8,6 +8,7 @@ import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 import GlobalDocumentImportButton from '../components/GlobalDocumentImportButton.vue'
 import { centerDocImportContext } from '../utils/documentImportContext'
 import { CENTER_TAB_CACHE_LIMIT, useCenterTabCache } from '../components/center/useCenterTabCache'
+import { filterCenterItemsByPermissions, filterTabsByPermissions } from '../utils/centerPermissions'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
@@ -22,13 +23,8 @@ const userStore = useUserStore()
 // 是否可用（权限/支持情况）由按钮读取后端 /document-import/status 后决定。
 const docContext = computed(() => centerDocImportContext(props.workbenchKey))
 
-const availableTabs = computed(() =>
-  props.tabs.filter((tab) => {
-    if (tab.perm && !userStore.hasPerm(tab.perm)) return false
-    if (tab.permsAny?.length && !userStore.hasAnyPerm(tab.permsAny)) return false
-    return true
-  }),
-)
+// 每个内部标签独立声明 perm / permsAny；统一口径过滤，空组/空中心不占位。
+const availableTabs = computed(() => filterTabsByPermissions(props.tabs, userStore))
 
 function resolveTab(value) {
   const name = String(value || '')
@@ -188,11 +184,7 @@ watch(
 
 const activeActions = computed(() => {
   const tab = availableTabs.value.find((item) => item.name === active.value)
-  return (tab?.actions || []).filter((action) => {
-    if (action.perm && !userStore.hasPerm(action.perm)) return false
-    if (action.permsAny?.length && !userStore.hasAnyPerm(action.permsAny)) return false
-    return true
-  })
+  return filterCenterItemsByPermissions(tab?.actions || [], userStore)
 })
 
 const centerTitle = computed(() => route.meta.title || '业务中心')
@@ -237,8 +229,12 @@ function runAction(action) {
         </el-button>
       </template>
     </PageHeader>
-    <CenterWorkbench v-if="workbenchKey" :center-key="workbenchKey" />
-    <el-empty v-if="availableTabs.length === 0" description="当前账号没有可访问的业务页面" />
+    <CenterWorkbench v-if="workbenchKey && availableTabs.length" :center-key="workbenchKey" />
+    <el-empty
+      v-if="availableTabs.length === 0"
+      data-testid="center-no-accessible-tabs"
+      description="当前账号没有可访问的业务页面，请联系管理员授权"
+    />
     <template v-else>
       <el-tabs v-model="active" class="center-tabs">
         <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name" />

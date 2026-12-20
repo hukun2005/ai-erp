@@ -185,6 +185,9 @@ def normalize_field(module: str, field: str, value) -> Tuple[object, str]:
     if field == "remark":
         text = clean_text(value, 500)
         return (text, "" if original == text else "%s → %s" % (original, text))
+    if field == "item.remark":
+        text = clean_text(value, 200)
+        return (text, "" if original == text else "%s → %s" % (original, text))
     text = clean_text(value, 100)
     return (text, "" if original == text else "%s → %s" % (original, text))
 

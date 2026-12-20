@@ -14,8 +14,10 @@ import KnowledgeCenter from './production-center/KnowledgeCenter.vue'
 import GlobalDocumentImportButton from '../components/GlobalDocumentImportButton.vue'
 import CenterGroupedTabs from '../components/center/CenterGroupedTabs.vue'
 import { CENTER_TAB_CACHE_LIMIT, useCenterTabCache } from '../components/center/useCenterTabCache'
+import { useUserStore } from '../stores/user'
+import { filterTabsByPermissions } from '../utils/centerPermissions'
 
-const tab = ref('overview')
+const userStore = useUserStore()
 
 // 生产协同的 16 个标签：常用入口置顶，其余按业务域分组，全部保留原 name / label / 组件。
 const PRODUCTION_TAB_GROUPS = [
@@ -26,39 +28,129 @@ const PRODUCTION_TAB_GROUPS = [
 ]
 
 const PRODUCTION_TABS = [
-  { name: 'overview', label: '生产总览', group: 'execution', pinned: true },
-  { name: 'schedule', label: 'AI 智能排程', group: 'execution', pinned: true },
-  { name: 'orders', label: '生产订单', group: 'execution', pinned: true, component: ProductionOrders },
-  { name: 'lines', label: '生产线管理', group: 'resource', component: ProductionLines },
-  { name: 'bom', label: 'BOM 与工艺', group: 'material', component: BomVersions },
-  { name: 'equipment', label: '设备维护', group: 'resource', component: EquipmentMaintenance },
-  { name: 'trace', label: '批次追溯', group: 'insight', component: BatchTrace },
-  { name: 'handover', label: '交接班', group: 'resource', component: ShiftHandover },
-  { name: 'cost', label: '成本与利润', group: 'insight', component: CostProfit },
-  { name: 'mrp', label: 'MRP 与采购协同', group: 'material', component: ProductionMaterials, props: { mode: 'mrp' } },
-  { name: 'prep', label: '备料与领料', group: 'execution', component: ProductionMaterials, props: { mode: 'prep' } },
-  { name: 'overissue', label: '生产超领', group: 'execution', component: ProductionMaterials, props: { mode: 'overissue' } },
-  { name: 'damage', label: '损坏与退料', group: 'execution', component: ProductionMaterials, props: { mode: 'damage' } },
-  { name: 'exceptions', label: '异常中心', group: 'insight' },
-  { name: 'knowledge', label: 'AI 生产知识', group: 'insight', component: KnowledgeCenter },
-  { name: 'learning', label: 'AI 学习与分析', group: 'insight' },
+  { name: 'overview', label: '生产总览', group: 'execution', pinned: true, perm: 'production:view' },
+  { name: 'schedule', label: 'AI 智能排程', group: 'execution', pinned: true, perm: 'production:schedule' },
+  { name: 'orders', label: '生产订单', group: 'execution', pinned: true, perm: 'production:view', component: ProductionOrders },
+  {
+    name: 'lines',
+    label: '生产线管理',
+    group: 'resource',
+    permsAny: ['production:manage', 'production:schedule'],
+    component: ProductionLines,
+  },
+  {
+    name: 'bom',
+    label: 'BOM 与工艺',
+    group: 'material',
+    permsAny: ['production:manage', 'production:approve'],
+    component: BomVersions,
+  },
+  {
+    name: 'equipment',
+    label: '设备维护',
+    group: 'resource',
+    permsAny: ['production:manage', 'production:schedule'],
+    component: EquipmentMaintenance,
+  },
+  { name: 'trace', label: '批次追溯', group: 'insight', perm: 'production:view', component: BatchTrace },
+  { name: 'handover', label: '交接班', group: 'resource', perm: 'production:view', component: ShiftHandover },
+  {
+    name: 'cost',
+    label: '成本与利润',
+    group: 'insight',
+    permsAny: ['finance:view', 'production:manage', 'production:approve'],
+    component: CostProfit,
+  },
+  {
+    name: 'mrp',
+    label: 'MRP 与采购协同',
+    group: 'material',
+    perm: 'production:view',
+    component: ProductionMaterials,
+    props: { mode: 'mrp' },
+  },
+  {
+    name: 'prep',
+    label: '备料与领料',
+    group: 'execution',
+    perm: 'production:issue',
+    component: ProductionMaterials,
+    props: { mode: 'prep' },
+  },
+  {
+    name: 'overissue',
+    label: '生产超领',
+    group: 'execution',
+    permsAny: ['production:manage', 'production:approve', 'production:issue'],
+    component: ProductionMaterials,
+    props: { mode: 'overissue' },
+  },
+  {
+    name: 'damage',
+    label: '损坏与退料',
+    group: 'execution',
+    permsAny: ['production:manage', 'production:issue'],
+    component: ProductionMaterials,
+    props: { mode: 'damage' },
+  },
+  { name: 'exceptions', label: '异常中心', group: 'insight', perm: 'production:view' },
+  { name: 'knowledge', label: 'AI 生产知识', group: 'insight', perm: 'production:view', component: KnowledgeCenter },
+  { name: 'learning', label: 'AI 学习与分析', group: 'insight', perm: 'production:view' },
 ]
 
-const componentTabDefs = PRODUCTION_TABS.filter((item) => item.component)
-const activeComponentTabName = computed(() => (componentTabDefs.some((item) => item.name === tab.value) ? tab.value : ''))
+// 每个内部标签独立按最终有效权限过滤（与 BusinessCenterTabs 共用同一个 helper）。
+const availableTabs = computed(() => filterTabsByPermissions(PRODUCTION_TABS, userStore))
+const componentTabDefs = computed(() => availableTabs.value.filter((item) => item.component))
+const activeComponentTabName = computed(() =>
+  componentTabDefs.value.some((item) => item.name === tab.value) ? tab.value : '',
+)
+
+function resolveProductionTab(value) {
+  const name = String(value || '')
+  return availableTabs.value.some((item) => item.name === name) ? name : availableTabs.value[0]?.name || ''
+}
+
+const tab = ref(resolveProductionTab('overview'))
+const productionCacheEpoch = ref(0)
+
+// 权限撤销 / 授权变化：当前标签不可用自动切到首个可用标签；无可用标签时清空，不渲染占位内容。
+watch(
+  availableTabs,
+  (tabs) => {
+    if (!tabs.length) {
+      if (tab.value) tab.value = ''
+      return
+    }
+    if (!tabs.some((item) => item.name === tab.value)) tab.value = tabs[0].name
+  },
+  { immediate: true },
+)
+
 const {
   visited: visitedProductionTabs,
   cacheInclude: productionCacheInclude,
   wrapperFor: productionWrapperFor,
+  resetCache: resetProductionCache,
+  touch: touchProductionTab,
 } = useCenterTabCache({
   prefix: 'production',
   active: activeComponentTabName,
-  availableTabs: computed(() => componentTabDefs),
+  availableTabs: componentTabDefs,
 })
 const activeComponentWrapper = computed(() => {
-  const current = componentTabDefs.find((item) => item.name === tab.value)
+  const current = componentTabDefs.value.find((item) => item.name === tab.value)
   return current ? productionWrapperFor(current) : null
 })
+
+// 切换账号时丢弃上一个账号的标签实例，避免缓存组件跨账号残留。
+watch(
+  () => userStore.user?.id,
+  () => {
+    resetProductionCache()
+    productionCacheEpoch.value += 1
+    if (activeComponentTabName.value) touchProductionTab(activeComponentTabName.value)
+  },
+)
 
 // 生产协同内部的标签共用外层 .content 滚动容器：按标签记住滚动位置，切回时恢复。
 const productionStageEl = ref(null)
@@ -191,6 +283,7 @@ async function loadLearning() {
 }
 
 async function loadAll() {
+  if (!availableTabs.value.length) return
   busy.value = true
   try {
     await Promise.allSettled([
@@ -331,7 +424,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page" data-testid="production-center" :data-active-tab="tab">
     <div class="page-header">
       <div>
         <h1 class="page-title">智能生产协同中心</h1>
@@ -370,16 +463,23 @@ onMounted(async () => {
       </el-alert>
     </div>
 
-    <CenterGroupedTabs
-      v-model="tab"
-      class="pc-tabs"
-      :tabs="PRODUCTION_TABS"
-      :groups="PRODUCTION_TAB_GROUPS"
-      aria-label="生产协同功能标签"
+    <template v-if="availableTabs.length">
+      <CenterGroupedTabs
+        v-model="tab"
+        class="pc-tabs"
+        :tabs="availableTabs"
+        :groups="PRODUCTION_TAB_GROUPS"
+        aria-label="生产协同功能标签"
+      />
+      <p class="pc-cache-hint" data-testid="production-cache-hint">
+        常用入口已置顶，其余标签按业务域分组；最近访问的 {{ CENTER_TAB_CACHE_LIMIT }} 个业务页面会保留筛选与填写内容（已缓存 {{ visitedProductionTabs.length }}/{{ CENTER_TAB_CACHE_LIMIT }}）。
+      </p>
+    </template>
+    <el-empty
+      v-else
+      data-testid="production-no-accessible-tabs"
+      description="当前账号没有可访问的生产协同标签，请联系管理员授权"
     />
-    <p class="pc-cache-hint" data-testid="production-cache-hint">
-      常用入口已置顶，其余标签按业务域分组；最近访问的 {{ CENTER_TAB_CACHE_LIMIT }} 个业务页面会保留筛选与填写内容（已缓存 {{ visitedProductionTabs.length }}/{{ CENTER_TAB_CACHE_LIMIT }}）。
-    </p>
     <div
       ref="productionStageEl"
       class="pc-tab-stage"
@@ -590,7 +690,7 @@ onMounted(async () => {
         </template>
       </section>
       <KeepAlive :include="productionCacheInclude" :max="CENTER_TAB_CACHE_LIMIT">
-        <component :is="activeComponentWrapper" v-if="activeComponentWrapper" :key="tab" />
+        <component :is="activeComponentWrapper" v-if="activeComponentWrapper" :key="`${tab}:${productionCacheEpoch}`" />
       </KeepAlive>
     </div>
 

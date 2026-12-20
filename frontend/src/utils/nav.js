@@ -172,7 +172,14 @@ export const QUICK_ACTIONS = [
   { label: '新增商品', icon: 'Goods', path: '/products', query: { new: '1' }, perm: 'product:manage' },
 ]
 
-/** 当前账号可用的快捷操作 */
-export function availableQuickActions(hasPerm) {
-  return QUICK_ACTIONS.filter((action) => hasPerm(action.perm))
+/**
+ * 当前账号可用的快捷操作（旧入口兼容：首页常用操作 / 命令面板）。
+ * 传入 canAccess 时还会校验目标路由当前是否在最终有效菜单内（例如 /sales-orders → sales-center）。
+ * @param {(perm: string) => boolean} hasPerm 最终有效权限判断
+ * @param {(action: object) => boolean} [canAccess] 目标路由访问判定（canAccessLocation）
+ */
+export function availableQuickActions(hasPerm, canAccess) {
+  return QUICK_ACTIONS.filter(
+    (action) => hasPerm(action.perm) && (typeof canAccess !== 'function' || canAccess(action)),
+  )
 }

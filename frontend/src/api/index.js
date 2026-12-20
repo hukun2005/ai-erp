@@ -1079,3 +1079,8 @@ export const setupApi = {
   status: () => http.get('/setup/status'),
   markStep: (key, data) => http.post(`/setup/steps/${key}`, data),
 }
+
+/** 统一业务创建中心：后端按当前账号最终有效权限计算可用创建动作 */
+export const creationCenterApi = {
+  actions: () => http.get('/creation-center/actions'),
+}

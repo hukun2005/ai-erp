@@ -31,6 +31,7 @@ _HEADER_ITEM_HINTS = (
     "amount",
 )
 _PROFILE_HINTS = ("联系人", "电话", "手机", "地址", "邮箱", "信用额度", "contact", "phone", "address", "email")
+_INBOUND_HINTS = ("入库", "收货", "到货", "送货", "收料")
 
 
 def _norm(text: str) -> str:
@@ -111,6 +112,17 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
             score += 0.16
         if module == "sales_order" and "客户" in text:
             score += 0.16
+    elif module == "inbound":
+        if item_columns >= 2:
+            score += 0.22
+        if any(word in text for word in ("入库", "收货", "到货", "送货", "收料")):
+            score += 0.24
+        if any(word in text for word in ("供应商", "供货单位", "供货商", "送货单位")):
+            score += 0.12
+        if "采购订单" in text or "采购单号" in text:
+            score += 0.06
+        if "盘点" in text or "销售订单" in text:
+            score -= 0.2
     elif module == "bom":
         bom_columns = ("物料代码", "物料名称", "用量", "损耗率", "发料仓库", "顺序号", "组成结构")
         hits = sum(1 for word in bom_columns if _norm(word) in joined)
@@ -134,6 +146,8 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
         score += 0.15
     if module == "quotation" and "报价" in source:
         score += 0.18
+    if module == "inbound" and any(word in source for word in ("入库", "收货", "送货")):
+        score += 0.12
     return max(0.0, min(0.45, score))
 
 
@@ -249,7 +263,16 @@ def classify_document(document: dict) -> dict:
         if best_score - second_score < 0.05:
             header_text = _norm(" ".join(str(h) for h in segment.get("headers") or []))
             item_columns = sum(1 for hint in _HEADER_ITEM_HINTS if _norm(hint) in header_text)
-            if item_columns >= 2 and best_module in ("customer", "supplier", "product"):
+            ranked_map = dict(ranked)
+            inbound_score = float(ranked_map.get("inbound") or 0.0)
+            # 入库单和商品/采购单的列结构几乎一致：文档带有入库/收货/送货特征且分数接近时优先入库单
+            if (
+                best_module != "inbound"
+                and inbound_score >= best_score - 0.05
+                and any(word in _segment_text(segment) for word in _INBOUND_HINTS)
+            ):
+                best_module, best_score = "inbound", max(best_score, inbound_score)
+            elif item_columns >= 2 and best_module in ("customer", "supplier", "product"):
                 for candidate in ("sales_order", "purchase_order"):
                     if candidate in [name for name, _ in ranked]:
                         best_module, best_score = candidate, max(best_score, 0.58)

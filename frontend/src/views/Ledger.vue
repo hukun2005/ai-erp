@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ledgerApi, periodApi } from '../api'
 import { useUserStore } from '../stores/user'
 import LedgerVoucherWorkspace from './warehouse/LedgerVoucherWorkspace.vue'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const userStore = useUserStore()
 const canManage = computed(() => userStore.hasPerm('ledger:manage'))
@@ -129,6 +130,7 @@ async function onVoid(row) {
 function openVoucherWorkspace() {
   ledgerWorkspaceVisible.value = true
 }
+useQuickCreate(openVoucherWorkspace)
 
 // 原手工凭证对话框保留兼容（入口已切换到 LedgerVoucherWorkspace）
 const voucherDialog = ref(false)
