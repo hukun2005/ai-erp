@@ -205,7 +205,10 @@ test('RBAC-05 管理员在账号权限页只读预览指定账号的最终菜单
   await expect(card).toContainText('销售中心')
   await expect(card).toContainText('sales:manage')
   await expect(card).not.toContainText('财务管理')
-  await expect(card).not.toContainText('系统管理中心')
+  // 业务中心自动状态会列出所有中心（含自动隐藏项），因此按预览菜单条目与自动状态断言
+  await expect(card.locator('.scope-line').filter({ hasText: '系统管理中心' })).toHaveCount(0)
+  await expect(page.locator('.center-auto-status [data-center="system"]').first()).toHaveAttribute('data-visible', '0')
+  await expect(page.locator('.center-auto-status [data-center="purchase"]').first()).toHaveAttribute('data-visible', '0')
   await expect(card).toContainText('不切换当前登录身份')
   await card.scrollIntoViewIfNeeded()
   await page.screenshot({ path: resolve(QA_DIR, '06-admin-preview-sales.png') })

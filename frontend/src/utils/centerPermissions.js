@@ -73,13 +73,20 @@ export function allowedMenuNames(userStore) {
   return names
 }
 
-/** 仅按本地路由 meta.perm / meta.permAny 判断权限（不含菜单白名单）。 */
+/**
+ * 路由权限判定：优先按本地 meta.perm / meta.permAny；若 meta 未命中，则回退到
+ * 后端 /auth/menus 的成功菜单快照（后端已按统一映射从有效业务操作权限自动推导
+ * 业务中心 / 菜单可见性，管理员无需再单独配置重复的标签可见权限）。
+ * 注意：仍必须通过 canAccessRoute 的菜单白名单与快照可用性校验。
+ */
 export function routePermissionAllowed(route, userStore) {
   const meta = route?.meta
   if (!meta) return false
-  if (meta.perm && !userStore?.hasPerm?.(meta.perm)) return false
-  if (Array.isArray(meta.permAny) && meta.permAny.length && !userStore?.hasAnyPerm?.(meta.permAny)) return false
-  return true
+  let metaAllowed = true
+  if (meta.perm && !userStore?.hasPerm?.(meta.perm)) metaAllowed = false
+  if (Array.isArray(meta.permAny) && meta.permAny.length && !userStore?.hasAnyPerm?.(meta.permAny)) metaAllowed = false
+  if (metaAllowed) return true
+  return allowedMenuNames(userStore).has(route.name)
 }
 
 /**
@@ -168,4 +175,38 @@ export function filterTabsByPermissions(tabs, userStore) {
 /** 工作台条目 / 页头动作过滤（与内部标签同一口径）。 */
 export function filterCenterItemsByPermissions(items, userStore) {
   return (Array.isArray(items) ? items : []).filter((item) => canAccessCenterTab(item, userStore))
+}
+
+/**
+ * 按最终有效权限计算业务中心 / 菜单单元可见性（与后端 nav_mapping.center_visibility 同口径）。
+ * 仅用于管理员配置页实时预览：拥有任意一项映射到的有效业务操作权限即自动显示对应中心。
+ */
+export function computeCenterVisibility(permissions, centers) {
+  const set = new Set(permissions || [])
+  const all = set.has('*')
+  return (centers || []).map((unit) => {
+    const unitPerms = unit.permissions || []
+    const granted = all ? [...unitPerms] : unitPerms.filter((perm) => set.has(perm))
+    const visible = unitPerms.length ? granted.length > 0 : true
+    const tabs = (unit.tabs || []).map((tab) => {
+      const tabPerms = tab.permissions || []
+      const tabGranted = all ? [...tabPerms] : tabPerms.filter((perm) => set.has(perm))
+      return {
+        ...tab,
+        permissions: [...tabPerms],
+        granted_permissions: tabGranted,
+        visible: !tabPerms.length || tabGranted.length > 0,
+      }
+    })
+    return {
+      ...unit,
+      visible,
+      trigger_permissions: granted,
+      granted_operations: granted,
+      granted_count: granted.length,
+      total_count: unitPerms.length,
+      ungranted_operations: unitPerms.filter((perm) => !granted.includes(perm)),
+      tabs,
+    }
+  })
 }

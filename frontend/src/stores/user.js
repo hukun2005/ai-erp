@@ -47,6 +47,7 @@ function initialUserState() {
     menuError: '',
     hasMenuSnapshot: Boolean(snapshot) && Boolean(userId),
     menuOwnerId: snapshot ? userId : '',
+    centers: Array.isArray(user?.centers) ? user.centers : [],
   }
 }
 
@@ -61,6 +62,8 @@ export const useUserStore = defineStore('user', {
       // idle | loading | ready | error；error 时可以保留同一账号上一次成功快照，但绝不回退本地全量路由
       menuStatus: initial.menuStatus,
       menuError: '',
+      // 后端按最终有效业务操作权限自动计算的业务中心 / 菜单单元状态（含触发权限与标签）
+      centers: initial.centers || [],
       hasMenuSnapshot: initial.hasMenuSnapshot,
       menuOwnerId: initial.menuOwnerId,
       permVersion: Number(localStorage.getItem(STORAGE.permVersion) || 0) || Number(initial.user?.perm_version || 0),
@@ -118,6 +121,7 @@ export const useUserStore = defineStore('user', {
       if (!uid) return false
       if (ownerId !== undefined && ownerId !== null && String(ownerId) !== uid) return false
       this.menu = data.menu
+      if (Array.isArray(data.centers)) this.centers = data.centers
       this.hasMenuSnapshot = true
       this.menuOwnerId = uid
       this.menuStatus = 'ready'
@@ -128,7 +132,7 @@ export const useUserStore = defineStore('user', {
       localStorage.setItem(STORAGE.permVersion, String(this.permVersion))
       localStorage.setItem(STORAGE.nextExpiry, this.nextExpiryAt)
       if (this.user) {
-        const nextUser = { ...this.user, menu: this.menu }
+        const nextUser = { ...this.user, menu: this.menu, centers: this.centers }
         if (Array.isArray(data.permissions)) nextUser.permissions = data.permissions
         if (data.perm_version != null) nextUser.perm_version = this.permVersion
         if (data.data_scope) {
@@ -181,6 +185,7 @@ export const useUserStore = defineStore('user', {
       this.user = user
       const snapshot = snapshotFromUser(user)
       this.menu = snapshot || []
+      this.centers = Array.isArray(user?.centers) ? user.centers : []
       this.hasMenuSnapshot = Boolean(snapshot) && Boolean(nextId)
       this.menuOwnerId = this.hasMenuSnapshot ? nextId : ''
       this.menuStatus = this.hasMenuSnapshot ? 'ready' : 'idle'
@@ -198,6 +203,7 @@ export const useUserStore = defineStore('user', {
       this.token = ''
       this.user = null
       this.menu = []
+      this.centers = []
       this.menuStatus = 'idle'
       this.menuError = ''
       this.hasMenuSnapshot = false

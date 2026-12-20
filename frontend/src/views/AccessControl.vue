@@ -2,7 +2,8 @@
 /**
  * 账号与标签权限中心：
  * - 账号权限：多角色、单独授权/回收、临时授权、部门与数据范围入口；
- * - 标签权限：一级菜单 → 页面 → 操作权限树，菜单与操作独立勾选；
+ * - 标签权限：一级菜单 → 页面 → 业务操作权限树；业务中心标签、左侧菜单与顶部标签
+ *   由系统按最终有效业务操作权限自动生成，管理员无需再单独配置重复的标签可见权限；
  * - 变更记录：角色模板/账号授权的每次变更留痕。
  * 所有授权结果以后端返回的有效权限为准，前端不自行判断。
  */
@@ -10,6 +11,8 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { accessApi, dataScopeApi, userApi } from '../api'
+import CenterAutoStatus from '../components/access/CenterAutoStatus.vue'
+import { computeCenterVisibility } from '../utils/centerPermissions.js'
 
 const router = useRouter()
 const tab = ref('users')
@@ -89,6 +92,8 @@ async function loadPreview(id = selectedUserId.value) {
   }
 }
 
+const previewCenters = computed(() => preview.value?.centers || [])
+
 // 后端 pages[].allowed_actions 已按最终有效权限过滤；与 menu 分组按页面名合并展示
 const previewGroups = computed(() => {
   if (!preview.value) return []
@@ -156,9 +161,9 @@ async function saveGrants() {
   await loadLogs()
 }
 
-// ── 标签权限 ────────────────────────────────────────────
+// ── 标签权限（业务操作权限树 + 业务中心自动显示状态） ─────────────
 const roles = ref([])
-const catalog = ref({ groups: [], permission_labels: {}, summary: {} })
+const catalog = ref({ groups: [], permission_labels: {}, centers: [], permission_map: [], mapping_audit: {}, summary: {} })
 const selectedRoleKey = ref('')
 const roleForm = reactive({ name: '', description: '', data_scope: 'own', color: '#6366f1' })
 const treeRef = ref()
@@ -166,6 +171,8 @@ const treeChecked = ref([])
 const savingRole = ref(false)
 const newRoleVisible = ref(false)
 const newRole = reactive({ role_key: '', name: '', description: '', data_scope: 'own', color: '#0ea5e9' })
+const rolePermSearch = ref('')
+const roleCheckedPermissions = ref([])
 
 const permissionLabels = computed(() => catalog.value.permission_labels || {})
 const flatPermissions = computed(() =>
@@ -173,6 +180,12 @@ const flatPermissions = computed(() =>
 )
 const currentRole = computed(() => roles.value.find((row) => row.role_key === selectedRoleKey.value))
 const isAdminRole = computed(() => selectedRoleKey.value === 'admin')
+const roleCenters = computed(() =>
+  computeCenterVisibility(
+    isAdminRole.value ? ['*'] : roleCheckedPermissions.value,
+    catalog.value.centers || [],
+  ),
+)
 
 const keyPermission = ref({})
 const treeData = ref([])
@@ -182,28 +195,38 @@ function buildTree() {
   const groups = (catalog.value.groups || []).map((group) => {
     const children = group.pages.map((page) => {
       const pageKey = `page:${page.name}`
+      const operations =
+        Array.isArray(page.operations) && page.operations.length
+          ? page.operations
+          : (page.actions || []).map((action) => ({
+              permission: action.permission,
+              label: action.label,
+              operation_type: 'action',
+            }))
+      const perms = []
       const childNodes = []
-      if (page.perm) {
-        map[pageKey] = [page.perm]
-      } else if ((page.perms_any || []).length) {
-        map[pageKey] = [...page.perms_any]
-        page.perms_any.forEach((perm) => {
-          const key = `perm:${perm}`
-          map[key] = [perm]
-          childNodes.push({ key, label: `菜单可见：${permissionLabels.value[perm] || perm}` })
-        })
-      } else {
-        map[pageKey] = []
-      }
-      page.actions.forEach((action) => {
-        const key = `action:${action.permission}`
-        map[key] = [action.permission]
-        childNodes.push({ key, label: action.label })
+      operations.forEach((op) => {
+        if (!op.permission || perms.includes(op.permission)) return
+        perms.push(op.permission)
+        const key = `op:${page.name}:${op.permission}`
+        map[key] = [op.permission]
+        childNodes.push({ key, label: `${op.label}（${op.permission}）`, operation: op })
       })
+      if (!perms.length) {
+        const legacy = page.perm ? [page.perm] : page.perms_any || []
+        legacy.forEach((perm) => {
+          if (!perm || perms.includes(perm)) return
+          perms.push(perm)
+          const key = `op:${page.name}:${perm}`
+          map[key] = [perm]
+          childNodes.push({ key, label: `${permissionLabels.value[perm] || perm}（${perm}）` })
+        })
+      }
+      map[pageKey] = perms
       return {
         key: pageKey,
         label: page.title,
-        disabled: !page.perm && !(page.perms_any || []).length,
+        disabled: !perms.length,
         children: childNodes,
       }
     })
@@ -213,13 +236,45 @@ function buildTree() {
   treeData.value = groups
 }
 
+function leafKeys() {
+  return Object.keys(keyPermission.value).filter((key) => key.startsWith('op:'))
+}
+
 function checkedKeysFor(permissions) {
   const set = new Set(permissions || [])
   const keys = []
   Object.entries(keyPermission.value).forEach(([key, perms]) => {
+    if (!key.startsWith('op:')) return
     if (perms.length && perms.every((perm) => set.has(perm))) keys.push(key)
   })
   return keys
+}
+
+function filterPermNode(value, data) {
+  const keyword = String(value || '').trim().toLowerCase()
+  if (!keyword) return true
+  return (
+    String(data?.label || '').toLowerCase().includes(keyword) ||
+    String(data?.key || '').toLowerCase().includes(keyword)
+  )
+}
+
+function onPermSearchInput(value) {
+  treeRef.value?.filter(value)
+}
+
+function onRoleTreeCheck() {
+  roleCheckedPermissions.value = isAdminRole.value ? ['*'] : collectPermissions()
+}
+
+function checkAllPerms() {
+  treeRef.value?.setCheckedKeys(leafKeys())
+  onRoleTreeCheck()
+}
+
+function clearAllPerms() {
+  treeRef.value?.setCheckedKeys([])
+  onRoleTreeCheck()
 }
 
 async function loadRoles() {
@@ -241,9 +296,11 @@ async function selectRole(roleKey) {
   roleForm.description = row.description
   roleForm.data_scope = row.data_scope
   roleForm.color = row.color
+  roleCheckedPermissions.value = isAdminRole.value ? ['*'] : [...(row.permissions || [])]
   await nextTick()
   const keys = isAdminRole.value ? [] : checkedKeysFor(row.permissions)
   treeRef.value?.setCheckedKeys(keys)
+  if (rolePermSearch.value) treeRef.value?.filter(rolePermSearch.value)
 }
 
 function collectPermissions() {
@@ -278,7 +335,7 @@ async function saveRolePermissions() {
 async function createRole() {
   if (!newRole.role_key || !newRole.name) return ElMessage.warning('请填写角色标识与名称')
   const created = await accessApi.createRole({ ...newRole })
-  ElMessage.success('自定义角色已创建，请继续勾选标签与操作权限')
+  ElMessage.success('自定义角色已创建，请继续勾选业务操作权限')
   newRoleVisible.value = false
   Object.assign(newRole, { role_key: '', name: '', description: '', data_scope: 'own', color: '#0ea5e9' })
   await loadRoles()
@@ -500,6 +557,13 @@ onMounted(async () => {
                   </span>
                   <span v-if="preview.next_expiry" class="muted">· 最近授权到期：{{ formatTime(preview.next_expiry) }}</span>
                 </div>
+                <CenterAutoStatus
+                  :centers="previewCenters"
+                  :labels="permissionLabels"
+                  compact
+                  title="业务中心自动显示状态（按该账号最终有效权限自动计算）"
+                  style="margin-top: 10px"
+                />
                 <div
                   v-for="group in previewGroups"
                   :key="`preview-${group.name}`"
@@ -597,18 +661,38 @@ onMounted(async () => {
 
             <div class="card" v-loading="loading">
               <div class="card-head">
-                <strong>标签与操作权限</strong>
-                <span class="muted">勾选页面即获得菜单可见；操作权限需单独勾选</span>
+                <strong>业务操作权限</strong>
+                <span class="muted">仅需勾选业务操作权限；业务中心、左侧菜单与顶部标签由系统自动生成，无需单独配置</span>
               </div>
+              <div class="perm-toolbar">
+                <el-input
+                  v-model="rolePermSearch"
+                  size="small"
+                  clearable
+                  placeholder="搜索权限名称或标识，如 采购入库 / purchase:receive"
+                  style="max-width: 320px"
+                  @input="onPermSearchInput"
+                />
+                <el-button size="small" @click="checkAllPerms">全选</el-button>
+                <el-button size="small" @click="clearAllPerms">清空</el-button>
+              </div>
+              <CenterAutoStatus
+                :centers="roleCenters"
+                :labels="permissionLabels"
+                title="业务中心自动显示状态（保存后生效，按业务操作权限自动计算）"
+                style="margin-bottom: 8px"
+              />
               <el-tree
                 ref="treeRef"
                 :data="treeData"
                 node-key="key"
                 show-checkbox
                 default-expand-all
+                :filter-node-method="filterPermNode"
                 :props="{ label: 'label', children: 'children', disabled: 'disabled' }"
                 class="perm-tree"
                 :check-strictly="false"
+                @check="onRoleTreeCheck"
               />
               <div class="row-actions">
                 <el-button size="small" type="primary" :loading="savingRole" :disabled="isAdminRole" @click="saveRolePermissions">
@@ -711,6 +795,7 @@ onMounted(async () => {
 .role-options { max-height: 180px; overflow: auto; }
 .perm-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow: auto; }
 .perm-tree { max-height: 480px; overflow: auto; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 8px; }
+.perm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .muted { color: var(--text-secondary); font-size: 12px; }
 @media (max-width: 900px) {
   .split, .role-split { grid-template-columns: 1fr; }

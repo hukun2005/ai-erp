@@ -2,13 +2,16 @@
 
 与前端 `router/routes.js` 的 route.name / meta.perm 保持一一对应：
 - 登录后由 `/api/auth/menus` 返回当前用户可访问的菜单，前端按此渲染侧边栏；
-- 标签权限树由 `/api/access/catalog` 返回全部菜单与操作权限，供管理员勾选；
-- 菜单权限（page.perm）与操作权限（page.actions）完全独立，
-  能看见标签不代表自动获得新增/编辑/删除/审核/导出/打印权限。
+- 菜单页面、业务中心标签与页面内入口的可见性由 `nav_mapping` 统一自动映射：
+  只要用户拥有该页面/中心映射到的任意一项有效业务操作权限（含查看权限）即自动显示，
+  管理员不再需要单独配置重复的「业务中心标签权限」；
+- 操作权限（新增/编辑/审核/删除/导出/打印等）仍各自独立授权、独立校验。
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Set
+
+from . import nav_mapping
 
 # 操作权限中文名：前端标签权限树、账号权限页共用
 PERMISSION_LABELS: Dict[str, str] = {
@@ -18,6 +21,8 @@ PERMISSION_LABELS: Dict[str, str] = {
     "inventory:view": "查看库存",
     "inventory:adjust": "库存调整/冻结",
     "transfer:view": "查看调拨",
+    "transfer:approve": "审批库存调拨",
+    "api:manage": "管理开放接口与系统配置",
     "transfer:manage": "调拨作业",
     "warehouse:manage": "仓库与库位维护",
     "customer:view": "查看客户",
@@ -29,7 +34,7 @@ PERMISSION_LABELS: Dict[str, str] = {
     "sales:approve": "审核销售订单",
     "purchase:view": "查看采购订单",
     "purchase:manage": "新建/修改采购订单",
-    "purchase:receive": "采购收货",
+    "purchase:receive": "采购入库确认",
     "purchase:approve": "审核采购订单",
     "outbound:view": "查看出库单",
     "outbound:manage": "出库作业",
@@ -292,6 +297,10 @@ NAV_GROUPS: List[dict] = [
 
 
 def _page_allowed(page: dict, has_perm: Callable[[str], bool]) -> bool:
+    """菜单页面可见性由统一映射自动计算：拥有任意映射到的有效操作权限即可见。"""
+    mapped = nav_mapping.permissions_for_menu(page["name"])
+    if mapped:
+        return any(has_perm(item) for item in mapped)
     perm = (page.get("perm") or "").strip()
     if perm and has_perm(perm):
         return True
@@ -299,6 +308,47 @@ def _page_allowed(page: dict, has_perm: Callable[[str], bool]) -> bool:
     if any(has_perm(item) for item in any_list):
         return True
     return not perm and not any_list
+
+
+def _page_permission_meta(page: dict) -> dict:
+    """返回页面的自动映射元数据：菜单不再依赖单独的标签可见权限。"""
+    mapped = sorted(nav_mapping.permissions_for_menu(page["name"]))
+    if mapped:
+        return {
+            "perm": "",
+            "perms_any": mapped,
+            "center_key": nav_mapping.center_key_for_menu(page["name"]),
+            "auto_visible": True,
+        }
+    return {
+        "perm": page.get("perm", ""),
+        "perms_any": page.get("perms_any", []),
+        "center_key": nav_mapping.center_key_for_menu(page["name"]),
+        "auto_visible": True,
+    }
+
+
+def _page_operations(page_name: str) -> List[dict]:
+    """页面的全部可选业务操作权限（含查看权限），按统一映射去重。"""
+    mapped = nav_mapping.permissions_for_menu(page_name)
+    seen: Set[str] = set()
+    operations: List[dict] = []
+    for entry in nav_mapping.PERMISSION_CENTER_MAP:
+        if entry["menu_key"] != page_name or not entry["enabled"]:
+            continue
+        perm = entry["permission_key"]
+        if perm in seen:
+            continue
+        seen.add(perm)
+        operations.append(
+            {
+                "permission": perm,
+                "label": PERMISSION_LABELS.get(perm, perm),
+                "operation_type": entry["operation_type"],
+                "center_trigger": entry["center_trigger"],
+            }
+        )
+    return operations
 
 
 def _action_dict(page_name: str) -> List[dict]:
@@ -315,27 +365,35 @@ def menu_for(has_perm: Callable[[str], bool]) -> List[dict]:
         pages = [page for page in group["pages"] if _page_allowed(page, has_perm)]
         if not pages:
             continue
+        group_pages = []
+        for page in pages:
+            meta = _page_permission_meta(page)
+            mapped = nav_mapping.permissions_for_menu(page["name"])
+            group_pages.append(
+                {
+                    "name": page["name"],
+                    "title": page["title"],
+                    **meta,
+                    "trigger_permissions": [perm for perm in meta["perms_any"] if has_perm(perm)],
+                    "actions": _action_dict(page["name"]),
+                }
+            )
         groups.append(
             {
                 "name": group["name"],
                 "hint": group.get("hint", ""),
-                "pages": [
-                    {
-                        "name": page["name"],
-                        "title": page["title"],
-                        "perm": page.get("perm", ""),
-                        "perms_any": page.get("perms_any", []),
-                        "actions": _action_dict(page["name"]),
-                    }
-                    for page in pages
-                ],
+                "pages": group_pages,
             }
         )
     return groups
 
 
 def catalog() -> List[dict]:
-    """完整导航与操作权限树，供管理员配置角色/账号。"""
+    """完整导航与操作权限树，供管理员配置角色/账号。
+
+    3.1 起页面节点不再提供独立的「菜单可见/标签权限」开关：页面与其操作权限
+    统一由 nav_mapping 自动映射，管理员只需勾选业务操作权限。
+    """
     return [
         {
             "name": group["name"],
@@ -344,9 +402,12 @@ def catalog() -> List[dict]:
                 {
                     "name": page["name"],
                     "title": page["title"],
+                    "center_key": nav_mapping.center_key_for_menu(page["name"]),
+                    "auto_visible": True,
                     "perm": page.get("perm", ""),
                     "perm_label": PERMISSION_LABELS.get(page.get("perm", ""), page.get("perm", "")),
                     "perms_any": page.get("perms_any", []),
+                    "operations": _page_operations(page["name"]),
                     "actions": _action_dict(page["name"]),
                 }
                 for page in group["pages"]
