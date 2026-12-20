@@ -1,10 +1,11 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import PageHeader from '../components/PageHeader.vue'
 import CenterWorkbench from '../components/CenterWorkbench.vue'
 import CenterQuickSearch from '../components/CenterQuickSearch.vue'
+import { CENTER_TAB_CACHE_LIMIT, useCenterTabCache } from '../components/center/useCenterTabCache'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
@@ -30,13 +31,128 @@ function resolveTab(value) {
     : availableTabs.value[0]?.name || ''
 }
 
+// 这个组件实例只属于挂载时的中心路由。KeepAlive 停用期间全局 route 会指向别的页面，
+// 因此不能直接用 route.query.tab 作为响应式来源，否则停用中的中心会被别的页面带着切标签／改 URL。
+const ownRouteName = route.name
+const activeName = ref(resolveTab(route.query.tab))
+
 const active = computed({
-  get: () => resolveTab(route.query.tab),
+  get: () => activeName.value,
   set: (value) => {
-    if (route.query.tab !== value) {
+    if (!availableTabs.value.some((tab) => tab.name === value)) return
+    activeName.value = value
+    if (route.name === ownRouteName && route.query.tab !== value) {
       router.replace({ query: { ...route.query, tab: value } })
     }
   },
+})
+
+const activeTab = computed(() => availableTabs.value.find((item) => item.name === activeName.value) || null)
+
+// 有限 KeepAlive：只缓存最近访问的 5 个标签实例；切回已缓存标签不再重新挂载、重复拉取。
+const cachePrefix = computed(() => props.workbenchKey || String(route.name || 'center'))
+const {
+  visited,
+  cacheInclude,
+  wrapperFor,
+  resetCache,
+  touch,
+} = useCenterTabCache({
+  prefix: cachePrefix.value,
+  active,
+  availableTabs,
+})
+const activeWrapper = computed(() => (activeTab.value ? wrapperFor(activeTab.value) : null))
+
+// 同一中心内切标签时复用同一个 .content 滚动容器，需要按标签记住滚动位置，
+// 否则离场标签会把容器滚动位置带给下一个标签。
+const cacheEpoch = ref(0)
+const stageEl = ref(null)
+const scrollPositions = new Map()
+let scrollContainer = null
+
+function contentScroller() {
+  if (!scrollContainer || !scrollContainer.isConnected) {
+    scrollContainer = stageEl.value?.closest('.content') || null
+  }
+  return scrollContainer
+}
+
+function rememberScroll(name) {
+  if (!name) return
+  const container = contentScroller()
+  if (container) scrollPositions.set(name, container.scrollTop)
+}
+
+function restoreScroll(name) {
+  const container = contentScroller()
+  if (container && name && scrollPositions.has(name)) {
+    container.scrollTop = scrollPositions.get(name)
+  }
+}
+
+watch(
+  activeName,
+  async (next, prev) => {
+    rememberScroll(prev)
+    await nextTick()
+    restoreScroll(next)
+  },
+  { flush: 'pre' },
+)
+watch(visited, (list) => {
+  for (const key of [...scrollPositions.keys()]) {
+    if (!list.includes(key)) scrollPositions.delete(key)
+  }
+})
+onActivated(async () => {
+  syncTabFromRoute()
+  await nextTick()
+  restoreScroll(activeName.value)
+})
+onDeactivated(() => {
+  rememberScroll(activeName.value)
+})
+
+// 切换账号时丢弃上一个账号的缓存实例（防止数据跨账号残留），再登记当前标签。
+watch(
+  () => userStore.user?.id,
+  () => {
+    scrollPositions.clear()
+    resetCache()
+    cacheEpoch.value += 1
+    if (activeName.value) touch(activeName.value)
+  },
+)
+
+// 同步地址栏与权限变化：
+// - 仅在当前路由确实是本中心时读取 route.query.tab，停用期间忽略全局 route 的变更；
+// - 合法 requested 必须被采纳（外部链接、redirect、地址栏 hash 变化都要切到对应标签）；
+// - 地址里的 tab 不可用（无权限 / 标签已下线）时才归一到第一个可用标签并回写 URL。
+function syncTabFromRoute() {
+  const tabs = availableTabs.value
+  if (!tabs.length) {
+    activeName.value = ''
+    return
+  }
+  if (!tabs.some((tab) => tab.name === activeName.value)) activeName.value = tabs[0].name
+  if (route.name !== ownRouteName) return
+  const requested = typeof route.query.tab === 'string' ? route.query.tab : ''
+  if (requested) {
+    if (tabs.some((tab) => tab.name === requested)) {
+      if (requested !== activeName.value) activeName.value = requested
+      return
+    }
+    router.replace({ query: { ...route.query, tab: activeName.value } })
+    return
+  }
+  // 没有指定 tab 时与旧 resolveTab 保持一致：默认展示第一个可用标签。
+  if (activeName.value !== tabs[0].name) activeName.value = tabs[0].name
+}
+
+watch([() => route.name, () => route.query.tab, availableTabs], syncTabFromRoute, {
+  immediate: true,
+  flush: 'post',
 })
 
 const activeActions = computed(() => {
@@ -61,11 +177,20 @@ function runAction(action) {
     <PageHeader :title="centerTitle" :description="centerDescription">
       <template #actions>
         <CenterQuickSearch />
+      </template>
+      <template #primary>
         <el-button
-          v-for="action in activeActions"
-          :key="action.label"
+          v-if="activeActions[0]"
           type="primary"
-          plain
+          @click="runAction(activeActions[0])"
+        >
+          {{ activeActions[0].label }}
+        </el-button>
+      </template>
+      <template #secondary>
+        <el-button
+          v-for="action in activeActions.slice(1)"
+          :key="action.label"
           @click="runAction(action)"
         >
           {{ action.label }}
@@ -74,15 +199,44 @@ function runAction(action) {
     </PageHeader>
     <CenterWorkbench v-if="workbenchKey" :center-key="workbenchKey" />
     <el-empty v-if="availableTabs.length === 0" description="当前账号没有可访问的业务页面" />
-    <el-tabs v-else v-model="active" class="center-tabs">
-      <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name">
-        <component :is="tab.component" v-if="active === tab.name" />
-      </el-tab-pane>
-    </el-tabs>
+    <template v-else>
+      <el-tabs v-model="active" class="center-tabs">
+        <el-tab-pane v-for="tab in availableTabs" :key="tab.name" :label="tab.label" :name="tab.name" />
+      </el-tabs>
+      <p
+        v-if="availableTabs.length > CENTER_TAB_CACHE_LIMIT"
+        class="center-cache-hint"
+        aria-live="polite"
+        data-testid="center-cache-hint"
+      >
+        最近访问的 {{ CENTER_TAB_CACHE_LIMIT }} 个标签会保留筛选与填写状态（已缓存 {{ visited.length }}/{{ CENTER_TAB_CACHE_LIMIT }}）；更早的标签重新进入时会重置。
+      </p>
+      <div
+        ref="stageEl"
+        class="center-tab-stage"
+        :data-active-tab="active"
+        :data-cached-tabs="visited.join(',')"
+        :data-cache-limit="CENTER_TAB_CACHE_LIMIT"
+      >
+        <KeepAlive :include="cacheInclude" :max="CENTER_TAB_CACHE_LIMIT">
+          <component :is="activeWrapper" v-if="activeWrapper" :key="`${active}:${cacheEpoch}`" />
+        </KeepAlive>
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .business-center { padding: 0 4px; }
 .center-tabs :deep(> .el-tabs__content) { overflow: visible; }
+.center-tab-stage { min-width: 0; }
+.business-center :deep(.header-actions-primary:empty),
+.business-center :deep(.header-actions-secondary:empty),
+.business-center :deep(.header-actions-more:empty) { display: none; }
+.center-cache-hint {
+  margin: 0 0 8px;
+  color: var(--erp-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
 </style>

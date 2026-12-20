@@ -211,11 +211,15 @@ async function decide(log, approve) {
 </script>
 
 <template>
-  <div class="page">
-    <div class="page-header">
+  <div class="page ai-center">
+    <div class="page-header ai-module-header">
       <div>
-        <h1 class="page-title">AI 智能中心</h1>
-        <p class="page-subtitle">客户、商品、供应商与 AI 操作四条线，全部可追溯到真实数据</p>
+        <h2 class="ai-module-title">AI 经营分析</h2>
+        <p class="page-subtitle">
+          客户、商品、供应商与 AI 操作四条线，全部可追溯到真实数据；预测结果只作参考，不替代实际单据。
+          <span class="data-tag data-tag--real">真实数据</span>
+          <span class="data-tag data-tag--forecast">预测</span>
+        </p>
       </div>
       <el-button :loading="moduleStates[activeTab]?.loading" @click="refreshActiveModule">
         <el-icon><Refresh /></el-icon>&nbsp;刷新
@@ -309,6 +313,7 @@ async function decide(log, approve) {
           <div class="card">
             <div class="card-title">
               商品需求预测
+              <span class="data-tag data-tag--forecast">预测 · 非实际销量</span>
               <div class="horizon">
                 <el-button
                   v-for="days in [7, 30, 90]"
@@ -481,6 +486,43 @@ async function decide(log, approve) {
 </template>
 
 <style scoped>
+.ai-center {
+  /* 外层 BusinessCenterTabs 已提供页面内边距，这里不再叠加第二层 .page 留白。 */
+  margin: 0;
+  padding: 0;
+  max-width: none;
+}
+.ai-module-header {
+  margin-bottom: 10px;
+}
+.ai-module-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--erp-text-primary, var(--text));
+}
+.data-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.data-tag--real {
+  color: var(--erp-primary, #6366f1);
+  background: var(--erp-primary-soft, #eef2ff);
+}
+.data-tag--forecast {
+  color: var(--erp-info, #0e7490);
+  background: var(--erp-info-soft, #ecfeff);
+}
 .module-error {
   margin-bottom: 12px;
 }

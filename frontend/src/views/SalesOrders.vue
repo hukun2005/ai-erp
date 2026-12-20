@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import DynamicTableView from '../components/DynamicTableView.vue'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
@@ -17,6 +17,9 @@ import PrintDialog from '../components/PrintDialog.vue'
 import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../components/QuickProductDialog.vue'
 import SalesOrderEntryWorkspace from './warehouse/SalesOrderEntryWorkspace.vue'
+import TableToolbar from '../components/TableToolbar.vue'
+import DocumentLifecycle from '../components/DocumentLifecycle.vue'
+import { useBreakpoint } from '../composables/useBreakpoint'
 import { saveBlob } from '../utils/download'
 import {
   adoptCandidates,
@@ -80,6 +83,22 @@ const busyId = ref(null)
 const tableRef = ref()
 const selection = ref([])
 const batchBusy = ref(false)
+const { isMobile } = useBreakpoint()
+const drawerSize = computed(() => (isMobile.value ? '100%' : '720px'))
+const advancedOpen = ref(false)
+const lastScrollY = ref(0)
+let detailScrollTarget = null
+const toolbarMoreActions = [{ key: 'print-page', label: '打印本页 PDF' }]
+const advancedFilterCount = computed(() => {
+  let count = 0
+  if (dateRange.value?.length) count += 1
+  if (amountRange.min != null || amountRange.max != null) count += 1
+  if (query.sort && query.sort !== 'created_desc') count += 1
+  return count
+})
+const submitError = ref('')
+const itemErrors = ref([])
+const formBaseline = ref('')
 
 const dialogTitle = computed(() => (editingId.value ? '编辑销售订单' : '新建销售订单'))
 
@@ -114,6 +133,85 @@ const quickPartnerVisible = ref(false)
 
 const rules = {
   customer_id: [{ required: true, message: '请选择客户', trigger: 'change' }],
+}
+
+function formSnapshot() {
+  return JSON.stringify({
+    customer_id: form.customer_id,
+    order_date: form.order_date,
+    discount_amount: form.discount_amount,
+    tax_rate: form.tax_rate,
+    remark: form.remark,
+    items: form.items.map((item) => [item.product_id, item.quantity, item.unit_price]),
+  })
+}
+function markFormPristine() {
+  formBaseline.value = formSnapshot()
+  submitError.value = ''
+  itemErrors.value = []
+}
+const formDirty = computed(() =>
+  dialogVisible.value && formBaseline.value !== '' && formSnapshot() !== formBaseline.value,
+)
+watch(formSnapshot, () => {
+  if (submitError.value) submitError.value = ''
+  if (itemErrors.value.length) itemErrors.value = []
+})
+
+function validateOrderItems() {
+  itemErrors.value = form.items.map((item) => {
+    if (!item.product_id) return '请选择商品'
+    if (!item.quantity || Number(item.quantity) <= 0) return '数量必须大于 0'
+    return ''
+  })
+  return !itemErrors.value.some(Boolean)
+}
+
+function errorMessageOf(error, fallback) {
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail) && detail.length) {
+    return detail.map((entry) => entry?.msg || String(entry)).join('；')
+  }
+  return fallback
+}
+
+async function confirmDiscardForm() {
+  if (!formDirty.value) return true
+  try {
+    await ElMessageBox.confirm(
+      '当前订单有未保存的修改，关闭后将丢失这些内容。确定放弃并关闭吗？',
+      '离开确认',
+      { type: 'warning', confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+function handleDialogBeforeClose(done) {
+  if (submitting.value) return
+  if (!formDirty.value) {
+    done()
+    return
+  }
+  confirmDiscardForm().then((ok) => {
+    if (ok) done()
+  })
+}
+async function cancelDialog() {
+  if (submitting.value) return
+  if (await confirmDiscardForm()) dialogVisible.value = false
+}
+function onDialogClosed() {
+  submitError.value = ''
+  itemErrors.value = []
+  formBaseline.value = ''
+}
+function onBeforeUnload(event) {
+  if (!formDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
 }
 
 const statusMap = {
@@ -423,6 +521,7 @@ function copyOrder(row) {
   recognizeWarnings.value = []
   recognizedPartner.value = null
   if (!form.items.length) form.items = [{ product_id: null, quantity: 1, unit_price: 0 }]
+  markFormPristine()
   dialogVisible.value = true
   nextTick(() => formRef.value?.clearValidate())
   ElMessage.info('已复制原单内容，保存后生成新草稿')
@@ -430,13 +529,20 @@ function copyOrder(row) {
 
 async function submit() {
   if (submitting.value) return
+  submitError.value = ''
   try {
     await formRef.value.validate()
   } catch {
     return
   }
-  if (!form.items.length || form.items.some((i) => !i.product_id || !i.quantity || i.quantity <= 0)) {
-    ElMessage.warning('请完整填写订单明细')
+  if (!form.items.length) {
+    itemErrors.value = ['请至少添加一行商品明细']
+    ElMessage.warning('请至少添加一行商品明细')
+    return
+  }
+  if (!validateOrderItems()) {
+    const invalidCount = itemErrors.value.filter(Boolean).length
+    ElMessage.warning(`请完整填写订单明细（${invalidCount} 行待修正）`)
     return
   }
 
@@ -472,8 +578,9 @@ async function submit() {
     dialogVisible.value = false
     editingId.value = null
     load()
-  } catch {
-    // 错误提示由请求拦截器统一处理
+  } catch (error) {
+    // 失败时保留用户已填写内容，在表单内给出可操作的失败提示，可直接重试。
+    submitError.value = errorMessageOf(error, '保存失败，已保留当前填写内容，请检查后重试')
   } finally {
     submitting.value = false
   }
@@ -541,6 +648,7 @@ async function createOutbound(row) {
 }
 
 async function viewDetail(row) {
+  captureListScroll()
   detailLoading.value = true
   detailVisible.value = true
   current.value = null
@@ -552,6 +660,28 @@ async function viewDetail(row) {
   } finally {
     detailLoading.value = false
   }
+}
+
+function onToolbarMore(command) {
+  if (command === 'print-page') openPrint(list.value.map((row) => row.id))
+}
+function captureListScroll() {
+  const content = document.querySelector('main.content')
+  if (content && (content.scrollHeight > content.clientHeight || content.scrollTop > 0)) {
+    detailScrollTarget = content
+    lastScrollY.value = content.scrollTop
+  } else {
+    detailScrollTarget = null
+    lastScrollY.value = window.scrollY || document.documentElement.scrollTop || 0
+  }
+}
+function restoreListScroll() {
+  const top = lastScrollY.value
+  const target = detailScrollTarget
+  nextTick(() => {
+    if (target && target.isConnected) target.scrollTop = top
+    else window.scrollTo({ top, left: 0 })
+  })
 }
 
 async function confirmAction(message, title) {
@@ -677,6 +807,7 @@ function moreActions(row) {
 }
 
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
   load()
   try {
     const [c, p] = await Promise.all([
@@ -688,6 +819,9 @@ onMounted(async () => {
   } catch {
     // 基础数据加载失败不阻塞列表本身
   }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 
@@ -708,9 +842,6 @@ onMounted(async () => {
           数据范围：仅显示本人创建的订单
         </el-tag>
       </div>
-      <el-button v-perm="'sales:manage'" type="primary" @click="openCreate">
-        <el-icon><Plus /></el-icon>&nbsp;新建销售订单
-      </el-button>
     </div>
 
     <div class="card">
@@ -727,7 +858,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="selection.length" class="batch-bar">
+      <div v-if="selection.length" class="batch-bar" data-test="sales-batch-bar">
         <span class="batch-text">已选 <b>{{ selection.length }}</b> 张草稿订单</span>
         <el-button size="small" type="success" plain :loading="batchBusy" @click="batchAction('submit')">
           批量提交审批
@@ -738,64 +869,73 @@ onMounted(async () => {
         <el-button size="small" text @click="clearSelection">取消选择</el-button>
       </div>
 
-      <div class="toolbar">
-        <el-input
-          v-model="query.keyword"
-          placeholder="搜索订单号 / 客户"
-          clearable
-          class="search-input"
-          @keyup.enter="search"
-          @clear="search"
-        >
-          <template #prefix><el-icon><Search /></el-icon></template>
-        </el-input>
-        <el-button type="primary" plain @click="search">查询</el-button>
-        <el-button v-if="hasFilter" text @click="resetQuery">重置</el-button>
-        <el-button plain @click="openPrint(list.map((row) => row.id))">打印本页 PDF</el-button>
-        <span class="toolbar-count">共 {{ total }} 张订单 · 合计 ¥{{ money(amountSum) }}</span>
-      </div>
-
-      <div class="filter-bar">
-        <el-select
-          v-model="query.customer_id"
-          placeholder="全部客户"
-          clearable
-          filterable
-          style="width: 180px"
-          @change="search"
-        >
-          <el-option v-for="c in customers" :key="c.id" :label="c.name" :value="c.id" />
-        </el-select>
-        <el-date-picker
-          v-model="dateRange"
-          type="daterange"
-          value-format="YYYY-MM-DD"
-          start-placeholder="下单开始日"
-          end-placeholder="下单结束日"
-          style="width: 250px"
-          @change="search"
-        />
-        <el-input-number
-          v-model="amountRange.min"
-          :min="0"
-          :controls="false"
-          placeholder="金额下限"
-          style="width: 118px"
-          @change="search"
-        />
-        <span class="filter-dash">~</span>
-        <el-input-number
-          v-model="amountRange.max"
-          :min="0"
-          :controls="false"
-          placeholder="金额上限"
-          style="width: 118px"
-          @change="search"
-        />
-        <el-select v-model="query.sort" style="width: 176px" @change="search">
-          <el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" />
-        </el-select>
-      </div>
+      <TableToolbar
+        v-model="query.keyword"
+        test-id="sales-toolbar"
+        variant="card"
+        searchable
+        search-placeholder="搜索订单号 / 客户"
+        :loading="loading"
+        :show-advanced="true"
+        :advanced-open="advancedOpen"
+        :active-filter-count="advancedFilterCount"
+        :reset-visible="hasFilter"
+        refreshable
+        :refresh-loading="loading"
+        :summary="`共 ${total} 张订单 · 合计 ¥${money(amountSum)}`"
+        :more-actions="toolbarMoreActions"
+        @search="search"
+        @toggle-advanced="advancedOpen = !advancedOpen"
+        @reset="resetQuery"
+        @refresh="load"
+        @more="onToolbarMore"
+      >
+        <template #filters>
+          <el-select
+            v-model="query.customer_id"
+            placeholder="全部客户"
+            clearable
+            filterable
+            class="toolbar-filter-select"
+            @change="search"
+          >
+            <el-option v-for="c in customers" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
+        </template>
+        <template #advanced>
+          <div class="filter-bar" data-test="sales-advanced-filters">
+            <el-date-picker
+              v-model="dateRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              start-placeholder="下单开始日"
+              end-placeholder="下单结束日"
+              @change="search"
+            />
+            <el-input-number
+              v-model="amountRange.min"
+              :min="0"
+              :controls="false"
+              placeholder="金额下限"
+              class="filter-amount"
+              @change="search"
+            />
+            <span class="filter-dash">~</span>
+            <el-input-number
+              v-model="amountRange.max"
+              :min="0"
+              :controls="false"
+              placeholder="金额上限"
+              class="filter-amount"
+              @change="search"
+            />
+            <el-select v-model="query.sort" class="filter-sort" @change="search">
+              <el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+            <span class="filter-hint">条件变更后自动查询</span>
+          </div>
+        </template>
+      </TableToolbar>
 
       <el-table
         ref="tableRef"
@@ -892,7 +1032,15 @@ onMounted(async () => {
     </div>
 
     <!-- 新建 / 编辑订单 -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="880px" top="5vh">
+    <el-dialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      width="880px"
+      top="5vh"
+      :close-on-click-modal="false"
+      :before-close="handleDialogBeforeClose"
+      @closed="onDialogClosed"
+    >
       <div class="recognize-row">
         <DocRecognize doc-type="sales" @recognized="onRecognized" />
         <span v-if="form.ocr_status === 'recognized'" class="recognized-tag">已识别 {{ form.photo_paths.length || 1 }} 页</span>
@@ -911,12 +1059,16 @@ onMounted(async () => {
         <el-button size="small" type="primary" plain @click="adoptAll">按相似度补全未匹配行</el-button>
       </el-alert>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="84px">
+      <div class="form-section-head">
+        <span class="form-section-title">基本信息</span>
+        <span class="form-section-hint">带 <span class="required-mark">*</span> 为必填项</span>
+      </div>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="84px" class="order-form">
         <el-row :gutter="14">
           <el-col :span="10">
             <el-form-item label="客户" prop="customer_id">
               <div class="field-with-action">
-                <el-select v-model="form.customer_id" filterable placeholder="选择客户" style="width: 100%">
+                <el-select v-model="form.customer_id" filterable clearable placeholder="选择客户" style="width: 100%">
                   <el-option v-for="c in customers" :key="c.id" :label="c.name" :value="c.id" />
                 </el-select>
                 <el-button link type="primary" @click="quickPartnerVisible = true">新建</el-button>
@@ -945,58 +1097,71 @@ onMounted(async () => {
 
         <div class="items-section">
           <div class="items-title">
-            <span>订单明细</span>
+            <span>订单明细 <span class="required-mark">*</span></span>
             <span class="items-count">{{ form.items.length }} 种商品</span>
           </div>
 
           <div class="item-grid-head">
-            <span>商品</span>
-            <span>数量（件）</span>
+            <span>商品 <span class="required-mark">*</span></span>
+            <span>数量（件） <span class="required-mark">*</span></span>
             <span>单价（元）</span>
             <span class="align-right">小计（元）</span>
             <span></span>
           </div>
 
-          <div v-for="(item, index) in form.items" :key="index" class="item-grid-row">
-            <div class="product-cell">
-              <el-select v-model="item.product_id" filterable placeholder="选择商品" @change="onProductChange(item)">
-                <el-option-group v-if="item.candidates?.length" label="识别建议">
-                  <el-option
-                    v-for="candidate in item.candidates"
-                    :key="`c-${candidate.product_id}`"
-                    :label="`${candidate.name}（相似 ${candidate.score}）`"
-                    :value="candidate.product_id"
-                  />
-                </el-option-group>
-                <el-option-group label="全部商品">
-                  <el-option
-                    v-for="p in products"
-                    :key="p.id"
-                    :label="`${p.name}（库存 ${p.stock_qty}）`"
-                    :value="p.id"
-                  />
-                </el-option-group>
-              </el-select>
-              <span v-if="isShort(item)" class="stock-warn">库存不足，当前库存 {{ stockOf(item.product_id) }}</span>
-              <div v-if="item.match_status || item.raw_name" class="item-hint">
-                <el-tag size="small" :type="matchTag(item).type">{{ matchTag(item).text }}</el-tag>
-                <span v-if="item.raw_name" class="muted">识别为：{{ item.raw_name }}</span>
-                <el-button v-if="!item.product_id" link type="primary" size="small" @click="openQuickProduct(item)">新建商品</el-button>
+          <template v-for="(item, index) in form.items" :key="index">
+            <div class="item-grid-row" :class="{ 'has-error': itemErrors[index] }">
+              <div class="product-cell">
+                <el-select v-model="item.product_id" filterable clearable placeholder="选择商品" @change="onProductChange(item)">
+                  <el-option-group v-if="item.candidates?.length" label="识别建议">
+                    <el-option
+                      v-for="candidate in item.candidates"
+                      :key="`c-${candidate.product_id}`"
+                      :label="`${candidate.name}（相似 ${candidate.score}）`"
+                      :value="candidate.product_id"
+                    />
+                  </el-option-group>
+                  <el-option-group label="全部商品">
+                    <el-option
+                      v-for="p in products"
+                      :key="p.id"
+                      :label="`${p.name}（库存 ${p.stock_qty}）`"
+                      :value="p.id"
+                    />
+                  </el-option-group>
+                </el-select>
+                <span v-if="isShort(item)" class="stock-warn">库存不足，当前库存 {{ stockOf(item.product_id) }}</span>
+                <div v-if="item.match_status || item.raw_name" class="item-hint">
+                  <el-tag size="small" :type="matchTag(item).type">{{ matchTag(item).text }}</el-tag>
+                  <span v-if="item.raw_name" class="muted">识别为：{{ item.raw_name }}</span>
+                  <el-button v-if="!item.product_id" link type="primary" size="small" @click="openQuickProduct(item)">新建商品</el-button>
+                </div>
               </div>
+              <el-input-number v-model="item.quantity" :min="1" :controls="false" />
+              <el-input-number v-model="item.unit_price" :min="0" :precision="2" :controls="false" />
+              <span class="align-right money">{{ money((item.quantity || 0) * (item.unit_price || 0)) }}</span>
+              <el-button link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
+                <el-icon><Delete /></el-icon>
+              </el-button>
             </div>
-            <el-input-number v-model="item.quantity" :min="1" :controls="false" />
-            <el-input-number v-model="item.unit_price" :min="0" :precision="2" :controls="false" />
-            <span class="align-right money">{{ money((item.quantity || 0) * (item.unit_price || 0)) }}</span>
-            <el-button link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
-              <el-icon><Delete /></el-icon>
-            </el-button>
-          </div>
+            <div
+              v-if="itemErrors[index]"
+              class="item-error"
+              role="alert"
+              :data-test="`sales-item-error-${index}`"
+            >
+              第 {{ index + 1 }} 行：{{ itemErrors[index] }}
+            </div>
+          </template>
 
           <el-button link type="primary" class="add-item" @click="addItem">
             <el-icon><Plus /></el-icon>&nbsp;添加一行明细
           </el-button>
         </div>
 
+        <div class="form-section-head">
+          <span class="form-section-title">备注与金额</span>
+        </div>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="选填，例如发货要求、交付说明" />
         </el-form-item>
@@ -1015,17 +1180,26 @@ onMounted(async () => {
             <b class="money">{{ money(totalAmount) }}</b>
           </div>
         </div>
+        <el-alert
+          v-if="submitError"
+          class="form-submit-error"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="submitError"
+          data-test="sales-submit-error"
+        />
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">
+        <el-button :disabled="submitting" @click="cancelDialog">取消</el-button>
+        <el-button type="primary" :loading="submitting" data-test="sales-dialog-save" @click="submit">
           {{ editingId ? '保存修改' : '保存为草稿' }}
         </el-button>
       </template>
     </el-dialog>
 
     <!-- 订单详情 -->
-    <el-drawer v-model="detailVisible" title="订单详情" size="720px">
+    <el-drawer v-model="detailVisible" title="订单详情" :size="drawerSize" @closed="restoreListScroll">
       <div v-loading="detailLoading" class="detail">
         <div v-if="current">
           <div class="detail-head">
@@ -1179,21 +1353,14 @@ onMounted(async () => {
             <p>{{ current.remark || '无' }}</p>
           </div>
 
-          <div v-if="approvalLogs.length" class="approval-box">
-            <h4 class="detail-section">审批轨迹</h4>
-            <el-timeline>
-              <el-timeline-item
-                v-for="log in approvalLogs"
-                :key="log.id"
-                :timestamp="formatTime(log.created_at)"
-                :type="log.action === 'approve' ? 'success' : log.action === 'reject' ? 'danger' : 'primary'"
-              >
-                {{ { submit: '提交审批', approve: '审批通过', reject: '审批驳回' }[log.action] || log.action }}
-                · {{ log.operator }}
-                <p v-if="log.comment" class="log-comment">{{ log.comment }}</p>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
+          <DocumentLifecycle
+            data-test="sales-lifecycle"
+            doc-type="sales_order"
+            :doc-id="current.id"
+            :doc-no="current.order_no"
+            :detail="current"
+            :approval-logs="approvalLogs"
+          />
         </div>
       </div>
       <template #footer>
@@ -1255,6 +1422,101 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.card {
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--erp-bg-canvas, var(--card, #fff));
+  border: 1px solid var(--erp-border-base, var(--border, #e2e8f0));
+  border-radius: var(--erp-radius-lg, 12px);
+  box-shadow: var(--erp-shadow-xs, var(--shadow-card, 0 1px 2px rgba(15, 23, 42, 0.06)));
+}
+
+.toolbar-filter-select {
+  width: 170px;
+  max-width: 100%;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 12px;
+  background: var(--erp-bg-subtle, var(--bg, #f8fafc));
+  border: 1px solid var(--erp-border-subtle, var(--border-light, #eef2f7));
+  border-radius: var(--erp-radius-md, 8px);
+}
+
+.filter-bar :deep(.el-date-editor) {
+  width: 250px;
+  max-width: 100%;
+}
+
+.filter-amount {
+  width: 118px;
+}
+
+.filter-sort {
+  width: 176px;
+  max-width: 100%;
+}
+
+.filter-dash {
+  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+}
+
+.filter-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+}
+
+.form-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--erp-primary, var(--brand, #2563eb));
+}
+
+.form-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--erp-text-primary, var(--text, #0f172a));
+}
+
+.form-section-hint {
+  font-size: 12px;
+  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+}
+
+.required-mark {
+  color: var(--erp-danger, var(--danger, #b91c1c));
+}
+
+.form-submit-error {
+  margin-top: 10px;
+}
+
+.item-error {
+  margin: 2px 0 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--erp-danger-soft, #fef2f2);
+  color: var(--erp-danger, var(--danger, #b91c1c));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.item-grid-row.has-error {
+  border-radius: 6px;
+  background: var(--erp-danger-soft, transparent);
+}
+
 .scope-tag {
   margin-top: 6px;
 }
@@ -1412,7 +1674,7 @@ onMounted(async () => {
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fcfdff;
+  background: var(--erp-bg-subtle, var(--bg, #f8fafc));
 }
 
 .items-title {
@@ -1560,7 +1822,7 @@ onMounted(async () => {
 }
 
 .amount-card.highlight {
-  background: #fff1f2;
+  background: var(--erp-danger-soft, #fff1f2);
 }
 
 .amount-card.highlight b {
@@ -1581,7 +1843,7 @@ onMounted(async () => {
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--erp-bg-subtle, var(--bg, #f8fafc));
 }
 
 .ship-head {
@@ -1696,7 +1958,7 @@ onMounted(async () => {
 
 .recognized-tag {
   font-size: 12px;
-  color: #16a34a;
+  color: var(--erp-success, var(--success, #16a34a));
 }
 
 .recognize-warnings {
@@ -1718,7 +1980,7 @@ onMounted(async () => {
 .field-hint {
   margin-top: 4px;
   font-size: 12px;
-  color: #b45309;
+  color: var(--erp-warning, var(--warning, #b45309));
 }
 
 .item-hint {

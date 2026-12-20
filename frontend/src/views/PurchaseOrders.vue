@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import DynamicTableView from '../components/DynamicTableView.vue'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
@@ -17,6 +17,9 @@ import PrintDialog from '../components/PrintDialog.vue'
 import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../components/QuickProductDialog.vue'
 import PurchaseOrderEntryWorkspace from './warehouse/PurchaseOrderEntryWorkspace.vue'
+import TableToolbar from '../components/TableToolbar.vue'
+import DocumentLifecycle from '../components/DocumentLifecycle.vue'
+import { useBreakpoint } from '../composables/useBreakpoint'
 import { saveBlob } from '../utils/download'
 import {
   adoptCandidates,
@@ -86,12 +89,31 @@ const suppliers = ref([])
 const products = ref([])
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
+const detailLoading = ref(false)
 const current = ref(null)
 const approvalLogs = ref([])
 const editingId = ref(null)
 const workspaceVisible = ref(false)
 const workspaceId = ref(null)
 const dialogTitle = computed(() => (editingId.value ? '编辑采购单' : '新建采购单'))
+const { isMobile } = useBreakpoint()
+const drawerSize = computed(() => (isMobile.value ? '100%' : '720px'))
+const advancedOpen = ref(false)
+const lastScrollY = ref(0)
+let detailScrollTarget = null
+const toolbarMoreActions = [{ key: 'print-page', label: '打印本页 PDF' }]
+const advancedFilterCount = computed(() => {
+  let count = 0
+  if (dateRange.value?.length) count += 1
+  if (amountRange.min != null || amountRange.max != null) count += 1
+  if (query.sort && query.sort !== 'created_desc') count += 1
+  return count
+})
+const formRef = ref()
+const submitting = ref(false)
+const submitError = ref('')
+const itemErrors = ref([])
+const formBaseline = ref('')
 
 const blankOrder = () => ({
   supplier_id: null,
@@ -106,6 +128,87 @@ const blankOrder = () => ({
   items: [{ product_id: null, quantity: 10, unit_price: 0 }],
 })
 const form = reactive(blankOrder())
+
+const rules = {
+  supplier_id: [{ required: true, message: '请选择供应商', trigger: 'change' }],
+}
+
+function formSnapshot() {
+  return JSON.stringify({
+    supplier_id: form.supplier_id,
+    tax_rate: form.tax_rate,
+    remark: form.remark,
+    items: form.items.map((item) => [item.product_id, item.quantity, item.unit_price]),
+  })
+}
+function markFormPristine() {
+  formBaseline.value = formSnapshot()
+  submitError.value = ''
+  itemErrors.value = []
+}
+const formDirty = computed(() =>
+  dialogVisible.value && formBaseline.value !== '' && formSnapshot() !== formBaseline.value,
+)
+watch(formSnapshot, () => {
+  if (submitError.value) submitError.value = ''
+  if (itemErrors.value.length) itemErrors.value = []
+})
+
+function validatePurchaseItems() {
+  itemErrors.value = form.items.map((item) => {
+    if (!item.product_id) return '请选择商品'
+    if (!item.quantity || Number(item.quantity) <= 0) return '数量必须大于 0'
+    return ''
+  })
+  return !itemErrors.value.some(Boolean)
+}
+
+function errorMessageOf(error, fallback) {
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail) && detail.length) {
+    return detail.map((entry) => entry?.msg || String(entry)).join('；')
+  }
+  return fallback
+}
+
+async function confirmDiscardForm() {
+  if (!formDirty.value) return true
+  try {
+    await ElMessageBox.confirm(
+      '当前采购单有未保存的修改，关闭后将丢失这些内容。确定放弃并关闭吗？',
+      '离开确认',
+      { type: 'warning', confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+function handleDialogBeforeClose(done) {
+  if (submitting.value) return
+  if (!formDirty.value) {
+    done()
+    return
+  }
+  confirmDiscardForm().then((ok) => {
+    if (ok) done()
+  })
+}
+async function cancelDialog() {
+  if (submitting.value) return
+  if (await confirmDiscardForm()) dialogVisible.value = false
+}
+function onDialogClosed() {
+  submitError.value = ''
+  itemErrors.value = []
+  formBaseline.value = ''
+}
+function onBeforeUnload(event) {
+  if (!formDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
 
 const recognizeWarnings = ref([])
 const recognizedPartner = ref(null)
@@ -238,9 +341,22 @@ function openEdit(row) {
 }
 
 async function submit() {
-  if (!form.supplier_id) return ElMessage.warning('请选择供应商')
-  if (form.items.some((i) => !i.product_id || i.quantity <= 0)) {
-    return ElMessage.warning('请完整填写采购明细')
+  if (submitting.value) return
+  submitError.value = ''
+  try {
+    await formRef.value?.validate()
+  } catch {
+    return
+  }
+  if (!form.items.length) {
+    itemErrors.value = ['请至少添加一行采购明细']
+    ElMessage.warning('请至少添加一行采购明细')
+    return
+  }
+  if (!validatePurchaseItems()) {
+    const invalidCount = itemErrors.value.filter(Boolean).length
+    ElMessage.warning(`请完整填写采购明细（${invalidCount} 行待修正）`)
+    return
   }
   const payload = {
     supplier_id: form.supplier_id,
@@ -254,16 +370,25 @@ async function submit() {
     raw_supplier_name: form.raw_supplier_name,
     items: form.items.map((item) => itemPayload(item)),
   }
-  if (editingId.value) {
-    await purchaseApi.update(editingId.value, payload)
-    ElMessage.success('草稿采购单已更新')
-  } else {
-    await purchaseApi.create(payload)
-    ElMessage.success('采购单已创建（草稿）')
+  submitting.value = true
+  try {
+    if (editingId.value) {
+      await purchaseApi.update(editingId.value, payload)
+      ElMessage.success('草稿采购单已更新')
+    } else {
+      await purchaseApi.create(payload)
+      ElMessage.success('采购单已创建（草稿）')
+    }
+    dialogVisible.value = false
+    editingId.value = null
+    markFormPristine()
+    load()
+  } catch (error) {
+    // 保存失败时保留已填写的供应商、明细和备注，用户可直接修改后重试。
+    submitError.value = errorMessageOf(error, '保存失败，已保留当前填写内容，请检查后重试')
+  } finally {
+    submitting.value = false
   }
-  dialogVisible.value = false
-  editingId.value = null
-  load()
 }
 
 // 打印输出真实 .docx：优先套用采购订单模板，没有则用系统内置版式
@@ -280,9 +405,68 @@ async function printOrder(row) {
 }
 
 async function viewDetail(row) {
-  current.value = await purchaseApi.detail(row.id)
-  approvalLogs.value = await purchaseApi.approvals(row.id)
+  captureListScroll()
   detailVisible.value = true
+  detailLoading.value = true
+  current.value = null
+  approvalLogs.value = []
+  try {
+    const [detail, logs] = await Promise.all([purchaseApi.detail(row.id), purchaseApi.approvals(row.id)])
+    current.value = detail
+    approvalLogs.value = Array.isArray(logs) ? logs : []
+  } catch (error) {
+    ElMessage.error(errorMessageOf(error, '采购单详情加载失败'))
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function onToolbarMore(command) {
+  if (command === 'print-page') openPrint(list.value.map((row) => row.id))
+}
+function captureListScroll() {
+  const content = document.querySelector('main.content')
+  if (content && (content.scrollHeight > content.clientHeight || content.scrollTop > 0)) {
+    detailScrollTarget = content
+    lastScrollY.value = content.scrollTop
+  } else {
+    detailScrollTarget = null
+    lastScrollY.value = window.scrollY || document.documentElement.scrollTop || 0
+  }
+}
+function restoreListScroll() {
+  const top = lastScrollY.value
+  const target = detailScrollTarget
+  nextTick(() => {
+    if (target && target.isConnected) target.scrollTop = top
+    else window.scrollTo({ top, left: 0 })
+  })
+}
+
+function purchaseMoreActions(row) {
+  const canManage = userStore.hasPerm('purchase:manage')
+  const actions = [
+    { key: 'receipts', label: '到货进度' },
+    { key: 'print', label: '打印 Word' },
+  ]
+  if (row.status === 'pending' && userStore.hasPerm('purchase:approve')) {
+    actions.push({ key: 'reject', label: '驳回订单' })
+  }
+  if (row.status !== 'cancelled' && canManage) {
+    actions.push({ key: 'cancel', label: '取消采购单', danger: true })
+  }
+  if (row.status === 'draft' && canManage) {
+    actions.push({ key: 'remove', label: '删除采购单', danger: true })
+  }
+  return actions
+}
+
+async function runRowAction(row, command) {
+  if (command === 'receipts') return viewReceipts(row)
+  if (command === 'print') return printOrder(row)
+  if (command === 'reject') return rejectOrder(row)
+  if (command === 'cancel') return changeStatus(row, 'cancel', '取消采购单')
+  if (command === 'remove') return remove(row)
 }
 
 // 多次入库累计：到货进度、剩余待入、已入库金额与超额提示
@@ -346,6 +530,7 @@ function money(value) {
 }
 
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
   load()
   const [s, p] = await Promise.all([
     supplierApi.all(),
@@ -353,6 +538,9 @@ onMounted(async () => {
   ])
   suppliers.value = s
   products.value = p.items
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 
@@ -377,58 +565,76 @@ onMounted(async () => {
     </div>
 
     <div class="card">
-      <div class="toolbar">
-        <el-input v-model="query.keyword" placeholder="搜索采购单号 / 供应商" clearable style="width: 240px" @keyup.enter="search" @clear="search" />
-        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 140px" @change="search">
-          <el-option v-for="(v, k) in statusMap" :key="k" :label="v.text" :value="k" />
-        </el-select>
-        <el-button @click="search">查询</el-button>
-        <el-button v-if="hasFilter" text @click="resetQuery">重置</el-button>
-        <el-button plain @click="openPrint(list.map((row) => row.id))">打印本页 PDF</el-button>
-        <span class="toolbar-count">共 {{ total }} 张 · 合计 ¥{{ money(amountSum) }}</span>
-      </div>
-
-      <div class="filter-bar">
-        <el-select
-          v-model="query.supplier_id"
-          placeholder="全部供应商"
-          clearable
-          filterable
-          style="width: 200px"
-          @change="search"
-        >
-          <el-option v-for="s in suppliers" :key="s.id" :label="s.name" :value="s.id" />
-        </el-select>
-        <el-date-picker
-          v-model="dateRange"
-          type="daterange"
-          value-format="YYYY-MM-DD"
-          start-placeholder="下单开始日"
-          end-placeholder="下单结束日"
-          style="width: 250px"
-          @change="search"
-        />
-        <el-input-number
-          v-model="amountRange.min"
-          :min="0"
-          :controls="false"
-          placeholder="金额下限"
-          style="width: 118px"
-          @change="search"
-        />
-        <span class="filter-dash">~</span>
-        <el-input-number
-          v-model="amountRange.max"
-          :min="0"
-          :controls="false"
-          placeholder="金额上限"
-          style="width: 118px"
-          @change="search"
-        />
-        <el-select v-model="query.sort" style="width: 176px" @change="search">
-          <el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" />
-        </el-select>
-      </div>
+      <TableToolbar
+        v-model="query.keyword"
+        test-id="purchase-toolbar"
+        variant="card"
+        searchable
+        search-placeholder="搜索采购单号 / 供应商"
+        :loading="loading"
+        :show-advanced="true"
+        :advanced-open="advancedOpen"
+        :active-filter-count="advancedFilterCount"
+        :reset-visible="hasFilter"
+        refreshable
+        :refresh-loading="loading"
+        :summary="`共 ${total} 张 · 合计 ¥${money(amountSum)}`"
+        :more-actions="toolbarMoreActions"
+        @search="search"
+        @toggle-advanced="advancedOpen = !advancedOpen"
+        @reset="resetQuery"
+        @refresh="load"
+        @more="onToolbarMore"
+      >
+        <template #filters>
+          <el-select v-model="query.status" placeholder="全部状态" clearable class="toolbar-filter-status" @change="search">
+            <el-option v-for="(v, k) in statusMap" :key="k" :label="v.text" :value="k" />
+          </el-select>
+          <el-select
+            v-model="query.supplier_id"
+            placeholder="全部供应商"
+            clearable
+            filterable
+            class="toolbar-filter-select"
+            @change="search"
+          >
+            <el-option v-for="s in suppliers" :key="s.id" :label="s.name" :value="s.id" />
+          </el-select>
+        </template>
+        <template #advanced>
+          <div class="filter-bar" data-test="purchase-advanced-filters">
+            <el-date-picker
+              v-model="dateRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              start-placeholder="下单开始日"
+              end-placeholder="下单结束日"
+              @change="search"
+            />
+            <el-input-number
+              v-model="amountRange.min"
+              :min="0"
+              :controls="false"
+              placeholder="金额下限"
+              class="filter-amount"
+              @change="search"
+            />
+            <span class="filter-dash">~</span>
+            <el-input-number
+              v-model="amountRange.max"
+              :min="0"
+              :controls="false"
+              placeholder="金额上限"
+              class="filter-amount"
+              @change="search"
+            />
+            <el-select v-model="query.sort" class="filter-sort" @change="search">
+              <el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+            <span class="filter-hint">条件变更后自动查询</span>
+          </div>
+        </template>
+      </TableToolbar>
 
       <el-table :data="list" v-loading="loading">
         <el-table-column prop="order_no" label="采购单号" width="170" />
@@ -445,18 +651,33 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip />
-        <el-table-column label="操作" width="380" fixed="right">
+        <el-table-column label="操作" width="270" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
-            <el-button link type="info" :loading="printingId === row.id" @click="printOrder(row)">打印 Word</el-button>
-            <el-button link type="primary" @click="viewReceipts(row)">到货进度</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="success" @click="changeStatus(row, 'submit', '提交审批')">提交审批</el-button>
-            <el-button v-if="row.status === 'pending' && userStore.hasPerm('purchase:approve')" link type="success" @click="approveOrder(row)">通过</el-button>
-            <el-button v-if="row.status === 'pending' && userStore.hasPerm('purchase:approve')" link type="danger" @click="rejectOrder(row)">驳回</el-button>
-            <el-button v-if="row.status === 'ordered'" v-perm="'purchase:receive'" link type="success" @click="changeStatus(row, 'receive', '确认入库并增加库存')">入库</el-button>
-            <el-button v-if="row.status !== 'cancelled'" v-perm="'purchase:manage'" link type="warning" @click="changeStatus(row, 'cancel', '取消采购单')">取消</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="danger" @click="remove(row)">删除</el-button>
+            <div class="row-actions">
+              <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
+              <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="success" @click="changeStatus(row, 'submit', '提交审批')">提交审批</el-button>
+              <el-button v-if="row.status === 'pending' && userStore.hasPerm('purchase:approve')" link type="success" @click="approveOrder(row)">通过</el-button>
+              <el-button v-if="row.status === 'ordered'" v-perm="'purchase:receive'" link type="success" @click="changeStatus(row, 'receive', '确认入库并增加库存')">入库</el-button>
+              <el-dropdown trigger="click" @command="(cmd) => runRowAction(row, cmd)">
+                <el-button link type="info" data-test="purchase-row-more">
+                  更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-for="item in purchaseMoreActions(row)"
+                      :key="item.key"
+                      :command="item.key"
+                      :style="item.danger ? { color: 'var(--danger)' } : {}"
+                      :data-test="`purchase-row-more-${item.key}`"
+                    >
+                      {{ item.label }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -466,7 +687,15 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="760px" top="6vh">
+    <el-dialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      width="760px"
+      top="6vh"
+      :close-on-click-modal="false"
+      :before-close="handleDialogBeforeClose"
+      @closed="onDialogClosed"
+    >
       <div class="recognize-row">
         <DocRecognize doc-type="purchase" @recognized="onRecognized" />
         <span v-if="form.ocr_status === 'recognized'" class="recognized-tag">已识别 {{ form.photo_paths.length || 1 }} 页</span>
@@ -485,10 +714,14 @@ onMounted(async () => {
         <el-button size="small" type="primary" plain @click="adoptAll">按相似度补全未匹配行</el-button>
       </el-alert>
 
-      <el-form :model="form" label-width="80px">
-        <el-form-item label="供应商" required>
+      <div class="form-section-head">
+        <span class="form-section-title">基本信息</span>
+        <span class="form-section-hint">带 <span class="required-mark">*</span> 为必填项</span>
+      </div>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="80px" class="order-form">
+        <el-form-item label="供应商" prop="supplier_id">
           <div class="field-with-action">
-            <el-select v-model="form.supplier_id" filterable placeholder="选择供应商" style="width: 100%">
+            <el-select v-model="form.supplier_id" filterable clearable placeholder="选择供应商" style="width: 100%">
               <el-option
                 v-for="s in suppliers"
                 :key="s.id"
@@ -503,69 +736,101 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item label="采购明细">
+        <div class="form-section-head">
+          <span class="form-section-title">采购明细 <span class="required-mark">*</span></span>
+        </div>
+        <el-form-item label-width="0">
           <div class="items-box">
             <div class="item-head">
-              <span class="col-product">商品</span>
-              <span class="col-num">数量</span>
+              <span class="col-product">商品 <span class="required-mark">*</span></span>
+              <span class="col-num">数量 <span class="required-mark">*</span></span>
               <span class="col-num">采购单价</span>
               <span class="col-amount">小计</span>
               <span class="col-op"></span>
             </div>
-            <div v-for="(item, index) in form.items" :key="index" class="item-block">
-              <div class="item-row">
-                <el-select v-model="item.product_id" filterable placeholder="选择商品" class="col-product" @change="onProductChange(item)">
-                  <el-option-group v-if="item.candidates?.length" label="识别建议">
-                    <el-option
-                      v-for="candidate in item.candidates"
-                      :key="`c-${candidate.product_id}`"
-                      :label="`${candidate.name}（相似 ${candidate.score}）`"
-                      :value="candidate.product_id"
-                    />
-                  </el-option-group>
-                  <el-option-group label="全部商品">
-                    <el-option v-for="p in products" :key="p.id" :label="`${p.name}（库存 ${p.stock_qty}）`" :value="p.id" />
-                  </el-option-group>
-                </el-select>
-                <el-input-number v-model="item.quantity" :min="1" class="col-num" />
-                <el-input-number v-model="item.unit_price" :min="0" :precision="2" class="col-num" />
-                <span class="col-amount money">{{ money(item.quantity * item.unit_price) }}</span>
-                <el-button class="col-op" link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
-                  <el-icon><Delete /></el-icon>
-                </el-button>
+            <template v-for="(item, index) in form.items" :key="index">
+              <div class="item-block">
+                <div class="item-row" :class="{ 'has-error': itemErrors[index] }">
+                    <el-select v-model="item.product_id" filterable clearable placeholder="选择商品" class="col-product" @change="onProductChange(item)">
+                    <el-option-group v-if="item.candidates?.length" label="识别建议">
+                      <el-option
+                        v-for="candidate in item.candidates"
+                        :key="`c-${candidate.product_id}`"
+                        :label="`${candidate.name}（相似 ${candidate.score}）`"
+                        :value="candidate.product_id"
+                      />
+                    </el-option-group>
+                    <el-option-group label="全部商品">
+                      <el-option v-for="p in products" :key="p.id" :label="`${p.name}（库存 ${p.stock_qty}）`" :value="p.id" />
+                    </el-option-group>
+                  </el-select>
+                  <el-input-number v-model="item.quantity" :min="1" class="col-num" />
+                  <el-input-number v-model="item.unit_price" :min="0" :precision="2" class="col-num" />
+                  <span class="col-amount money">{{ money(item.quantity * item.unit_price) }}</span>
+                  <el-button class="col-op" link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
+                    <el-icon><Delete /></el-icon>
+                  </el-button>
+                </div>
+                <div v-if="item.match_status || item.raw_name" class="item-hint">
+                  <el-tag size="small" :type="matchTag(item).type">{{ matchTag(item).text }}</el-tag>
+                  <span v-if="item.raw_name" class="muted">识别为：{{ item.raw_name }}</span>
+                  <el-button v-if="!item.product_id" link type="primary" size="small" @click="openQuickProduct(item)">新建商品</el-button>
+                </div>
               </div>
-              <div v-if="item.match_status || item.raw_name" class="item-hint">
-                <el-tag size="small" :type="matchTag(item).type">{{ matchTag(item).text }}</el-tag>
-                <span v-if="item.raw_name" class="muted">识别为：{{ item.raw_name }}</span>
-                <el-button v-if="!item.product_id" link type="primary" size="small" @click="openQuickProduct(item)">新建商品</el-button>
+              <div
+                v-if="itemErrors[index]"
+                class="item-error"
+                role="alert"
+                :data-test="`purchase-item-error-${index}`"
+              >
+                第 {{ index + 1 }} 行：{{ itemErrors[index] }}
               </div>
-            </div>
+            </template>
             <el-button link type="primary" @click="addItem"><el-icon><Plus /></el-icon>&nbsp;添加明细</el-button>
           </div>
         </el-form-item>
 
+        <div class="form-section-head">
+          <span class="form-section-title">备注与金额</span>
+        </div>
         <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="税率%">
           <el-input-number v-model="form.tax_rate" :min="0" :max="100" :precision="2" :controls="false" placeholder="0 不含税" style="width: 160px" />
           <span class="muted" style="margin-left: 8px">大于 0 时采购金额按价税合计，过账自动拆进项税额</span>
         </el-form-item>
         <div class="total-line">采购金额：<b>{{ money(totalAmount) }}</b></div>
+        <el-alert
+          v-if="submitError"
+          class="form-submit-error"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="submitError"
+          data-test="purchase-submit-error"
+        />
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submit">{{ editingId ? '保存修改' : '保存为草稿' }}</el-button>
+        <el-button :disabled="submitting" @click="cancelDialog">取消</el-button>
+        <el-button type="primary" :loading="submitting" data-test="purchase-dialog-save" @click="submit">{{ editingId ? '保存修改' : '保存为草稿' }}</el-button>
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="采购单详情" size="520px">
-      <div v-if="current">
+    <el-drawer v-model="detailVisible" title="采购单详情" :size="drawerSize" @closed="restoreListScroll">
+      <div v-loading="detailLoading" class="detail">
+      <template v-if="current">
         <div class="detail-head">
           <div>
             <h3>{{ current.order_no }}</h3>
-            <p>{{ current.supplier_name }} · {{ current.order_date.replace('T', ' ').slice(0, 16) }}</p>
+            <p>{{ current.supplier_name }} · {{ String(current.order_date || '').replace('T', ' ').slice(0, 16) || '—' }}</p>
           </div>
           <el-tag :type="statusMap[current.status]?.type" effect="light">{{ statusMap[current.status]?.text }}</el-tag>
         </div>
+        <el-descriptions class="detail-desc" :column="2" size="small" border>
+          <el-descriptions-item label="采购单号">{{ current.order_no }}</el-descriptions-item>
+          <el-descriptions-item label="下单时间">{{ String(current.order_date || '').replace('T', ' ').slice(0, 16) || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="创建人">{{ current.created_by || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="税率">{{ Number(current.tax_rate || 0) }}%</el-descriptions-item>
+        </el-descriptions>
         <el-table :data="current.items" size="small">
           <el-table-column prop="product_name" label="商品" min-width="140" show-overflow-tooltip />
           <el-table-column prop="quantity" label="数量" width="70" align="center" />
@@ -591,22 +856,19 @@ onMounted(async () => {
             />
           </div>
         </div>
-        <div v-if="approvalLogs.length" class="approval-box">
-          <h4>审批轨迹</h4>
-          <el-timeline>
-            <el-timeline-item
-              v-for="log in approvalLogs"
-              :key="log.id"
-              :timestamp="String(log.created_at).replace('T', ' ').slice(0, 16)"
-              :type="log.action === 'approve' ? 'success' : log.action === 'reject' ? 'danger' : 'primary'"
-            >
-              {{ { submit: '提交审批', approve: '审批通过', reject: '审批驳回' }[log.action] || log.action }}
-              · {{ log.operator }}
-              <p v-if="log.comment" class="log-comment">{{ log.comment }}</p>
-            </el-timeline-item>
-          </el-timeline>
-        </div>
+        <DocumentLifecycle
+          data-test="purchase-lifecycle"
+          doc-type="purchase_order"
+          :doc-id="current.id"
+          :doc-no="current.order_no"
+          :detail="current"
+          :approval-logs="approvalLogs"
+        />
+      </template>
       </div>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
     </el-drawer>
 
     <PrintDialog v-model="printVisible" doc-type="purchase_order" :ids="printIds" title="打印采购订单" />
@@ -703,6 +965,125 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.card {
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--erp-bg-canvas, var(--card, #fff));
+  border: 1px solid var(--erp-border-base, var(--border, #e2e8f0));
+  border-radius: var(--erp-radius-lg, 12px);
+  box-shadow: var(--erp-shadow-xs, var(--shadow-card, 0 1px 2px rgba(15, 23, 42, 0.06)));
+}
+
+.toolbar-filter-status {
+  width: 140px;
+  max-width: 100%;
+}
+
+.toolbar-filter-select {
+  width: 180px;
+  max-width: 100%;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 12px;
+  background: var(--erp-bg-subtle, var(--bg, #f8fafc));
+  border: 1px solid var(--erp-border-subtle, var(--border-light, #eef2f7));
+  border-radius: var(--erp-radius-md, 8px);
+}
+
+.filter-bar :deep(.el-date-editor) {
+  width: 250px;
+  max-width: 100%;
+}
+
+.filter-amount {
+  width: 118px;
+}
+
+.filter-sort {
+  width: 176px;
+  max-width: 100%;
+}
+
+.filter-dash {
+  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+}
+
+.filter-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+}
+
+.form-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--erp-primary, var(--brand, #2563eb));
+}
+
+.form-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--erp-text-primary, var(--text, #0f172a));
+}
+
+.form-section-hint {
+  font-size: 12px;
+  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+}
+
+.required-mark {
+  color: var(--erp-danger, var(--danger, #b91c1c));
+}
+
+.form-submit-error {
+  margin-top: 10px;
+}
+
+.item-error {
+  margin: 2px 0 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--erp-danger-soft, #fef2f2);
+  color: var(--erp-danger, var(--danger, #b91c1c));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.item-row.has-error {
+  border-radius: 6px;
+  background: var(--erp-danger-soft, transparent);
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.row-actions :deep(.el-button) {
+  margin-left: 0;
+}
+
+.detail {
+  min-height: 160px;
+}
+
+.detail-desc {
+  margin-bottom: 14px;
+}
+
 .items-box {
   width: 100%;
 }
@@ -758,7 +1139,7 @@ onMounted(async () => {
 }
 
 .total-line b {
-  color: #ef4444;
+  color: var(--erp-danger, var(--danger, #ef4444));
   font-size: 20px;
 }
 
@@ -786,7 +1167,7 @@ onMounted(async () => {
 }
 
 .detail-total b {
-  color: #ef4444;
+  color: var(--erp-danger, var(--danger, #ef4444));
   font-size: 18px;
 }
 
@@ -823,7 +1204,7 @@ onMounted(async () => {
 
 .recognized-tag {
   font-size: 12px;
-  color: #16a34a;
+  color: var(--erp-success, var(--success, #16a34a));
 }
 
 .recognize-warnings {
@@ -845,7 +1226,7 @@ onMounted(async () => {
 .field-hint {
   margin-top: 4px;
   font-size: 12px;
-  color: #b45309;
+  color: var(--erp-warning, var(--warning, #b45309));
 }
 
 .item-hint {
@@ -879,7 +1260,7 @@ onMounted(async () => {
   width: 120px;
   height: 90px;
   border-radius: 4px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--erp-border-base, var(--border, #e2e8f0));
 }
 
 .section-title {
@@ -888,7 +1269,7 @@ onMounted(async () => {
 }
 
 .text-warn {
-  color: #b45309;
+  color: var(--erp-warning, var(--warning, #b45309));
   font-weight: 600;
 }
 </style>

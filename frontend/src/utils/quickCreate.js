@@ -1,4 +1,4 @@
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /**
@@ -10,10 +10,13 @@ import { useRoute, useRouter } from 'vue-router'
 export function useQuickCreate(openCreate) {
   const route = useRoute()
   const router = useRouter()
-  onMounted(() => {
+  function consumeQuickCreate() {
     if (route.query.new !== '1') return
     openCreate()
     const { new: created, ...rest } = route.query
     router.replace({ path: route.path, query: rest })
-  })
+  }
+  onMounted(consumeQuickCreate)
+  // 顶栏中心页头快捷新建在已挂载的中心内切换 query，不重建页面也要能打开表单。
+  watch(() => route.query.new, consumeQuickCreate)
 }
