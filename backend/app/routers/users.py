@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
-from ..models import User
+from ..models import User, UserPermissionGrant, UserRoleBinding
 from ..permissions import role_meta
 from ..schemas import PasswordReset, RegisterCodeRequest, StaffCreate, UserCreate, UserDetail, UserUpdate
 from ..security import hash_password
@@ -260,6 +260,9 @@ def delete_user(
     if user.id == current.id:
         raise HTTPException(status_code=400, detail="不能删除当前登录账号")
     username = user.username
+    # SQLite 可能复用已删除账号的整数主键；授权行若残留会被下一个同 id 账号继承。
+    db.execute(delete(UserPermissionGrant).where(UserPermissionGrant.user_id == user_id))
+    db.execute(delete(UserRoleBinding).where(UserRoleBinding.user_id == user_id))
     db.delete(user)
     db.commit()
     record(
@@ -271,4 +274,3 @@ def delete_user(
         request=request,
     )
     return {"ok": True}
-

@@ -442,6 +442,8 @@ test('上下文预选 module=inbound：仓储中心入口 → 上传真实 CSV �
 
   await closeDetailDrawer(page)
   await closeGlobalDrawer(page)
+  // 清理本用例自动单号的入库草稿，避免影响共享 E2E 数据库中依赖空入库列表的既有用例。
+  await deleteDraftByNo(page, inboundNo)
 })
 
 test('权限：销售账号目标下拉无入库单且 module 篡改上传 403；仓管 wh01 无 document:import 不显示入口且直传 403', async ({ page }) => {

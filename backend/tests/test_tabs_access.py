@@ -14,7 +14,9 @@ import re
 from pathlib import Path
 
 from app import nav
-from app.models import User
+from sqlalchemy import select
+
+from app.models import User, UserPermissionGrant, UserRoleBinding
 from app.permissions import ALL_PERMISSIONS
 from app.security import create_access_token
 from app.services import access_control
@@ -187,3 +189,28 @@ def test_role_template_permissions_only_include_real_catalog_codes():
         for code in template["permissions"]:
             assert code in all_perms, f"role {key}: unknown permission {code}"
         assert template["data_scope"] in {"all", "own"}
+
+
+def test_deleting_user_purges_roles_and_grants_to_prevent_id_reuse_leak(api):
+    """SQLite 复用已删用户主键时，新账号绝不能继承旧账号的附加角色/用户级授权。"""
+    created = api.client.post(
+        "/api/users",
+        json={"username": "tabs_delete_cleanup", "password": "123456", "full_name": "删除清理测试", "role": "staff"},
+    )
+    assert created.status_code in (200, 201), created.text
+    user_id = created.json()["id"]
+    db = api.session()
+    try:
+        db.add(UserRoleBinding(user_id=user_id, role_key="warehouse"))
+        db.add(UserPermissionGrant(user_id=user_id, permission="inbound:manage", effect="allow"))
+        db.commit()
+    finally:
+        db.close()
+    deleted = api.client.delete(f"/api/users/{user_id}")
+    assert deleted.status_code == 200, deleted.text
+    db = api.session()
+    try:
+        assert db.scalars(select(UserRoleBinding).where(UserRoleBinding.user_id == user_id)).all() == []
+        assert db.scalars(select(UserPermissionGrant).where(UserPermissionGrant.user_id == user_id)).all() == []
+    finally:
+        db.close()
