@@ -57,6 +57,12 @@
 
 ## 4. 兼容性与未完成事项
 
+### Win7 / Chromium108 专项清理
+
+- 当前 main 的 CI 仍含 `backend-win7`、`frontend-win7` 与 release 的 `win7` job；本分支已安全移除这些专项 job，保留 `backend`、`frontend`、`desktop-config`（改名桌面端配置检查）、`e2e`。
+- `frontend/package.json` 移除 `build:win7`/`check:win7`，`vite.config.js` 移除 chrome108/win7 分支；`desktop/scripts/check-runtime-config.mjs` 改为只校验现代 Electron 45.7.0 配置。未删除通用后端/前端/E2E/权限测试。
+- 因同时基于 main，与 PR #99 的同类 CI 清理文件存在重叠；合并前按 UIUX 任务书与 PR #99 约定合并处理，两者都保持 Win7 不再作为验收条件。
+
 - PR #99 仍未合并：本分支独立基于 main `5aaae3a`；PR #99 的 BOM 自定义字段/视图、全局文档导入抽屉、RBAC 增强不在本次 diff；合并时需人工处理与 PR #99 的 MainLayout/BusinessCenterTabs/PageHeader/SideNav/网格等重叠文件冲突，勿直接覆盖任一方能力。
 - CommandPalette.vue 不在本次可编辑范围，仍有硬编码白色背景，深色主题下全局搜索面板可读性建议后续替换令牌。
 - 未使用 PageHeader 的旧页面不会自动获得新页头结构；本次仅销售/采购/仓储等已改造中心接入主/次操作层级；需后续逐步迁移。
