@@ -13,6 +13,7 @@ import { productApi, salesApi, customerApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import DocumentEntryWorkspace from '../../components/DocumentEntryWorkspace.vue'
 import DocRecognize from '../../components/DocRecognize.vue'
+import GlobalDocumentImportButton from '../../components/GlobalDocumentImportButton.vue'
 import QuickPartnerDialog from '../../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../../components/QuickProductDialog.vue'
 import EnterpriseSpreadsheetGrid from '../../components/spreadsheet/EnterpriseSpreadsheetGrid.vue'
@@ -764,6 +765,17 @@ onBeforeUnmount(() => {
       </el-form>
       <div class="sales-tools">
         <DocRecognize v-if="editable" doc-type="sales_order" @recognized="onRecognized" />
+        <GlobalDocumentImportButton
+          v-if="editable"
+          module="sales_order"
+          doc-type="sales_order"
+          center="销售订单录入"
+          source="sales-order-entry"
+          :record-id="currentId || ''"
+          :record-no="detail?.order_no || ''"
+          :show-reason="false"
+          hide-when-unavailable
+        />
         <el-tag v-if="form.ocr_status === 'recognized'" type="success" size="small">已识别</el-tag>
         <span v-for="(page, index) in form.photo_paths" :key="index" class="photo-preview">
           <el-image :src="page.path" :preview-src-list="form.photo_paths.map((item) => item.path)" :initial-index="index" fit="cover" />

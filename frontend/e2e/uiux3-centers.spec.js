@@ -287,21 +287,29 @@ test.describe.serial('UI/UX 3.0 业务中心导航与密度（Batch 3-4）', () 
     await expect(centerStage(page)).toHaveAttribute('data-active-tab', 'quotes', { timeout: 20_000 })
     await expect(centerTabItems(page)).toHaveText(['销售报价', '销售订单', '销售出库', '退货管理'])
 
-    // 切到一个非默认标签，然后模拟权限被收回（仅当前运行期 store 生效，不改后端/持久化）
+    // 切到一个非默认标签，然后通过真实用户级 deny 收回 return:view（PR99 最终有效权限链路）
     await centerTabItems(page).filter({ hasText: '退货管理' }).click()
     await expect(page).toHaveURL(/sales-center\?tab=returns/)
     await expect(centerStage(page)).toHaveAttribute('data-active-tab', 'returns', { timeout: 20_000 })
     await expect(centerStage(page)).toHaveAttribute('data-cached-tabs', 'orders,quotes,returns')
-    const changed = await page.evaluate(() => {
-      const app = document.querySelector('#app').__vue_app__
-      const pinia = app?.config?.globalProperties?.$pinia
-      const store = pinia?._s?.get('user')
-      if (!store?.user) return false
-      store.user = { ...store.user, permissions: ['quote:view', 'sales:view', 'outbound:view', 'sales:manage'] }
-      window.dispatchEvent(new Event('erp:permissions-changed'))
-      return true
+    const changed = await page.evaluate(async () => {
+      const token = localStorage.getItem('erp_token')
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+      const me = await (await fetch('/api/auth/me', { headers })).json()
+      const response = await fetch(`/api/access/users/${me.id}/grants`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          grants: [{ permission: 'return:view', effect: 'deny', reason: 'UIUX3 E2E 临时收回' }],
+        }),
+      })
+      if (response.ok) {
+        window.dispatchEvent(new Event('erp:permissions-changed'))
+        window.dispatchEvent(new Event('erp-perm-changed'))
+      }
+      return { ok: response.ok, id: me.id, status: response.status }
     })
-    expect(changed, '应能通过运行期 user store 收回 return:view 权限').toBe(true)
+    expect(changed.ok, `应能通过真实授权接口收回 return:view 权限（HTTP ${changed.status}）`).toBe(true)
     await expect(centerTabItems(page)).toHaveText(['销售报价', '销售订单', '销售出库'])
     await expect(centerTabItems(page).filter({ hasText: '退货管理' })).toHaveCount(0)
     await expect(page).toHaveURL(/sales-center\?tab=quotes/)
@@ -312,6 +320,18 @@ test.describe.serial('UI/UX 3.0 业务中心导航与密度（Batch 3-4）', () 
     // 工作台待办也按新权限即时重算（仍在的销售待办保留，不再请求无权限入口）
     await expect(page.locator('.center-workbench')).toBeVisible()
     await expect(page.locator('.center-workbench .task-item')).toHaveCount(3)
+
+    // 清理测试授权，避免遗留临时 deny。
+    const cleaned = await page.evaluate(async (userId) => {
+      const token = localStorage.getItem('erp_token')
+      const response = await fetch(`/api/access/users/${userId}/grants`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grants: [] }),
+      })
+      return response.ok
+    }, changed.id)
+    expect(cleaned, '应清理 UIUX3 测试临时 deny').toBe(true)
   })
 
   test('CenterWorkbench：默认 3 项待办、展开/收起及偏好按用户持久化；折叠时不发起待办请求', async ({ page }) => {

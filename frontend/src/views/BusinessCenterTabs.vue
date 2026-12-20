@@ -5,6 +5,8 @@ import { useUserStore } from '../stores/user'
 import PageHeader from '../components/PageHeader.vue'
 import CenterWorkbench from '../components/CenterWorkbench.vue'
 import CenterQuickSearch from '../components/CenterQuickSearch.vue'
+import GlobalDocumentImportButton from '../components/GlobalDocumentImportButton.vue'
+import { centerDocImportContext } from '../utils/documentImportContext'
 import { CENTER_TAB_CACHE_LIMIT, useCenterTabCache } from '../components/center/useCenterTabCache'
 
 const props = defineProps({
@@ -15,6 +17,10 @@ const props = defineProps({
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+// 业务中心上下文入口：按 workbenchKey 预选 registry 中真实存在的业务类型，
+// 是否可用（权限/支持情况）由按钮读取后端 /document-import/status 后决定。
+const docContext = computed(() => centerDocImportContext(props.workbenchKey))
 
 const availableTabs = computed(() =>
   props.tabs.filter((tab) => {
@@ -143,17 +149,42 @@ function syncTabFromRoute() {
       if (requested !== activeName.value) activeName.value = requested
       return
     }
-    router.replace({ query: { ...route.query, tab: activeName.value } })
+    scheduleNormalizeTabUrl()
     return
   }
   // 没有指定 tab 时与旧 resolveTab 保持一致：默认展示第一个可用标签。
   if (activeName.value !== tabs[0].name) activeName.value = tabs[0].name
 }
 
+let normalizePending = false
+function scheduleNormalizeTabUrl() {
+  if (normalizePending) return
+  normalizePending = true
+  nextTick(async () => {
+    try {
+      const name = activeName.value
+      if (!name || route.name !== ownRouteName || route.query.tab === name) return
+      await router.replace({ query: { ...route.query, tab: name } }).catch(() => {})
+    } finally {
+      // 保持 in-flight 去重直到 replace 结束；守卫期间 menu 快照刷新会再次触发
+      // availableTabs/activeName watcher，不能排队第二个相同 replace 把第一个取消。
+      normalizePending = false
+    }
+  })
+}
+
 watch([() => route.name, () => route.query.tab, availableTabs], syncTabFromRoute, {
   immediate: true,
   flush: 'post',
 })
+
+// 权限收回/菜单变化可能把 activeName 归一为另一个仍可用标签；URL 归一
+// 与 syncTabFromRoute 共用同一个去重调度，避免两个 replace 相互取消。
+watch(
+  activeName,
+  scheduleNormalizeTabUrl,
+  { flush: 'post' },
+)
 
 const activeActions = computed(() => {
   const tab = availableTabs.value.find((item) => item.name === active.value)
@@ -176,6 +207,15 @@ function runAction(action) {
   <div class="business-center">
     <PageHeader :title="centerTitle" :description="centerDescription">
       <template #actions>
+        <GlobalDocumentImportButton
+          v-if="docContext"
+          :module="docContext.module"
+          :doc-type="docContext.docType"
+          :center="docContext.center"
+          :source="docContext.source"
+          :note-modules="docContext.noteModules"
+          :data-doc-center="workbenchKey"
+        />
         <CenterQuickSearch />
       </template>
       <template #primary>

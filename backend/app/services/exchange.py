@@ -36,7 +36,7 @@ from ..models import (
     User,
     Warehouse,
 )
-from ..scoping import own_scope
+from ..scoping import is_own_scope
 from . import field_guard, payables, receivables
 from .importer import (
     PRODUCT_TYPE_LABELS,
@@ -245,7 +245,7 @@ def import_customers(db: Session, content: bytes, user: User, dry_run: bool = Fa
     """导入客户与期初应收；同名客户不重复建档，但期初余额按导入值覆盖。"""
     rows = parse_workbook(content, CUSTOMER_COLUMNS)
     existing = {c.name: c for c in db.scalars(select(Customer)).all()}
-    owner = user.username if own_scope(user.role) else ""
+    owner = user.username if is_own_scope(user) else ""
     today = datetime.now()
     created = 0
     updated = 0

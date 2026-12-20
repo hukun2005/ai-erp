@@ -13,6 +13,7 @@ import { inboundApi, productApi, supplierApi, warehouseApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import DocumentEntryWorkspace from '../../components/DocumentEntryWorkspace.vue'
 import DocRecognize from '../../components/DocRecognize.vue'
+import GlobalDocumentImportButton from '../../components/GlobalDocumentImportButton.vue'
 import QuickPartnerDialog from '../../components/QuickPartnerDialog.vue'
 import QuickProductDialog from '../../components/QuickProductDialog.vue'
 import ScanInput from '../../components/ScanInput.vue'
@@ -1003,6 +1004,15 @@ onBeforeUnmount(() => {
       </el-form>
       <div class="inbound-tools">
         <DocRecognize v-if="editable" doc-type="inbound" @recognized="onRecognized" />
+        <GlobalDocumentImportButton
+          v-if="editable"
+          module="inbound"
+          doc-type="inbound"
+          center="入库单录入"
+          source="inbound-entry"
+          :record-id="currentId || ''"
+          :record-no="detail?.inbound_no || ''"
+        />
         <el-tag v-if="form.ocr_status === 'recognized'" type="success" size="small">已识别</el-tag>
         <span v-for="(page, index) in form.photo_paths" :key="index" class="photo-preview">
           <el-image :src="page.path" :preview-src-list="form.photo_paths.map((item) => item.path)" :initial-index="index" fit="cover" />

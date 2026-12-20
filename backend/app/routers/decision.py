@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import require_perm
 from ..models import User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..scoping import scope_owner
 from ..services import (
     cashflow,
@@ -74,7 +74,7 @@ def anomalies(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("ai:insight")),
 ):
-    include_finance = has_permission(user.role, "finance:view")
+    include_finance = user_has_permission(user, "finance:view")
     items = decision_center.detect_anomalies(
         db, days=days, owner=scope_owner(user), include_finance=include_finance
     )
@@ -308,7 +308,7 @@ def create_from_anomaly(
         db,
         days=30,
         owner=scope_owner(user),
-        include_finance=has_permission(user.role, "finance:view"),
+        include_finance=user_has_permission(user, "finance:view"),
     )
     anomaly = next((item for item in items if item["id"] == payload.anomaly_id), None)
     if anomaly is None:

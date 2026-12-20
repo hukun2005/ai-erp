@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from ...audit import record
 from ...models import AiActionLog
-from ...permissions import has_permission
+from ...permissions import has_permission, user_has_permission
 from ...services import ai_audit
 from .base import Tool, ToolContext, ToolResult
 
@@ -65,7 +65,7 @@ def execute(name: str, raw_args: Optional[dict], ctx: ToolContext) -> ToolResult
     if tool is None:
         return ToolResult.failure("unknown_tool", f"没有名为「{name}」的能力")
 
-    if not has_permission(ctx.user.role, tool.required_perm):
+    if not user_has_permission(ctx.user, tool.required_perm):
         record(
             username=ctx.user.username,
             role=ctx.user.role,
@@ -142,7 +142,7 @@ def execute_approved(
     tool = TOOLS.get(name)
     if tool is None:
         return ToolResult.failure("unknown_tool", f"没有名为「{name}」的能力")
-    if not has_permission(ctx.user.role, tool.required_perm):
+    if not user_has_permission(ctx.user, tool.required_perm):
         return ToolResult.failure("forbidden", "当前角色无权执行该能力，请联系管理员调整权限")
     if ctx.db is None:
         return ToolResult.failure("approval_not_available", "审批执行需要数据库上下文")

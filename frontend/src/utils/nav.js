@@ -52,6 +52,42 @@ export function buildNavGroups(routes) {
   return [...groups.values()].sort((a, b) => a.order - b.order)
 }
 
+/**
+ * 以 `/auth/menus` 返回的分组为唯一权威构建侧边栏分组。
+ * - 分组名、顺序、页面标题来自后端最终有效权限（含角色模板/多角色/用户级授权）；
+ * - 图标/描述/路径等展示元数据从本地路由表按 page.name 关联，未知页面直接丢弃；
+ * - 无页面（空分组）与无权页面不会出现在结果中。
+ */
+export function buildNavGroupsFromMenu(menu, routes) {
+  const byName = new Map((routes || []).map((route) => [route.name, route]))
+  const groups = []
+  for (const group of menu || []) {
+    const items = []
+    for (const page of group.pages || []) {
+      const route = byName.get(page.name)
+      // 页面必须在本地路由表与后端菜单同时存在；只信后端下发的页面
+      if (!route) continue
+      items.push({
+        name: page.name,
+        path: `/${route.path}`,
+        title: page.title || route.meta.title,
+        icon: route.meta.icon,
+        desc: route.meta.desc || '',
+        group: group.name,
+        perm: page.perm || '',
+      })
+    }
+    if (!items.length) continue
+    groups.push({
+      name: group.name,
+      hint: group.hint || navGroupMeta[group.name]?.hint || '',
+      order: navGroupMeta[group.name]?.order ?? 99,
+      items,
+    })
+  }
+  return groups
+}
+
 /** 最近访问的名字列表；存储损坏时当作空列表，不让导航崩掉 */
 export function readRecentNames() {
   try {

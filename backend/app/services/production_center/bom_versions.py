@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import List, Optional
 
@@ -359,10 +360,43 @@ def effective_route(db: Session, product_id: int) -> Optional[ProductionRouteVer
 
 
 def _legacy_bom_snapshot(db: Session, order: ProductionOrder) -> dict:
-    """没有版本化 BOM 时，把工单当前 BOM 固化成快照，保证历史可回看。"""
+    """没有版本化 BOM 时固化工单依据：优先已存工单快照，其次工单 BOM 行，最后用料台账。
+
+    工单下达后 BOM 改版/旧版本停用不能改变这里取到的依据；`source` 标明快照来源。
+    """
+    raw = (order.bom_snapshot or "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get("items"):
+            return {
+                "version_no": parsed.get("version") or order.bom_version or "",
+                "base_qty": float(parsed.get("base_qty") or 1),
+                "items": parsed.get("items") or [],
+                "source": "order_bom_snapshot",
+                "bom_id": parsed.get("bom_id") or order.bom_id,
+                "bom_no": parsed.get("bom_no") or "",
+            }
     bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else None
     if not bom:
-        return {"version_no": order.bom_version or "", "items": []}
+        if order.materials:
+            return {
+                "version_no": order.bom_version or "",
+                "base_qty": 1,
+                "items": [
+                    {
+                        "product_id": row.product_id,
+                        "quantity": float(row.required_qty or 0),
+                        "loss_rate": 0,
+                        "substitutes": [],
+                    }
+                    for row in order.materials
+                ],
+                "source": "order_materials",
+            }
+        return {"version_no": order.bom_version or "", "items": [], "source": "empty"}
     items = []
     for item in db.scalars(select(BomItem).where(BomItem.bom_id == bom.id)).all():
         items.append(
@@ -373,7 +407,14 @@ def _legacy_bom_snapshot(db: Session, order: ProductionOrder) -> dict:
                 "substitutes": [],
             }
         )
-    return {"version_no": bom.version or "", "items": items}
+    return {
+        "version_no": bom.version or "",
+        "base_qty": float(bom.base_qty or 1),
+        "items": items,
+        "source": "bom_row",
+        "bom_id": bom.id,
+        "bom_no": bom.bom_no,
+    }
 
 
 def lock_order_versions(
@@ -398,11 +439,19 @@ def lock_order_versions(
         )
     bom_version = effective_bom(db, order.product_id)
     route_version = effective_route(db, order.product_id)
+    if not bom_version and not (order.bom_snapshot or "").strip() and not order.materials:
+        # 尚未下达/展开的工单若要以当前 BOM 行固化快照，先确认它没有环路。
+        from .mrp import assert_bom_acyclic
+
+        bom = db.get(BillOfMaterials, order.bom_id) if order.bom_id else None
+        if bom:
+            assert_bom_acyclic(db, bom.product_id, bom=bom, context="锁定工单版本快照")
     snapshot = (
         {
             "version_no": bom_version.version_no,
             "base_qty": float(bom_version.base_qty or 1),
             "items": bom_version.items,
+            "source": "production_bom_version",
         }
         if bom_version
         else _legacy_bom_snapshot(db, order)
@@ -418,6 +467,15 @@ def lock_order_versions(
     row.bom_version_no = bom_version.version_no if bom_version else order.bom_version
     row.route_version_no = route_version.version_no if route_version else ""
     row.snapshot = {**snapshot, "locked_at": datetime.now().isoformat()}
+    if order.materials:
+        row.snapshot["order_materials"] = [
+            {
+                "product_id": material.product_id,
+                "required_qty": float(material.required_qty or 0),
+                "issued_qty": float(material.issued_qty or 0),
+            }
+            for material in order.materials
+        ]
     row.locked_by = user.username
     row.locked_at = datetime.now()
     if not existing:

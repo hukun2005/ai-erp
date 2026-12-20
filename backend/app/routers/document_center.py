@@ -24,7 +24,7 @@ from ..models import (
     GeneratedDocument,
     User,
 )
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..services.document_center import generation, mapping as mapping_service, ocr, parser, renderers
 from ..services.document_center.registry import field_catalog, get_spec, list_specs
 from ..services.document_center.resolver import resolve, search_records
@@ -130,7 +130,7 @@ def _business_perm(user: User, doc_type: str) -> None:
     spec = get_spec(doc_type)
     if not spec:
         raise HTTPException(status_code=400, detail="不支持的单据类型")
-    if not has_permission(user.role, spec.permission):
+    if not user_has_permission(user, spec.permission):
         raise HTTPException(status_code=403, detail=f"当前角色无该业务查看权限（{spec.permission}）")
 
 

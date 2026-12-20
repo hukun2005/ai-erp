@@ -5,10 +5,12 @@ HTTP 请求不会被大文件解析阻塞；前端通过任务列表轮询真实
 """
 from __future__ import annotations
 
+import mimetypes
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -18,7 +20,7 @@ from ..config import settings
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import DocumentImportMappingRule, DocumentImportRow, DocumentImportTask, User
-from ..permissions import has_permission
+from ..services import access_control
 from ..services.doc_import import dispatcher, registry, security, tasks
 
 router = APIRouter(prefix="/api/document-import", tags=["智能文档导入"])
@@ -70,7 +72,11 @@ def _fail(db: Session, exc: Exception) -> None:
 
 
 @router.get("/status", summary="智能文档导入可用状态", dependencies=[Depends(require_perm("document:view"))])
-def import_status(user: User = Depends(get_current_user)):
+def import_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    # allowed 必须按最终有效权限（角色模板 + 多角色 + 用户级 allow/deny）返回，
+    # 前端入口与预选类型都以此为准，不能用静态角色表判断。
+    effective = set(access_control.effective_permissions(db, user))
+    wildcard = "*" in effective
     return {
         "enabled": True,
         "ai_enabled": settings.llm_enabled,
@@ -99,13 +105,31 @@ def import_status(user: User = Depends(get_current_user)):
                     }
                     for field, field_meta in (meta.get("fields") or {}).items()
                 ],
-                "allowed": has_permission(user.role, meta.get("permission", ""))
-                if meta.get("permission")
-                else False,
+                "allowed": bool(meta.get("permission"))
+                and (wildcard or meta.get("permission") in effective),
             }
             for key, meta in registry.MODULES.items()
         ],
     }
+
+
+def _ensure_target_module(db: Session, user: User, module: str) -> str:
+    """校验入口预选/人工指定的目标业务类型存在、可导入且当前账号有最终权限。"""
+    target = (module or "").strip()
+    if not target:
+        return ""
+    meta = registry.module_meta(target)
+    if not meta:
+        raise HTTPException(status_code=400, detail="不支持的目标业务类型")
+    if not meta.get("supported"):
+        raise HTTPException(status_code=400, detail=meta.get("reason") or "该业务类型暂不支持导入")
+    permission = meta.get("permission")
+    if permission and not access_control.has_permission(db, user, permission):
+        raise HTTPException(
+            status_code=403,
+            detail="当前账号无「%s」导入权限（%s）" % (meta.get("label"), permission),
+        )
+    return target
 
 
 @router.post("/upload", summary="上传 Word / Excel / CSV 文件", dependencies=[Depends(require_perm("document:import"))])
@@ -114,6 +138,7 @@ async def upload_documents(
     background_tasks: BackgroundTasks,
     files: List[UploadFile] = File(...),
     allow_duplicate: bool = Form(False),
+    module: str = Form(""),
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("document:import")),
 ):
@@ -124,6 +149,7 @@ async def upload_documents(
             status_code=400,
             detail="一次最多上传 %d 个文件" % settings.DOC_IMPORT_MAX_FILES,
         )
+    target_module = _ensure_target_module(db, user, module)
 
     payloads = []
     for upload in files:
@@ -153,7 +179,13 @@ async def upload_documents(
     for filename, content, _file_type in payloads:
         try:
             task, _previous = tasks.create_task(
-                db, user, filename, content, batch_no, allow_duplicate=True
+                db,
+                user,
+                filename,
+                content,
+                batch_no,
+                allow_duplicate=True,
+                target_module=target_module,
             )
         except security.DocumentRejected as exc:
             db.rollback()
@@ -272,6 +304,7 @@ def reclassify(
     task = _task_or_404(db, task_id, user)
     if task.status in ("IMPORTING", "COMPLETED", "PARTIALLY_COMPLETED"):
         raise HTTPException(status_code=400, detail="当前任务状态不允许重新识别")
+    _ensure_target_module(db, user, payload.module)
     try:
         result = tasks.reclassify_task(db, task, payload.module, user)
         db.commit()
@@ -540,6 +573,28 @@ def list_mappings(
             for row in rows
         ],
     }
+
+
+@router.get(
+    "/tasks/{task_id}/file",
+    summary="查看 / 下载原始文件",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def original_file(task_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    task = _task_or_404(db, task_id, user)
+    try:
+        path = security.absolute_path(task.stored_path)
+    except security.DocumentRejected as exc:
+        raise HTTPException(status_code=404, detail="原始文件路径不合法") from exc
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="原始文件已不存在")
+    media_type = mimetypes.guess_type(task.filename)[0] or "application/octet-stream"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=task.filename,
+        content_disposition_type="inline",
+    )
 
 
 @router.get(

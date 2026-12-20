@@ -1,9 +1,7 @@
 name: Build Desktop
 
-# 两种运行环境分别出包：
-#   modern —— Windows 10 / 11 主版本（Electron 45 + 当前受支持 Python）
-#   win7   —— Windows 7 SP1 兼容版（Electron 22.3.27 + Python 3.8）
-# 手动触发或打 v* 标签时构建，产物分名上传，互不覆盖。
+# 只构建 Windows 10 / 11 主版本（Electron 45 + 当前受支持 Python）；Windows 7 已停止支持。
+# 手动触发或打 v* 标签时构建。
 on:
   workflow_dispatch:
   push:

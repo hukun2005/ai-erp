@@ -53,6 +53,89 @@ def active_bom(db: Session, product_id: int) -> Optional[BillOfMaterials]:
     )
 
 
+def find_bom_cycle(
+    db: Session,
+    product_id: int,
+    *,
+    bom: Optional[BillOfMaterials] = None,
+    bom_cache: Optional[Dict[int, Optional[BillOfMaterials]]] = None,
+) -> Optional[List[int]]:
+    """沿启用 BOM 做迭代 DFS，返回第一条环路的成品 ID 序列（首尾重复）。
+
+    使用显式栈而不是递归，环路或深层结构不会触发 RecursionError；不修改任何数据。
+    `bom` 可为根成品显式指定版本（例如尚未生效的草稿或工单固化的旧版本）。
+    """
+    cache = bom_cache if bom_cache is not None else {}
+    if bom is not None:
+        cache[product_id] = bom
+
+    def get_bom(pid: int) -> Optional[BillOfMaterials]:
+        if pid not in cache:
+            cache[pid] = active_bom(db, pid)
+        return cache[pid]
+
+    def children(pid: int) -> List[int]:
+        row = get_bom(pid)
+        if not row or not row.items:
+            return []
+        return [int(item.product_id) for item in row.items]
+
+    frames: List[tuple] = [(product_id, children(product_id), 0)]
+    on_path = {product_id}
+    visiting: List[int] = [product_id]
+    finished: set = set()
+    while frames:
+        pid, kids, index = frames[-1]
+        if index >= len(kids):
+            frames.pop()
+            on_path.discard(pid)
+            finished.add(pid)
+            visiting.pop()
+            continue
+        child = kids[index]
+        frames[-1] = (pid, kids, index + 1)
+        if child in on_path:
+            start = visiting.index(child)
+            return visiting[start:] + [child]
+        if child in finished:
+            continue
+        on_path.add(child)
+        visiting.append(child)
+        frames.append((child, children(child), 0))
+    return None
+
+
+def format_bom_cycle(db: Session, path: List[int]) -> str:
+    """把产品 ID 环路格式化为「SKU 名称 → SKU 名称」提示文本。"""
+    labels: List[str] = []
+    for pid in path:
+        product = db.get(Product, pid)
+        if product:
+            labels.append(f"{product.sku} {product.name}".strip())
+        else:
+            labels.append(f"商品#{pid}")
+    return " → ".join(labels)
+
+
+def assert_bom_acyclic(
+    db: Session,
+    product_id: int,
+    *,
+    bom: Optional[BillOfMaterials] = None,
+    context: str = "生产计算",
+) -> None:
+    """环路存在时以 400 拒绝业务计算，错误消息带完整环路，管理员仍可查看/修复 BOM。"""
+    cycle = find_bom_cycle(db, product_id, bom=bom)
+    if cycle:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"BOM 存在循环引用：{format_bom_cycle(db, cycle)}；已阻止{context}。"
+                "请在 BOM 管理中修复引用关系后重试"
+            ),
+        )
+
+
 def stock_on_hand(db: Session, product_id: int, warehouse_id: Optional[int] = None) -> float:
     """实际库存（已完成正式入库、尚未出库），仅作展示口径。"""
     stmt = select(func.coalesce(func.sum(StockBalance.quantity), 0)).where(
@@ -129,23 +212,33 @@ def explode(
     path: Optional[List[int]] = None,
     result: Optional[Dict[int, dict]] = None,
     warnings: Optional[List[str]] = None,
+    override_bom: Optional[BillOfMaterials] = None,
 ) -> dict:
     """按有效 BOM 递归展开，返回叶级原料需求与缺 BOM 提示。
 
     半成品（本身有启用 BOM 的成品）继续向下展开，原材料作为叶节点汇总。
-    成环或超过层级上限时停止并给出警告，绝不静默死循环。
+    成环时直接以 400 拒绝本次计算并给出完整环路，绝不返回部分结果参与生产；
+    超过层级上限时停止并给出警告。`override_bom` 用于工单固化的 BOM 版本，
+    保证下达/展开使用工单自己的 BOM 行而不是当前最新启用版本。
     """
     path = path or []
     result = result if result is not None else {}
     warnings = warnings if warnings is not None else []
     if product_id in path:
-        warnings.append(f"BOM 存在循环引用（商品 {product_id}），已停止展开该分支")
-        return {"items": list(result.values()), "warnings": warnings}
+        start = path.index(product_id)
+        cycle = path[start:] + [product_id]
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"BOM 存在循环引用：{format_bom_cycle(db, cycle)}；已阻止生产用料计算。"
+                "请在 BOM 管理中修复引用关系后重试"
+            ),
+        )
     if level > MAX_BOM_DEPTH:
         warnings.append(f"BOM 层级超过 {MAX_BOM_DEPTH} 层，已停止继续展开")
         return {"items": list(result.values()), "warnings": warnings}
 
-    bom = active_bom(db, product_id)
+    bom = override_bom if (level == 1 and override_bom is not None) else active_bom(db, product_id)
     product = db.get(Product, product_id)
     if not bom or not bom.items:
         warnings.append(
@@ -600,7 +693,9 @@ def build_materials_from_bom(
     """按 BOM 生成工单用料（多级 BOM 展开到叶级原料），返回待落库的用料行。"""
     if not bom.items:
         raise HTTPException(status_code=400, detail="BOM 没有用料明细，无法生成工单用料")
-    exploded = explode(db, bom.product_id, float(order.quantity))
+    assert_bom_acyclic(db, bom.product_id, bom=bom, context="生成生产工单用料")
+    # 使用工单引用的 BOM 行作为根节点，避免草稿/旧版本工单在最新版本生效后被错误重算。
+    exploded = explode(db, bom.product_id, float(order.quantity), override_bom=bom)
     if not exploded["items"]:
         raise HTTPException(
             status_code=400,

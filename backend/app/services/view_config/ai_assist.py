@@ -14,7 +14,7 @@ from typing import Dict, List
 from sqlalchemy.orm import Session
 
 from ...models import User
-from ...permissions import has_permission
+from ...permissions import user_has_permission
 from ..field_registry import catalog, service as field_service
 
 
@@ -51,7 +51,7 @@ def generate_draft(db: Session, user: User, payload: dict) -> dict:
         raise ValueError("业务模块未注册")
     if not field_service.module_access(user, module_key):
         raise PermissionError(f"当前角色无此业务模块权限（{module['permission']}）")
-    if not has_permission(user.role, "ai:assist"):
+    if not user_has_permission(user, "ai:assist"):
         raise PermissionError("当前角色无 AI 助手权限（ai:assist）")
     prompt_text = str(payload.get("prompt") or "").strip()
     if not prompt_text:

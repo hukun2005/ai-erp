@@ -7,6 +7,7 @@
  * 再次校验字段、权限、库存和状态机。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { ElButton, ElIcon } from 'element-plus'
 import { RefreshLeft, RefreshRight } from '@element-plus/icons-vue'
 import { parseClipboardText, serializeClipboardMatrix } from './clipboard'
@@ -26,35 +27,195 @@ const props = defineProps({
   virtualThreshold: { type: Number, default: 120 },
   rowHeight: { type: Number, default: 32 },
   virtualOverscan: { type: Number, default: 8 },
+  // 传入非空 key 后启用列设置抽屉：列显隐/顺序/固定/宽度会写入本地草稿，
+  // 并可通过 views/activeViewId 事件与后端视图持久化对接（BOM 工作区使用）。
+  columnSettingsKey: { type: String, default: '' },
+  views: { type: Array, default: () => [] },
+  activeViewId: { type: [Number, String], default: null },
+  viewCanManage: { type: Boolean, default: false },
+  roleOptions: { type: Array, default: () => [] },
+  viewBusy: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['change', 'validation-change', 'paste-applied', 'notice'])
+const emit = defineEmits([
+  'change', 'validation-change', 'paste-applied', 'notice',
+  'column-state-change', 'select-view', 'save-view', 'rename-view',
+  'delete-view', 'duplicate-view', 'set-default-view', 'reset-view',
+])
 
 const rootRef = ref(null)
 const editorRef = ref(null)
 const scrollRef = ref(null)
-const columns = computed(() => props.columns.filter((column) => !column.hidden))
 const colWidths = ref([])
 const resizeState = ref(null)
 
 const defaultWidth = (column) => Number(column.width) || 120
+const isProtectedColumn = (column) =>
+  column?.protected === true || column?.required === true
+
+// ---- 列设置状态（未传 columnSettingsKey 时保持原有行为：仅按 props.columns 渲染）----
+const hasColumnSettings = computed(() => !!props.columnSettingsKey)
+const columnOrder = ref([])
+const hiddenKeys = ref([])
+const fixedKeys = ref([])
+const widthByKey = ref({})
+const drawerVisible = ref(false)
+const columnSearch = ref('')
+const viewName = ref('')
+const viewScope = ref('personal')
+const viewRoleKey = ref('')
+const viewAsDefault = ref(false)
+const dragColumnKey = ref('')
+
+const orderedAllColumns = computed(() => {
+  const source = props.columns || []
+  if (!hasColumnSettings.value) return source.map((column) => ({ ...column }))
+  const byKey = new Map(source.map((column) => [column.key, column]))
+  const keys = []
+  for (const key of columnOrder.value) {
+    if (byKey.has(key) && !keys.includes(key)) keys.push(key)
+  }
+  for (const column of source) {
+    if (!keys.includes(column.key)) keys.push(column.key)
+  }
+  return keys.map((key) => {
+    const column = byKey.get(key)
+    const next = { ...column }
+    const hidden = hiddenKeys.value.includes(key) && !isProtectedColumn(column)
+    next.hidden = hidden
+    next.fixed = fixedKeys.value.includes(key) ? 'left' : false
+    return next
+  })
+})
+const columns = computed(() => orderedAllColumns.value.filter((column) => !column.hidden))
 const resetWidths = () => {
   colWidths.value = columns.value.map(defaultWidth)
 }
 
-// 只在列集合变化时重置宽度；单个列重新计算（columns 是 computed）不丢用户拖拽的列宽。
+function defaultColumnState() {
+  const source = props.columns || []
+  return {
+    version: 1,
+    order: source.map((column) => column.key),
+    hidden: source.filter((column) => column.hidden && !isProtectedColumn(column)).map((column) => column.key),
+    widths: Object.fromEntries(source.map((column) => [column.key, defaultWidth(column)])),
+    fixed: source
+      .filter((column) => column.fixed === true || column.fixed === 'left')
+      .map((column) => column.key),
+  }
+}
+
+function normalizeColumnState(state) {
+  const source = props.columns || []
+  const allowed = new Set(source.map((column) => column.key))
+  const protectedKeys = new Set(source.filter(isProtectedColumn).map((column) => column.key))
+  const order = []
+  if (Array.isArray(state?.order)) {
+    for (const raw of state.order) {
+      const key = String(raw)
+      if (allowed.has(key) && !order.includes(key)) order.push(key)
+    }
+  }
+  for (const column of source) {
+    if (!order.includes(column.key)) order.push(column.key)
+  }
+  const hidden = []
+  if (Array.isArray(state?.hidden)) {
+    for (const raw of state.hidden) {
+      const key = String(raw)
+      if (allowed.has(key) && !protectedKeys.has(key) && !hidden.includes(key)) hidden.push(key)
+    }
+  }
+  const widths = {}
+  const rawWidths = state?.widths && typeof state.widths === 'object' ? state.widths : {}
+  for (const column of source) {
+    const width = Number(rawWidths[column.key])
+    widths[column.key] = Number.isFinite(width)
+      ? Math.max(40, Math.min(800, Math.round(width)))
+      : defaultWidth(column)
+  }
+  const fixed = []
+  if (Array.isArray(state?.fixed)) {
+    for (const raw of state.fixed) {
+      const key = String(raw)
+      if (allowed.has(key) && !fixed.includes(key)) fixed.push(key)
+    }
+  }
+  return { version: 1, order, hidden, widths, fixed }
+}
+
+function loadLocalDraft() {
+  if (!hasColumnSettings.value || typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(`ai-erp:grid-columns:${props.columnSettingsKey}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function initColumnState() {
+  if (!hasColumnSettings.value) return
+  const defaults = defaultColumnState()
+  const draft = loadLocalDraft()
+  const state = draft ? normalizeColumnState(draft) : normalizeColumnState(defaults)
+  columnOrder.value = state.order
+  hiddenKeys.value = state.hidden
+  fixedKeys.value = state.fixed
+  widthByKey.value = state.widths
+}
+
 let columnSignature = ''
 const syncColumns = () => {
-  const next = columns.value.map((corl) => `${corl.key}:${corl.width || ''}`).join('|')
+  if (hasColumnSettings.value) {
+    const widths = { ...widthByKey.value }
+    for (const column of props.columns || []) {
+      if (!(column.key in widths)) widths[column.key] = defaultWidth(column)
+    }
+    widthByKey.value = widths
+    colWidths.value = columns.value.map((column) =>
+      Number(widths[column.key]) || defaultWidth(column),
+    )
+    return
+  }
+  // 非列设置模式：只在列集合变化时重置宽度，保持既有工作空间行为。
+  const next = columns.value.map((column) => `${column.key}:${column.width || ''}`).join('|')
   if (next !== columnSignature) {
     columnSignature = next
     resetWidths()
   }
 }
+initColumnState()
 syncColumns()
 // 生产订单等工作空间会在只读 BOM 预览与可编辑领料网格之间动态切换列集合：
 // 列变化时必须同步列宽，否则新增列没有 colgroup 宽度会被挤出可视区域。
 watch(columns, () => syncColumns())
+watch(
+  () => (props.columns || []).map((column) => `${column.key}:${column.width || ''}`).join('|'),
+  () => {
+    if (hasColumnSettings.value) {
+      const known = new Set(columnOrder.value)
+      const added = (props.columns || []).filter((column) => !known.has(column.key))
+      if (added.length) {
+        const widths = { ...widthByKey.value }
+        const hidden = [...hiddenKeys.value]
+        const fixed = [...fixedKeys.value]
+        for (const column of added) {
+          widths[column.key] = defaultWidth(column)
+          if (column.hidden && !isProtectedColumn(column)) hidden.push(column.key)
+          if (column.fixed === true || column.fixed === 'left') fixed.push(column.key)
+        }
+        columnOrder.value = [...columnOrder.value, ...added.map((column) => column.key)]
+        widthByKey.value = widths
+        hiddenKeys.value = hidden
+        fixedKeys.value = fixed
+      }
+    }
+    syncColumns()
+  },
+)
 
 const leftOffsets = computed(() => {
   const offsets = []
@@ -162,7 +323,14 @@ const rawValue = (row, key) => {
 const displayValue = (row, column) => {
   if (typeof column.display === 'function') return column.display(row, column)
   if (typeof column.getter === 'function') return column.getter(row, column)
-  return rawValue(row, column.key)
+  const value = rawValue(row, column.key)
+  if (column.type === 'bool') {
+    if (value === true || value === 'true') return '是'
+    if (value === false || value === 'false') return '否'
+    return value
+  }
+  if (column.type === 'multiselect' && Array.isArray(value)) return value.join('、')
+  return value
 }
 const isEditable = (row, column, rowIndex) => {
   if (!props.editable || !column || column.readonly === true || column.editable === false) return false
@@ -178,6 +346,18 @@ const cellAt = (rowIndex, colIndex) => ({
 })
 
 function coerceValue(column, raw) {
+  if (column.type === 'bool') {
+    if (raw === '' || raw === null || raw === undefined) return ''
+    if (raw === true || raw === 'true' || raw === '1' || raw === '是') return true
+    if (raw === false || raw === 'false' || raw === '0' || raw === '否') return false
+    return String(raw)
+  }
+  if (column.type === 'multiselect') {
+    if (raw === '' || raw === null || raw === undefined) return ''
+    const list = Array.isArray(raw) ? raw : String(raw).split(/[,，]/)
+    const cleaned = list.map((item) => String(item).trim()).filter(Boolean)
+    return cleaned.length ? Array.from(new Set(cleaned)) : ''
+  }
   if (column.type === 'integer') {
     if (raw === '' || raw === null || raw === undefined) return ''
     if (typeof raw === 'number') return Number.isInteger(raw) ? raw : String(raw)
@@ -222,7 +402,9 @@ const validationErrors = computed(() => {
       const required = typeof column.required === 'function'
         ? column.required(row, rowIndex)
         : column.required
-      if (required && (value === '' || value === null || value === undefined)) {
+      const emptyRequired =
+        value === '' || value === null || value === undefined || (Array.isArray(value) && value.length === 0)
+      if (required && emptyRequired) {
         result.push({ ...base, message: column.requiredMessage || `${column.label || column.key}不能为空` })
       }
       if (column.type === 'integer' && value !== '') {
@@ -232,6 +414,12 @@ const validationErrors = computed(() => {
       if (column.type === 'number' && value !== '') {
         const valid = typeof value === 'number' ? Number.isFinite(value) : Number.isFinite(Number(String(value).trim()))
         if (!valid) result.push({ ...base, message: `${column.label || column.key}必须为数字` })
+      }
+      if (column.type === 'bool' && value !== '') {
+        if (value !== true && value !== false) result.push({ ...base, message: `${column.label || column.key}必须为是或否` })
+      }
+      if (column.type === 'multiselect' && value !== '') {
+        if (!Array.isArray(value)) result.push({ ...base, message: `${column.label || column.key}必须为多选数组` })
       }
       if (typeof column.validate === 'function') {
         result.push(...normalizedError(column.validate(value, row, rowIndex, column), base))
@@ -467,7 +655,14 @@ function beginEdit(rowIndex, colIndex, initial, selectAll = false) {
   if (!row || !col || !isEditable(row, col, rowIndex)) return
   if (editing.value) commitEdit()
   editing.value = { rowIndex, colIndex, row, key: col.key }
-  editValue.value = initial !== undefined ? String(initial) : String(rawValue(row, col.key))
+  let current = rawValue(row, col.key)
+  if (col.type === 'bool') {
+    if (typeof current === 'boolean') current = current ? 'true' : 'false'
+    initial = undefined
+  } else if (col.type === 'multiselect' && Array.isArray(current)) {
+    current = current.join(', ')
+  }
+  editValue.value = initial !== undefined ? String(initial) : String(current)
   suggestions.value = []
   suggestionIndex.value = -1
   nextTick(() => {
@@ -749,7 +944,11 @@ async function applyPaste(text) {
       if (col.autocomplete && String(raw).trim() !== '') {
         let list = []
         try {
-          list = normalizeSuggestions(await col.autocomplete(String(raw).trim(), row, startRow + r, colIndex))
+          const resolved = col.autocomplete(String(raw).trim(), row, startRow + r, colIndex)
+          // 同步补全（本地商品档案）直接消费结果，避免每行 await 让出微任务导致
+          // 大表粘贴时校验被逐行重算（5000 行会退化为 O(n²)）。
+          const result = resolved && typeof resolved.then === 'function' ? await resolved : resolved
+          list = normalizeSuggestions(result)
         } catch {
           list = []
         }
@@ -854,6 +1053,261 @@ function focusCell(rowIndex, columnKey) {
   return true
 }
 
+// ---------------- 列设置 / 视图 ----------------
+function getColumnState() {
+  const source = props.columns || []
+  const orderedKeys = []
+  if (hasColumnSettings.value) {
+    for (const key of columnOrder.value) {
+      if (source.some((column) => column.key === key) && !orderedKeys.includes(key)) orderedKeys.push(key)
+    }
+    for (const column of source) {
+      if (!orderedKeys.includes(column.key)) orderedKeys.push(column.key)
+    }
+  } else {
+    for (const column of source) orderedKeys.push(column.key)
+  }
+  const widths = {}
+  for (const key of orderedKeys) {
+    const column = source.find((entry) => entry.key === key)
+    const visibleIndex = columns.value.findIndex((entry) => entry.key === key)
+    const width = hasColumnSettings.value
+      ? widthByKey.value[key]
+      : visibleIndex >= 0
+        ? colWidths.value[visibleIndex]
+        : defaultWidth(column)
+    widths[key] = Number(width) || defaultWidth(column)
+  }
+  return {
+    version: 1,
+    order: orderedKeys,
+    hidden: hasColumnSettings.value ? [...hiddenKeys.value] : source.filter((column) => column.hidden).map((column) => column.key),
+    widths,
+    fixed: hasColumnSettings.value
+      ? [...fixedKeys.value]
+      : source.filter((column) => column.fixed === true || column.fixed === 'left').map((column) => column.key),
+  }
+}
+
+function persistColumnDraft() {
+  if (!hasColumnSettings.value || typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(`ai-erp:grid-columns:${props.columnSettingsKey}`, JSON.stringify(getColumnState()))
+  } catch {
+    // 浏览器禁用本地存储时只保留当前会话内状态，不影响后端视图保存。
+  }
+}
+
+function applyColumnState(state, options = {}) {
+  if (!hasColumnSettings.value) return false
+  if (editing.value) cancelEdit()
+  const normalized = normalizeColumnState(state || {})
+  columnOrder.value = normalized.order
+  hiddenKeys.value = normalized.hidden
+  fixedKeys.value = normalized.fixed
+  widthByKey.value = normalized.widths
+  syncColumns()
+  nextTick(() => clampActive())
+  if (options.persist !== false) persistColumnDraft()
+  return true
+}
+
+function resetColumnState() {
+  if (!hasColumnSettings.value) return
+  if (editing.value) cancelEdit()
+  const defaults = normalizeColumnState(defaultColumnState())
+  columnOrder.value = defaults.order
+  hiddenKeys.value = defaults.hidden
+  fixedKeys.value = defaults.fixed
+  widthByKey.value = defaults.widths
+  syncColumns()
+  nextTick(() => clampActive())
+  try {
+    localStorage.removeItem(`ai-erp:grid-columns:${props.columnSettingsKey}`)
+  } catch {
+    // 本地存储不可用时忽略。
+  }
+  emit('column-state-change', getColumnState())
+  emit('reset-view')
+}
+
+function setColumnVisible(key, visible) {
+  const column = (props.columns || []).find((entry) => entry.key === key)
+  if (!column) return
+  if (!visible && isProtectedColumn(column)) {
+    emit('notice', { type: 'warning', message: `「${column.label || key}」为业务关键字段，不能隐藏` })
+    return
+  }
+  hiddenKeys.value = visible
+    ? hiddenKeys.value.filter((entry) => entry !== key)
+    : Array.from(new Set([...hiddenKeys.value, key]))
+  syncColumns()
+  nextTick(() => clampActive())
+  persistColumnDraft()
+  emit('column-state-change', getColumnState())
+}
+
+function isColumnHidden(key) {
+  return hiddenKeys.value.includes(key)
+}
+
+function isColumnFixed(key) {
+  return fixedKeys.value.includes(key)
+}
+
+function columnWidthFor(key) {
+  if (hasColumnSettings.value) {
+    if (Number(widthByKey.value[key])) return Number(widthByKey.value[key])
+    const column = (props.columns || []).find((entry) => entry.key === key)
+    return defaultWidth(column)
+  }
+  const visibleIndex = columns.value.findIndex((entry) => entry.key === key)
+  return visibleIndex >= 0 ? colWidths.value[visibleIndex] : 0
+}
+
+function moveColumn(key, direction) {
+  const order = getColumnState().order
+  const index = order.indexOf(key)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= order.length) return
+  ;[order[index], order[target]] = [order[target], order[index]]
+  columnOrder.value = order
+  syncColumns()
+  persistColumnDraft()
+  emit('column-state-change', getColumnState())
+}
+
+function toggleFixed(key) {
+  fixedKeys.value = isColumnFixed(key)
+    ? fixedKeys.value.filter((entry) => entry !== key)
+    : [...fixedKeys.value, key]
+  persistColumnDraft()
+  emit('column-state-change', getColumnState())
+}
+
+function isFirstColumn(key) {
+  return getColumnState().order.indexOf(key) <= 0
+}
+
+function isLastColumn(key) {
+  const order = getColumnState().order
+  return order.indexOf(key) === order.length - 1
+}
+
+function onColumnDragStart(event, key) {
+  dragColumnKey.value = key
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData?.('text/plain', key)
+  }
+}
+
+function onColumnDrop(event, targetKey) {
+  const sourceKey = dragColumnKey.value || event.dataTransfer?.getData?.('text/plain') || ''
+  dragColumnKey.value = ''
+  if (!sourceKey || sourceKey === targetKey) return
+  const order = getColumnState().order
+  const from = order.indexOf(sourceKey)
+  const to = order.indexOf(targetKey)
+  if (from < 0 || to < 0) return
+  order.splice(from, 1)
+  order.splice(to, 0, sourceKey)
+  columnOrder.value = order
+  syncColumns()
+  persistColumnDraft()
+  emit('column-state-change', getColumnState())
+}
+
+const filteredSettingsColumns = computed(() => {
+  const needle = columnSearch.value.trim().toLowerCase()
+  return orderedAllColumns.value.filter((column) => {
+    if (!needle) return true
+    const text = `${column.label || ''} ${column.key || ''} ${column.categoryLabel || ''}`.toLowerCase()
+    return text.includes(needle)
+  })
+})
+
+const columnGroups = computed(() => {
+  const groups = new Map()
+  for (const column of filteredSettingsColumns.value) {
+    const label =
+      column.categoryLabel ||
+      ({ system: '系统标准字段', business: '可配置业务字段', custom: '企业自定义字段' }[column.category] || '其他字段')
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label).push(column)
+  }
+  return Array.from(groups.entries()).map(([label, items]) => ({ label, columns: items }))
+})
+
+const openColumnSettings = () => {
+  columnSearch.value = ''
+  drawerVisible.value = true
+}
+
+const activeView = computed(
+  () => (props.views || []).find((view) => String(view.id) === String(props.activeViewId)) || null,
+)
+
+function applyView(view) {
+  emit('select-view', view)
+  drawerVisible.value = false
+}
+
+function submitViewSave() {
+  const name = viewName.value.trim()
+  if (!name) {
+    emit('notice', { type: 'warning', message: '请填写视图名称' })
+    return
+  }
+  if (viewScope.value === 'role' && !viewRoleKey.value) {
+    emit('notice', { type: 'warning', message: '请选择目标角色' })
+    return
+  }
+  emit('save-view', {
+    name,
+    scope: viewScope.value,
+    role_key: viewScope.value === 'role' ? viewRoleKey.value : '',
+    is_default: viewAsDefault.value,
+    state: getColumnState(),
+  })
+}
+
+async function renameView(view) {
+  try {
+    const result = await ElMessageBox.prompt('请输入新的视图名称', '重命名视图', {
+      inputValue: view.name,
+      confirmButtonText: '保存',
+      cancelButtonText: '返回',
+      inputValidator: (value) => (String(value || '').trim() ? true : '视图名称不能为空'),
+    })
+    const name = String(result.value || '').trim()
+    if (name && name !== view.name) emit('rename-view', { view, name })
+  } catch {
+    // 用户取消重命名。
+  }
+}
+
+async function deleteView(view) {
+  try {
+    await ElMessageBox.confirm(`确定删除视图「${view.name}」吗？`, '删除视图', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '返回',
+    })
+    emit('delete-view', view)
+  } catch {
+    // 用户取消删除。
+  }
+}
+
+function duplicateView(view) {
+  emit('duplicate-view', view)
+}
+
+function toggleDefault(view) {
+  emit('set-default-view', { view, is_default: !view.is_default })
+}
+
 function startResize(event, index) {
   const col = columns.value[index]
   if (!col || col.resizable === false) return
@@ -870,11 +1324,21 @@ function startResize(event, index) {
 function onResizeMove(event) {
   const state = resizeState.value
   if (!state) return
-  colWidths.value[state.index] = Math.max(state.minWidth, state.startWidth + event.clientX - state.startX)
+  const width = Math.max(state.minWidth, state.startWidth + event.clientX - state.startX)
+  colWidths.value[state.index] = width
+  if (hasColumnSettings.value) {
+    const col = columns.value[state.index]
+    if (col) widthByKey.value = { ...widthByKey.value, [col.key]: Math.round(width) }
+  }
 }
 function stopResize() {
+  const resized = !!resizeState.value
   resizeState.value = null
   window.removeEventListener('pointermove', onResizeMove)
+  if (resized && hasColumnSettings.value) {
+    persistColumnDraft()
+    emit('column-state-change', getColumnState())
+  }
 }
 
 let validationTimer = null
@@ -915,6 +1379,11 @@ defineExpose({
   applyPaste,
   beginEdit,
   focus: () => rootRef.value?.focus(),
+  openColumnSettings,
+  getColumnState,
+  applyColumnState,
+  resetColumnState,
+  persistColumnDraft,
 })
 </script>
 
@@ -994,6 +1463,7 @@ defineExpose({
               v-for="(col, index) in columns"
               :key="col.key"
               role="columnheader"
+              :data-col="col.key"
               :class="{
                 'is-left-fixed': col.fixed === true || col.fixed === 'left',
                 'is-numeric': col.type === 'integer' || col.type === 'number',
@@ -1058,8 +1528,21 @@ defineExpose({
               @mouseenter="onCellMouseEnter(rowIndex, colIndex)"
               @dblclick="beginEdit(rowIndex, colIndex, undefined, true)"
             >
+              <select
+                v-if="editing && editing.rowIndex === rowIndex && editing.colIndex === colIndex && col.type === 'bool'"
+                v-model="editValue"
+                class="spreadsheet-editor spreadsheet-select"
+                :aria-label="`${col.label} 第 ${rowIndex + 1} 行`"
+                @change="commitEdit()"
+                @keydown="onEditorKeydown"
+                @blur="commitEdit()"
+              >
+                <option value="">（空）</option>
+                <option value="true">是</option>
+                <option value="false">否</option>
+              </select>
               <input
-                v-if="editing && editing.rowIndex === rowIndex && editing.colIndex === colIndex"
+                v-else-if="editing && editing.rowIndex === rowIndex && editing.colIndex === colIndex"
                 ref="editorRef"
                 v-model="editValue"
                 class="spreadsheet-editor"
@@ -1103,6 +1586,162 @@ defineExpose({
         </tbody>
       </table>
     </div>
+
+    <el-drawer
+      v-model="drawerVisible"
+      title="列设置与视图"
+      size="560px"
+      append-to-body
+      class="column-settings-drawer"
+    >
+      <div v-if="hasColumnSettings" class="column-settings-body" data-test="column-settings-panel">
+        <el-input
+          v-model="columnSearch"
+          data-test="column-search"
+          placeholder="搜索列名称、字段编码或分类"
+          clearable
+          style="margin-bottom: 10px"
+        />
+        <div class="column-settings-toolbar">
+          <el-button size="small" data-test="column-reset" @click="resetColumnState">恢复系统默认</el-button>
+          <span class="column-settings-hint">关键字段不可隐藏；可拖拽行或使用上移/下移调整列顺序</span>
+        </div>
+        <div v-if="!filteredSettingsColumns.length" class="column-empty" data-test="column-empty">没有匹配的列</div>
+        <div v-for="group in columnGroups" :key="group.label" class="column-group">
+          <div class="column-group-title">{{ group.label }}（{{ group.columns.length }}）</div>
+          <div v-if="!group.columns.length" class="column-empty">没有匹配的列</div>
+          <div
+            v-for="col in group.columns"
+            :key="col.key"
+            class="column-setting-row"
+            :class="{ 'is-hidden-column': isColumnHidden(col.key), 'is-fixed-column': isColumnFixed(col.key) }"
+            :data-column-key="col.key"
+            draggable="true"
+            @dragstart="onColumnDragStart($event, col.key)"
+            @dragover.prevent
+            @drop="onColumnDrop($event, col.key)"
+          >
+            <el-checkbox
+              :model-value="!isColumnHidden(col.key)"
+              :disabled="isProtectedColumn(col)"
+              :data-test="`column-visible-${col.key}`"
+              @change="(value) => setColumnVisible(col.key, value)"
+            >
+              {{ col.label }}
+            </el-checkbox>
+            <span class="column-key">{{ col.key }}</span>
+            <el-tag v-if="isProtectedColumn(col)" size="small" type="warning">关键</el-tag>
+            <el-tag v-if="isColumnFixed(col.key)" size="small" type="success">左固定</el-tag>
+            <span class="column-width">{{ columnWidthFor(col.key) }}px</span>
+            <span class="column-row-actions">
+              <el-button
+                size="small"
+                link
+                :disabled="isFirstColumn(col.key)"
+                :data-test="`column-up-${col.key}`"
+                @click="moveColumn(col.key, -1)"
+              >上移</el-button>
+              <el-button
+                size="small"
+                link
+                :disabled="isLastColumn(col.key)"
+                :data-test="`column-down-${col.key}`"
+                @click="moveColumn(col.key, 1)"
+              >下移</el-button>
+              <el-button
+                size="small"
+                link
+                :data-test="`column-fixed-${col.key}`"
+                @click="toggleFixed(col.key)"
+              >{{ isColumnFixed(col.key) ? '取消固定' : '固定左列' }}</el-button>
+            </span>
+          </div>
+        </div>
+
+        <el-divider content-position="left">视图</el-divider>
+        <div class="view-save-card">
+          <div class="column-group-title">保存当前视图</div>
+          <div class="view-save-grid">
+            <el-input v-model="viewName" data-test="view-name-input" placeholder="视图名称" maxlength="80" />
+            <el-select v-model="viewScope" data-test="view-scope-select" style="width: 100%">
+              <el-option label="个人视图" value="personal" />
+              <el-option v-if="viewCanManage" label="角色视图（管理员）" value="role" />
+              <el-option v-if="viewCanManage" label="企业公共视图（管理员）" value="common" />
+            </el-select>
+            <el-select
+              v-if="viewScope === 'role'"
+              v-model="viewRoleKey"
+              data-test="view-role-select"
+              placeholder="选择目标角色"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="role in roleOptions"
+                :key="role.value || role.role_key"
+                :label="role.label || role.name || role.value || role.role_key"
+                :value="role.value || role.role_key"
+              />
+            </el-select>
+            <el-checkbox v-model="viewAsDefault" data-test="view-default-check">设为默认视图</el-checkbox>
+            <el-button
+              type="primary"
+              data-test="view-save"
+              :loading="viewBusy"
+              :disabled="viewBusy"
+              @click="submitViewSave"
+            >保存当前视图</el-button>
+          </div>
+        </div>
+        <div class="view-list" data-test="view-list">
+          <div v-if="!views.length" class="column-empty">暂无已保存视图</div>
+          <div
+            v-for="view in views"
+            :key="view.id"
+            class="view-row"
+            :class="{ 'is-active-view': String(activeViewId) === String(view.id) }"
+            :data-test="`view-row-${view.id}`"
+          >
+            <div class="view-row-main">
+              <el-button link type="primary" :data-test="`view-apply-${view.id}`" @click="applyView(view)">
+                {{ view.name }}
+              </el-button>
+              <el-tag
+                size="small"
+                :type="view.scope === 'personal' ? 'info' : view.scope === 'role' ? 'warning' : 'success'"
+              >{{ view.scope_label || view.scope }}</el-tag>
+              <el-tag v-if="view.role_key" size="small">{{ view.role_key }}</el-tag>
+              <el-tag v-if="view.is_default" size="small" type="danger">默认</el-tag>
+              <span v-if="String(activeViewId) === String(view.id)" class="view-current">当前</span>
+            </div>
+            <div class="view-row-actions">
+              <el-button
+                v-if="view.can_set_default"
+                size="small"
+                link
+                :data-test="`view-default-${view.id}`"
+                @click="toggleDefault(view)"
+              >{{ view.is_default ? '取消默认' : '设为默认' }}</el-button>
+              <el-button size="small" link :data-test="`view-duplicate-${view.id}`" @click="duplicateView(view)">复制</el-button>
+              <el-button
+                v-if="view.can_edit"
+                size="small"
+                link
+                :data-test="`view-rename-${view.id}`"
+                @click="renameView(view)"
+              >重命名</el-button>
+              <el-button
+                v-if="view.can_delete"
+                size="small"
+                link
+                type="danger"
+                :data-test="`view-delete-${view.id}`"
+                @click="deleteView(view)"
+              >删除</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -1258,6 +1897,7 @@ defineExpose({
   font: inherit;
   text-align: inherit;
 }
+.spreadsheet-select { padding: 0 4px; }
 .spreadsheet-suggestions {
   position: absolute;
   top: 30px;
@@ -1302,8 +1942,30 @@ defineExpose({
   cursor: col-resize;
 }
 .col-resizer:hover { background: rgba(64, 158, 255, 0.35); }
+.column-settings-body { font-size: 13px; color: #374151; }
+.column-settings-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.column-settings-hint { color: #909399; font-size: 12px; line-height: 1.5; }
+.column-group { margin-bottom: 10px; }
+.column-group-title { font-weight: 600; font-size: 12px; color: #4b5563; margin: 8px 0 4px; }
+.column-setting-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 5px 6px; border: 1px solid #ebeef5; border-radius: 5px; margin-bottom: 5px; background: #fafafa; cursor: grab; }
+.column-setting-row.is-hidden-column { opacity: 0.65; background: #f5f7fa; }
+.column-setting-row.is-fixed-column { border-color: #b3e19d; background: #f0f9eb; }
+.column-key { color: #909399; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.column-width { color: #606266; font-size: 11px; min-width: 44px; text-align: right; margin-left: auto; }
+.column-row-actions { display: inline-flex; align-items: center; gap: 0; }
+.column-row-actions .el-button + .el-button { margin-left: 4px; }
+.column-empty { color: #909399; font-size: 12px; padding: 6px 0; }
+.view-save-card { border: 1px dashed #dcdfe6; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; background: #fafcff; }
+.view-save-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }
+.view-list { display: flex; flex-direction: column; gap: 6px; }
+.view-row { border: 1px solid #ebeef5; border-radius: 6px; padding: 6px 8px; }
+.view-row.is-active-view { border-color: var(--el-color-primary, #409eff); background: #ecf5ff; }
+.view-row-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.view-current { color: var(--el-color-primary, #409eff); font-size: 11px; }
+.view-row-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
 @media (max-width: 700px) {
   .spreadsheet-scroll { max-height: 55vh; }
   .spreadsheet-root { font-size: 12px; }
+  .view-save-grid { grid-template-columns: 1fr; }
 }
 </style>

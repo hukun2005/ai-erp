@@ -38,7 +38,9 @@ function persist() {
 
 function isOpen(name) {
   if (keyword.value.trim()) return true
-  return openGroups.value.has(name)
+  // 当前页面所在分组始终展开：菜单刚由后端刷新/权限刚变更时不会因
+  // localStorage 折叠快照而把当前页藏起来。
+  return openGroups.value.has(name) || name === activeGroup.value
 }
 
 function toggle(name) {
@@ -50,13 +52,13 @@ function toggle(name) {
 }
 
 // 跳到别的分组时自动展开，避免“当前页在菜单里找不到”
-watch(activeGroup, (name) => {
+watch([activeGroup, () => props.groups], ([name]) => {
   if (!name || openGroups.value.has(name)) return
   const next = new Set(openGroups.value)
   next.add(name)
   openGroups.value = next
   persist()
-})
+}, { immediate: true })
 
 const filteredGroups = computed(() => {
   const text = keyword.value.trim().toLowerCase()
@@ -126,6 +128,7 @@ function clearKeyword() {
         <div v-for="item in favoriteItems" :key="`fav-${item.name}`" class="nav-row">
           <router-link
             :to="item.path"
+            :data-page="item.name"
             class="nav-item recent-item"
             :class="{ active: item.path === activePath }"
             :title="item.desc"
@@ -150,6 +153,7 @@ function clearKeyword() {
           v-for="item in recentItems"
           :key="`recent-${item.name}`"
           :to="item.path"
+          :data-page="item.name"
           class="nav-item recent-item"
           :class="{ active: item.path === activePath }"
         >
@@ -174,6 +178,7 @@ function clearKeyword() {
           <div v-for="item in group.items" :key="item.name" class="nav-row">
             <router-link
               :to="item.path"
+              :data-page="item.name"
               class="nav-item"
               :class="{ active: item.path === activePath }"
               :title="collapsed ? `${item.title} · ${item.desc}` : item.desc"

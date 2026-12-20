@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import BusinessFieldPermission, User
+from ..permissions import effective_role_keys
 
 # 敏感字段基线：角色 → 默认可查看的字段集合
 BASELINE_VIEW = {
@@ -44,54 +45,67 @@ MONEY_FIELDS = {
 }
 
 
-def _baseline_allow(role: str, field_key: str) -> bool:
-    if role == "admin":
+def _baseline_allow(user: User, field_key: str) -> bool:
+    roles = effective_role_keys(user) or [user.role]
+    if "admin" in roles:
         return True
     allowed = BASELINE_VIEW.get(field_key)
     if allowed is None:
         return True
-    return role in allowed
+    # 多角色取并集：任一角色命中字段基线即可见；单角色行为不变。
+    return any(role in allowed for role in roles)
 
 
-def _config_row(
+def _config_rows(
     db: Session, user: User, module_key: str, field_key: str
-) -> Optional[BusinessFieldPermission]:
+) -> tuple[Optional[BusinessFieldPermission], list]:
+    """用户级配置行优先；否则返回该用户全部角色（多角色）的字段配置行。
+
+    配置只能收紧：角色级任一行禁止即禁止，用户级行存在时以用户级为准。
+    """
     tenant = getattr(user, "tenant_id", "") or "default"
-    # 用户级优先
-    row = db.scalar(
+    base = (
         select(BusinessFieldPermission)
         .where(BusinessFieldPermission.tenant_id == tenant)
         .where(BusinessFieldPermission.module_key == module_key)
         .where(BusinessFieldPermission.field_key == field_key)
+    )
+    # 用户级优先
+    row = db.scalar(
+        base
         .where(BusinessFieldPermission.subject_type == "user")
         .where(BusinessFieldPermission.subject == user.username)
     )
     if row is not None:
-        return row
-    return db.scalar(
-        select(BusinessFieldPermission)
-        .where(BusinessFieldPermission.tenant_id == tenant)
-        .where(BusinessFieldPermission.module_key == module_key)
-        .where(BusinessFieldPermission.field_key == field_key)
-        .where(BusinessFieldPermission.subject_type == "role")
-        .where(BusinessFieldPermission.subject == user.role)
-    )
+        return row, []
+    role_rows = []
+    for role in effective_role_keys(user) or [user.role]:
+        role_row = db.scalar(
+            base
+            .where(BusinessFieldPermission.subject_type == "role")
+            .where(BusinessFieldPermission.subject == role)
+        )
+        if role_row is not None:
+            role_rows.append(role_row)
+    return None, role_rows
 
 
 def can_view_field(db: Session, user: User, module_key: str, field_key: str) -> bool:
-    if not _baseline_allow(user.role, field_key):
+    if not _baseline_allow(user, field_key):
         return False
-    row = _config_row(db, user, module_key, field_key)
-    if row is not None and not row.can_view:
-        return False
-    return True
+    user_row, role_rows = _config_rows(db, user, module_key, field_key)
+    if user_row is not None:
+        return bool(user_row.can_view)
+    return all(bool(row.can_view) for row in role_rows)
 
 
 def can_export_field(db: Session, user: User, module_key: str, field_key: str) -> bool:
     if not can_view_field(db, user, module_key, field_key):
         return False
-    row = _config_row(db, user, module_key, field_key)
-    return True if row is None else bool(row.can_export)
+    user_row, role_rows = _config_rows(db, user, module_key, field_key)
+    if user_row is not None:
+        return bool(user_row.can_export)
+    return all(bool(row.can_export) for row in role_rows)
 
 
 def mask_value(field_key: str, value):
@@ -121,10 +135,13 @@ ORDER_PRICE_BASELINE = {
 def can_view_order_price(db: Session, user: User, module_key: str) -> bool:
     """单据成交价可见性：先过角色基线，再叠加字段权限配置（配置只能收紧）。"""
     baseline = ORDER_PRICE_BASELINE.get(module_key, set())
-    if user.role not in baseline:
+    roles = effective_role_keys(user) or [user.role]
+    if not any(role in baseline for role in roles):
         return False
-    row = _config_row(db, user, module_key, "unit_price")
-    return True if row is None else bool(row.can_view)
+    user_row, role_rows = _config_rows(db, user, module_key, "unit_price")
+    if user_row is not None:
+        return bool(user_row.can_view)
+    return all(bool(row.can_view) for row in role_rows)
 
 
 def mask_order_prices(db: Session, user: User, module_key: str, payload: dict) -> dict:

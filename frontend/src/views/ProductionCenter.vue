@@ -11,6 +11,7 @@ import ShiftHandover from './production-center/ShiftHandover.vue'
 import BatchTrace from './production-center/BatchTrace.vue'
 import CostProfit from './production-center/CostProfit.vue'
 import KnowledgeCenter from './production-center/KnowledgeCenter.vue'
+import GlobalDocumentImportButton from '../components/GlobalDocumentImportButton.vue'
 import CenterGroupedTabs from '../components/center/CenterGroupedTabs.vue'
 import { CENTER_TAB_CACHE_LIMIT, useCenterTabCache } from '../components/center/useCenterTabCache'
 
@@ -338,7 +339,16 @@ onMounted(async () => {
           销售驱动 → 齐套检查 → AI 排程 → 领料/超领 → 报工入库；所有库存与审批动作都有真实业务凭证
         </p>
       </div>
-      <el-button :loading="busy" @click="loadAll">刷新</el-button>
+      <div class="header-actions">
+        <GlobalDocumentImportButton
+          module="bom"
+          doc-type="bom"
+          center="生产中心"
+          source="production-center"
+          data-doc-center="production"
+        />
+        <el-button :loading="busy" @click="loadAll">刷新</el-button>
+      </div>
     </div>
 
     <div v-if="Object.values(sectionErrors).some(Boolean)" class="section-errors">

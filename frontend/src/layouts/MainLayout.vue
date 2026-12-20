@@ -12,17 +12,27 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../stores/user'
 import { useUiStore } from '../stores/ui'
 import { useTabsStore } from '../stores/tabs'
 import { inboxApi } from '../api'
-import { availableQuickActions, buildNavGroups, recentNavItems, rememberVisit, visibleRoutes } from '../utils/nav'
+import {
+  availableQuickActions,
+  buildNavGroups,
+  buildNavGroupsFromMenu,
+  recentNavItems,
+  rememberVisit,
+  visibleRoutes,
+} from '../utils/nav'
 import CommandPalette from '../components/CommandPalette.vue'
 import AiContextPanel from '../components/AiContextPanel.vue'
 import MobileTabBar from '../components/MobileTabBar.vue'
 import SideNav from '../components/SideNav.vue'
+import GlobalDocumentImportDrawer from '../components/GlobalDocumentImportDrawer.vue'
 import { useBreakpoint } from '../composables/useBreakpoint'
+import { loadDocumentImportStatus, useDocumentImportAccess } from '../composables/useDocumentImportAccess'
+import { openDocumentImport } from '../utils/documentImportContext'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,6 +41,9 @@ const uiStore = useUiStore()
 const tabsStore = useTabsStore()
 
 uiStore.init()
+
+// 全局“智能文档导入”入口：权限集合来自 auth store，业务类型可用性来自后端 /document-import/status
+const { canUseGlobalEntry } = useDocumentImportAccess()
 
 const NARROW_BREAKPOINT = 1200
 const COLLAPSED_KEY = 'erp.nav.collapsed'
@@ -70,7 +83,11 @@ const accessibleRoutes = computed(() => {
   if (!allowed.length) return base
   return base.filter((item) => allowed.includes(item.name) || item.meta.legacy)
 })
-const groups = computed(() => buildNavGroups(routes.value))
+// 侧栏分组以 /auth/menus 的后端最终权限结果为权威：分组名/顺序/页面均来自后端，
+// 本地路由表只提供图标/描述/路径；后端菜单为空时回退到本地过滤（守卫会同步）。
+const groups = computed(() =>
+  userStore.menu?.length ? buildNavGroupsFromMenu(userStore.menu, routes.value) : buildNavGroups(routes.value),
+)
 const tabs = computed(() => tabsStore.tabs)
 const recent = computed(() => {
   recentVersion.value
@@ -259,18 +276,42 @@ function refreshCurrent() {
 }
 
 let permTimer = null
+let expiryTimer = null
+
+function scheduleExpiryRefresh() {
+  if (expiryTimer) clearTimeout(expiryTimer)
+  expiryTimer = null
+  const at = userStore.nextExpiryAt ? Date.parse(userStore.nextExpiryAt) : NaN
+  if (!Number.isFinite(at)) return
+  const delay = at - Date.now() + 1000
+  if (delay > 0 && delay < 2147483000) {
+    expiryTimer = setTimeout(refreshPermissions, delay)
+  }
+}
 
 async function refreshPermissions() {
   if (!userStore.token) return
   try {
-    await userStore.refresh()
+    // /auth/menus 返回最终有效权限 + 菜单 + perm_version + 最近到期时间（与路由守卫同源）
+    await userStore.refreshMenu()
+    scheduleExpiryRefresh()
+    // 权限变化后同步刷新文档导入可用类型（allowed 由后端按最终有效权限计算）
+    if (userStore.hasPerm('document:view')) loadDocumentImportStatus(true).catch(() => {})
     // 已打开的无权限页面立即重新检查授权
     if (
       route.name &&
-      accessibleRoutes.value.length &&
+      !route.meta?.public &&
       !accessibleRoutes.value.some((item) => item.name === route.name)
     ) {
-      await router.replace('/dashboard')
+      const target = routes.value[0]
+        ? `/${routes.value[0].path}`
+        : accessibleRoutes.value[0]
+          ? `/${accessibleRoutes.value[0].path}`
+          : ''
+      if (target && target !== route.path) {
+        ElMessage.warning(`当前账号已无权访问「${route.meta?.title || '当前页面'}」`)
+        await router.replace(target)
+      }
     }
   } catch {
     // 网络异常时保留当前界面，下一个周期继续尝试
@@ -285,13 +326,17 @@ function onVisibilityChange() {
   if (!document.hidden) refreshPermissions()
 }
 
+function openDocImportFromHeader() {
+  openDocumentImport({ source: 'global-header', label: '全局入口' })
+}
+
 onMounted(() => {
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('erp-perm-changed', onPermChanged)
   window.addEventListener('focus', onPermChanged)
   document.addEventListener('visibilitychange', onVisibilityChange)
-  if (userStore.token) userStore.refresh().catch(() => {})
+  if (userStore.token) refreshPermissions()
   loadUnread()
   unreadTimer = setInterval(loadUnread, 30000)
   // 权限变更即时生效：定时拉取权限版本，撤销后无需退出重登
@@ -306,6 +351,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   if (unreadTimer) clearInterval(unreadTimer)
   if (permTimer) clearInterval(permTimer)
+  if (expiryTimer) clearTimeout(expiryTimer)
 })
 
 async function handleLogout() {
@@ -396,17 +442,18 @@ async function handleLogout() {
             <kbd>Ctrl K</kbd>
           </button>
 
-          <router-link
-            v-if="canImportDocuments"
-            to="/document-import"
+          <button
+            v-if="canUseGlobalEntry"
+            type="button"
             class="doc-import-btn"
             aria-label="智能文档导入"
-            title="智能文档导入：Word / Excel / CSV 自动识别并导入"
+            title="智能文档导入：上传 Excel / Word / CSV，识别确认后再写入 ERP"
             data-testid="global-doc-import-entry"
+            @click="openDocImportFromHeader"
           >
             <el-icon><DocumentAdd /></el-icon>
             <span class="doc-import-text">智能文档导入</span>
-          </router-link>
+          </button>
 
           <el-dropdown
             v-if="quickActions.length"
@@ -422,6 +469,7 @@ async function handleLogout() {
               title="快捷新建"
               data-testid="topbar-quick-create"
             >
+
               <el-icon><Plus /></el-icon>
               <span>新建</span>
             </button>
@@ -624,6 +672,7 @@ async function handleLogout() {
 
     <CommandPalette />
     <AiContextPanel />
+    <GlobalDocumentImportDrawer />
     <MobileTabBar v-if="isMobile" :inbox-count="unreadCount" />
   </div>
 </template>
@@ -956,6 +1005,7 @@ async function handleLogout() {
 
 .doc-import-btn:focus-visible {
   outline: var(--erp-focus-outline);
+
   outline-offset: 1px;
 }
 
@@ -1231,6 +1281,7 @@ async function handleLogout() {
     border-radius: var(--erp-radius-md);
   }
 
+
   .ai-chip span {
     display: none;
   }
@@ -1238,6 +1289,7 @@ async function handleLogout() {
   .user-chip {
     gap: 0;
     padding: 0 3px;
+
   }
 
   .user-name,

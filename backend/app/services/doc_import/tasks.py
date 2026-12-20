@@ -63,8 +63,13 @@ def create_task(
     content: bytes,
     batch_no: str,
     allow_duplicate: bool = False,
+    target_module: str = "",
 ) -> Tuple[DocumentImportTask, Optional[DocumentImportTask]]:
-    """校验并落盘，返回 (新任务, 命中的历史任务)；历史任务非空且不允许重复时抛出 409。"""
+    """校验并落盘，返回 (新任务, 命中的历史任务)；历史任务非空且不允许重复时抛出 409。
+
+    ``target_module`` 是调用方（全局入口/业务中心上下文）显式预选的业务类型；
+    解析完成后按该类型映射，而不是采用自动识别结果。空值保持原有自动识别行为。
+    """
     file_type = security.detect_type(filename, content)
     sha = security.sha256_hex(content)
     previous = duplicate_task(db, sha, user.username)
@@ -82,6 +87,7 @@ def create_task(
         file_size=len(content),
         file_type=file_type,
         status="UPLOADED",
+        options_json=_dumps({"target_module": target_module}) if target_module else "",
         duplicate_of=previous.id if previous is not None else None,
     )
     db.add(task)
@@ -349,6 +355,25 @@ def process_uploaded_task(db: Session, task: DocumentImportTask) -> List[Documen
     db.flush()
     classification = classifier.classify_document(document)
 
+    # 业务中心/单据入口预选的类型优先：仍完成解析与后续映射/校验，不跳过任何校验步骤。
+    target_module = str(_loads(task.options_json, {}).get("target_module") or "").strip()
+    if target_module and registry.is_supported(target_module):
+        label = registry.MODULE_LABELS.get(target_module, target_module)
+        for item in classification.get("segments") or []:
+            item["module"] = target_module
+            item["module_label"] = label
+            item["source"] = "manual"
+            item["supported"] = True
+            item["reason"] = ""
+        warnings = classification.get("warnings")
+        if not isinstance(warnings, list):
+            warnings = []
+            classification["warnings"] = warnings
+        warnings.append("已按入口上下文预选业务类型「%s」，未采用自动识别结果" % label)
+        document["classification"] = classification
+    else:
+        target_module = ""
+
     pairs = _segment_pairs(document)
     grouped: Dict[str, List[Tuple[dict, dict]]] = {}
     for segment, item in pairs:
@@ -372,7 +397,9 @@ def process_uploaded_task(db: Session, task: DocumentImportTask) -> List[Documen
             [float(item.get("confidence") or 0) for _, item in grouped[module]] or [0.0]
         )
         target.detection_source = (
-            "ai" if any(item.get("source") == "ai" for _, item in grouped[module]) else "rule"
+            "manual"
+            if target_module
+            else "ai" if any(item.get("source") == "ai" for _, item in grouped[module]) else "rule"
         )
         target.source_label = "、".join(
             sorted({str(segment.get("source") or "") for segment, _ in grouped[module]})

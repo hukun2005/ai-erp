@@ -5,6 +5,9 @@ import BomEntryWorkspace from './warehouse/BomEntryWorkspace.vue'
 import { bomApi, productApi, warehouseApi } from '../api'
 import DynamicTableView from '../components/DynamicTableView.vue'
 import StockDetailPanel from '../components/StockDetailPanel.vue'
+import BomTreeExplorer from '../components/bom/BomTreeExplorer.vue'
+import BomImpactPanel from '../components/bom/BomImpactPanel.vue'
+import BomMaterialDrawer from '../components/bom/BomMaterialDrawer.vue'
 
 const loading = ref(false)
 const list = ref([])
@@ -26,7 +29,13 @@ const costResult = ref(null)
 const treeVisible = ref(false)
 const treeData = ref(null)
 const impactVisible = ref(false)
-const impactData = ref(null)
+const impactBomId = ref(null)
+const impactBomNo = ref('')
+const impactBomVersion = ref('')
+const businessTreeVisible = ref(false)
+const businessTreeBomId = ref(null)
+const materialDrawerVisible = ref(false)
+const selectedMaterial = ref(null)
 const versionsVisible = ref(false)
 const versionsData = ref(null)
 const costSource = ref('moving_average')
@@ -302,6 +311,20 @@ async function openTree(row) {
   treeVisible.value = true
 }
 
+function openStockTree(row) {
+  return openTree(row)
+}
+
+function openBusinessTree(row) {
+  businessTreeBomId.value = row.id
+  businessTreeVisible.value = true
+}
+
+function openMaterial(row) {
+  selectedMaterial.value = row
+  materialDrawerVisible.value = true
+}
+
 async function reopenTree() {
   if (!treeBomId.value) return
   treeData.value = await bomApi.stockTree(treeBomId.value, {
@@ -310,8 +333,10 @@ async function reopenTree() {
   })
 }
 
-async function openImpact(row) {
-  impactData.value = await bomApi.impact(row.id)
+function openImpact(row) {
+  impactBomId.value = row.id
+  impactBomNo.value = row.bom_no || ''
+  impactBomVersion.value = row.version || ''
   impactVisible.value = true
 }
 
@@ -379,7 +404,7 @@ onMounted(async () => {
         <p class="page-subtitle">主表 + 子件明细、审核与版本链、成本与变更影响分析；生产订单下达时固化 BOM 快照</p>
       </div>
       <div class="header-btns">
-        <el-button link @click="classicMode = !classicMode">
+        <el-button link data-testid="bom-toggle-classic" @click="classicMode = !classicMode">
           {{ classicMode ? '使用动态视图' : '使用经典视图' }}
         </el-button>
         <el-button v-perm="'bom:manage'" type="primary" @click="openCreate">
@@ -444,8 +469,8 @@ onMounted(async () => {
                 <el-button link type="primary">更多<el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item :command="openTree">树形展开</el-dropdown-item>
-                    <el-dropdown-item :command="openImpact">影响分析</el-dropdown-item>
+                    <el-dropdown-item :command="openBusinessTree" data-testid="bom-action-tree">树形展开</el-dropdown-item>
+                    <el-dropdown-item :command="openImpact" data-testid="bom-action-impact">影响分析</el-dropdown-item>
                     <el-dropdown-item :command="openVersions">版本历史</el-dropdown-item>
                     <el-dropdown-item v-if="row.audit_status === 'approved'" :command="newVersion">生成新版本</el-dropdown-item>
                     <el-dropdown-item :command="copyBom">复制 BOM</el-dropdown-item>
@@ -662,7 +687,7 @@ onMounted(async () => {
               <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
             </el-select>
             <el-button size="small" plain type="primary" @click="openRequirements(current)">需求与缺料</el-button>
-            <el-button size="small" plain @click="openTree(current)">多级库存展开</el-button>
+            <el-button size="small" plain data-testid="bom-stock-tree-open" @click="openStockTree(current)">多级库存展开</el-button>
           </div>
         </div>
         <div v-if="stockData" v-loading="stockLoading" class="stock-kpis">
@@ -895,32 +920,24 @@ onMounted(async () => {
       </div>
     </el-dialog>
 
-    <el-dialog v-model="impactVisible" title="BOM 变更影响分析" width="820px">
-      <div v-if="impactData">
-        <el-alert v-for="warning in impactData.warnings" :key="warning" :title="warning" type="warning" :closable="false" style="margin-bottom: 8px" />
-        <p>
-          上层 BOM 引用：<strong>{{ impactData.parent_count }}</strong> 个 ·
-          关联生产订单：<strong>{{ impactData.order_count }}</strong> 张
-          （在用 {{ impactData.orders_in_progress }} 张，已领料 {{ impactData.orders_issued }} 张，未领料 {{ impactData.orders_not_issued }} 张）
-        </p>
-        <el-table :data="impactData.production_orders" size="small" max-height="220">
-          <el-table-column prop="order_no" label="生产订单" width="150" />
-          <el-table-column prop="status" label="状态" width="100" />
-          <el-table-column prop="bom_version" label="快照版本" width="100" />
-          <el-table-column prop="quantity" label="数量" width="80" align="right" />
-          <el-table-column prop="issued_qty" label="已领料" width="90" align="right" />
-        </el-table>
-        <el-table :data="impactData.materials" size="small" style="margin-top: 12px" max-height="220">
-          <el-table-column prop="product_name" label="子件" min-width="150" />
-          <el-table-column prop="quantity" label="单套用量" width="100" align="right" />
-          <el-table-column prop="stock_qty" label="当前库存" width="100" align="right" />
-          <el-table-column prop="open_purchase_qty" label="未完成采购" width="110" align="right" />
-        </el-table>
-        <p v-if="impactData.parents.length" class="detail-remark">
-          上层结构：{{ impactData.parents.map((p) => `${p.bom_no} ${p.product_name}`).join('、') }}
-        </p>
-      </div>
+    <el-dialog v-model="businessTreeVisible" title="多级 BOM 树形展开" width="1280px" top="3vh" destroy-on-close>
+      <BomTreeExplorer
+        v-if="businessTreeVisible && businessTreeBomId"
+        :bom-id="businessTreeBomId"
+        @select-product="openMaterial"
+      />
     </el-dialog>
+
+    <el-dialog v-model="impactVisible" title="BOM 变更影响分析" width="1280px" top="3vh" destroy-on-close>
+      <BomImpactPanel
+        v-if="impactVisible && impactBomId"
+        :bom-id="impactBomId"
+        :bom-no="impactBomNo"
+        :bom-version="impactBomVersion"
+      />
+    </el-dialog>
+
+    <BomMaterialDrawer v-model="materialDrawerVisible" :product="selectedMaterial" />
 
     <el-dialog v-model="versionsVisible" title="BOM 版本历史" width="720px">
       <div v-if="versionsData">

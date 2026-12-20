@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import BusinessTagAssignment, BusinessTagDefinition, User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from .field_registry import service as field_service
 
 COLORS = {
@@ -319,8 +319,8 @@ def list_tags(db: Session, user: User, module_key: str = "") -> List[dict]:
 
 
 def create_custom_tag(db: Session, user: User, payload: dict) -> dict:
-    if not has_permission(user.role, "view:config:manage") and not has_permission(
-        user.role, "user:manage"
+    if not user_has_permission(user, "view:config:manage") and not user_has_permission(
+        user, "user:manage"
     ):
         raise PermissionError("创建企业标准标签需要授权（view:config:manage）")
     module_key = str(payload.get("module_key") or "")
@@ -374,7 +374,7 @@ def update_custom_tag(db: Session, user: User, tag_id: int, payload: dict) -> di
         raise LookupError("标签不存在")
     if row.kind == "system":
         raise PermissionError("系统标准标签由规则计算，不能修改")
-    if row.created_by != user.username and not has_permission(user.role, "user:manage"):
+    if row.created_by != user.username and not user_has_permission(user, "user:manage"):
         raise PermissionError("只能修改自己创建的标签")
     for name in ("name", "color", "description"):
         if name in payload and payload[name] is not None:
@@ -393,7 +393,7 @@ def delete_custom_tag(db: Session, user: User, tag_id: int) -> bool:
         return False
     if row.kind == "system":
         raise PermissionError("系统标准标签不能删除")
-    if row.created_by != user.username and not has_permission(user.role, "user:manage"):
+    if row.created_by != user.username and not user_has_permission(user, "user:manage"):
         raise PermissionError("只能删除自己创建的标签")
     row.enabled = False
     db.commit()

@@ -225,6 +225,9 @@ app.include_router(template_bridge.router)
 app.include_router(settings_router.router)
 app.include_router(setup_center.router)
 app.include_router(backup.router)
+from .routers import bom_custom
+
+app.include_router(bom_custom.router)
 
 
 @app.get("/api/health", tags=["系统"])

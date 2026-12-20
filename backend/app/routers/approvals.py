@@ -11,7 +11,7 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..services import approval_flow, approval_sla, approval_snapshot, approvals
 
 router = APIRouter(prefix="/api/approvals", tags=["订单审批"])
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/approvals", tags=["订单审批"])
 def _can_approve(user: User, order_type: str) -> bool:
     """按单据类型取默认审批权限；规则里也可覆盖成自定义权限。"""
     perm = approval_flow.DEFAULT_PERMISSIONS.get(order_type, "")
-    return bool(perm) and has_permission(user.role, perm)
+    return bool(perm) and user_has_permission(user, perm)
 
 
 @router.get("/pending", summary="待审批单据列表")

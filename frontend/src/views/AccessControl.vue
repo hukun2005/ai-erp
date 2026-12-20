@@ -22,6 +22,8 @@ const selectedUserId = ref(null)
 const access = ref(null)
 const selectedRoles = ref([])
 const grants = ref([])
+const preview = ref(null)
+const previewLoading = ref(false)
 const profile = reactive({ department: '', position: '' })
 const savingUser = ref(false)
 const scopeRules = ref([])
@@ -50,6 +52,7 @@ async function loadUsers() {
 async function selectUser(id) {
   selectedUserId.value = id
   loading.value = true
+  preview.value = null
   try {
     access.value = await accessApi.userAccess(id)
     selectedRoles.value = (access.value.role_keys || []).filter((key) => key !== access.value.primary_role)
@@ -67,10 +70,41 @@ async function selectUser(id) {
     } catch {
       scopeRules.value = []
     }
+    await loadPreview(id)
   } finally {
     loading.value = false
   }
 }
+
+/** 管理员只读预览：调用 admin-only preview 接口，仅展示该账号的最终有效菜单/动作 */
+async function loadPreview(id = selectedUserId.value) {
+  if (!id) return
+  previewLoading.value = true
+  try {
+    preview.value = await accessApi.previewUser(id)
+  } catch {
+    preview.value = null
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+// 后端 pages[].allowed_actions 已按最终有效权限过滤；与 menu 分组按页面名合并展示
+const previewGroups = computed(() => {
+  if (!preview.value) return []
+  const allowedByPage = new Map(
+    (preview.value.pages || []).map((page) => [page.name, page.allowed_actions || []]),
+  )
+  return (preview.value.menu || [])
+    .map((group) => ({
+      name: group.name,
+      pages: (group.pages || []).map((page) => ({
+        ...page,
+        allowedActions: allowedByPage.get(page.name) || [],
+      })),
+    }))
+    .filter((group) => group.pages.length)
+})
 
 async function saveProfile() {
   await userApi.update(selectedUserId.value, {
@@ -444,6 +478,58 @@ onMounted(async () => {
                   {{ perm === '*' ? '全部权限' : `${permissionLabels[perm] || perm}（${perm}）` }}
                 </el-tag>
               </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <strong>菜单与动作预览（只读）</strong>
+                <el-button size="small" :loading="previewLoading" @click="loadPreview()">刷新预览</el-button>
+              </div>
+              <p class="muted">
+                以该账号最终有效权限实时计算：多角色并集 + 用户级授权/回收（deny 优先）+ 有效期；
+                仅供管理员核对，不切换当前登录身份，也不绕过任何真实接口校验。
+              </p>
+              <template v-if="preview">
+                <div class="scope-line">
+                  <span class="muted">
+                    最终数据范围：{{ preview.data_scope === 'all' ? '全企业' : '仅本人/受限' }} ·
+                    {{ preview.group_count }} 个分组 / {{ preview.page_count }} 个页面
+                  </span>
+                  <span v-if="preview.denied_permissions?.length" class="muted">
+                    · 已回收：{{ preview.denied_permissions.join('、') }}
+                  </span>
+                  <span v-if="preview.next_expiry" class="muted">· 最近授权到期：{{ formatTime(preview.next_expiry) }}</span>
+                </div>
+                <div
+                  v-for="group in previewGroups"
+                  :key="`preview-${group.name}`"
+                  style="margin-top: 10px"
+                >
+                  <strong>{{ group.name }}</strong>
+                  <div
+                    v-for="page in group.pages"
+                    :key="`preview-page-${page.name}`"
+                    class="scope-line"
+                    style="margin: 4px 0 0 8px"
+                  >
+                    <span>{{ page.title }}</span>
+                    <span v-if="!page.allowedActions.length" class="muted">仅查看</span>
+                    <el-tag
+                      v-for="action in page.allowedActions"
+                      :key="`preview-action-${page.name}-${action.permission}`"
+                      size="small"
+                      effect="plain"
+                    >
+                      {{ action.label }}（{{ action.permission }}）
+                    </el-tag>
+                  </div>
+                </div>
+                <el-empty
+                  v-if="!previewGroups.length"
+                  description="该账号当前没有任何可访问菜单"
+                  :image-size="50"
+                />
+              </template>
             </div>
           </div>
           <el-empty v-else description="请选择左侧账号" />

@@ -14,7 +14,7 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import DocumentTemplate, PrintJob, User
-from ..permissions import has_permission
+from ..permissions import user_has_permission
 from ..schemas import PrintBatchIn
 from ..services import pdf_render, print_data
 
@@ -59,7 +59,7 @@ def _ensure_perm(user: User, doc_type: str) -> None:
     if doc_type not in DOC_PERMISSIONS:
         raise HTTPException(status_code=400, detail=f"不支持的打印单据类型：{doc_type}")
     permission = DOC_PERMISSIONS[doc_type]
-    if not has_permission(user.role, permission):
+    if not user_has_permission(user, permission):
         raise HTTPException(status_code=403, detail=f"当前角色无此操作权限（{permission}）")
 
 

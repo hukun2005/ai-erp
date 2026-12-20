@@ -63,6 +63,25 @@ async function shot(page, name, options = {}) {
   await page.screenshot({ path: resolve(QA_DIR, name), ...options })
 }
 
+async function openGlobalDocDrawer(page) {
+  const existing = page.locator('.global-doc-import-drawer')
+  if (!(await existing.isVisible().catch(() => false))) {
+    await page.getByTestId('global-doc-import-entry').click()
+  }
+  const drawer = page.locator('.global-doc-import-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer.locator('.page-title')).toContainText('智能文档导入')
+  return drawer
+}
+
+async function closeGlobalDocDrawer(page) {
+  const drawer = page.locator('.global-doc-import-drawer')
+  if (await drawer.isVisible().catch(() => false)) {
+    await drawer.getByTestId('global-doc-import-close').click()
+    await expect(drawer).toBeHidden()
+  }
+}
+
 async function waitForToastsGone(page) {
   // 登录后的欢迎提示位于顶栏中间，等待其消失，避免偶发遮挡中栏入口。
   await expect(page.locator('.el-message')).toHaveCount(0, { timeout: 8_000 })
@@ -250,7 +269,7 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
       const topbar = page.getByTestId('topbar')
       await expect(topbar.getByRole('button', { name: /(收起|展开)侧栏/ })).toBeVisible()
       await expect(topbar.getByRole('button', { name: '全局搜索（Ctrl+K）' })).toBeVisible()
-      await expect(topbar.getByRole('link', { name: '智能文档导入' })).toBeVisible()
+      await expect(topbar.getByRole('button', { name: '智能文档导入' })).toBeVisible()
       await expect(topbar.getByRole('button', { name: '快捷新建' })).toBeVisible()
       await expect(topbar.getByRole('link', { name: /^消息中心/ })).toBeVisible()
       await expect(topbar.getByTestId('topbar-ai')).toBeVisible()
@@ -303,17 +322,10 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
       await shot(page, `uiux3-shell-topbar-${width.key}-light.png`)
     }
 
-    // 1280 下点击智能文档导入，走现有路由到达真实导入页面
-    await page.getByTestId('global-doc-import-entry').click()
-    await expect(page).toHaveURL(/ai-hub\?.*tab=document-import/, { timeout: 20_000 })
-    await expect(page.getByRole('heading', { name: '智能文档导入', exact: true })).toBeVisible({
-      timeout: 30_000,
-    })
-    await expect(
-      page.locator('.center-tabs > .el-tabs__header .el-tabs__item.is-active'),
-    ).toHaveText('智能文档导入')
-    await expect(page.locator('.crumb-current')).toContainText('AI 智能中心')
+    // 与 PR99 合并后：全局入口直接打开统一智能文档导入抽屉（复用现有真实流程）
+    await openGlobalDocDrawer(page)
     await shot(page, 'uiux3-shell-doc-import-from-topbar-1280.png')
+    await closeGlobalDocDrawer(page)
 
     // 快捷新建菜单仍可用（保留原功能）
     await page.getByTestId('topbar-quick-create').click()
@@ -322,16 +334,16 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
     expect(quickLabels.join(' ')).toContain('新建销售订单')
     await page.keyboard.press('Escape')
 
-    // 已在 AI 智能中心内（切到「AI 助手」）时，顶栏「智能文档导入」仍应切到导入标签页
+    // 已在 AI 智能中心内（切到「AI 助手」）时，顶栏全局导入抽屉仍可打开且不丢失当前页签
+    await page.goto('/#/ai-hub?tab=assistant')
+    await expect(page).toHaveURL(/ai-hub\?.*tab=assistant/, { timeout: 15_000 })
+    await expect(page.locator('.center-tabs .el-tabs__item.is-active')).toHaveText('AI 助手')
     await page.locator('.center-tabs .el-tabs__item').filter({ hasText: 'AI 助手' }).click()
     await expect(page).toHaveURL(/ai-hub\?.*tab=assistant/, { timeout: 15_000 })
     await expect(page.locator('.center-tabs .el-tabs__item.is-active')).toHaveText('AI 助手')
-    await page.getByTestId('global-doc-import-entry').click()
-    await expect(page).toHaveURL(/ai-hub\?.*tab=document-import/, { timeout: 20_000 })
-    await expect(page.getByRole('heading', { name: '智能文档导入', exact: true })).toBeVisible({
-      timeout: 30_000,
-    })
-    await expect(page.locator('.center-tabs .el-tabs__item.is-active')).toHaveText('智能文档导入')
+    await openGlobalDocDrawer(page)
+    await closeGlobalDocDrawer(page)
+    await expect(page.locator('.center-tabs .el-tabs__item.is-active')).toHaveText('AI 助手')
   })
 
   test('显示设置可切换主题与密度，深色浮层与 Element Plus 映射可读', async ({ page }) => {
@@ -752,18 +764,14 @@ test.describe('UI/UX 3.0 外壳与设计规范', () => {
       timeout: 30_000,
     })
 
-    // 回到看板后点击智能文档导入图标，验证手机端入口仍可直达真实导入页面
+    // 回到看板后点击智能文档导入图标，验证手机端入口仍可打开统一导入抽屉
     await page.goto('/#/dashboard')
     await expect(page).toHaveURL(/\/dashboard(\?|$)/, { timeout: 15_000 })
     await expect(page.getByRole('heading', { name: '经营看板', exact: false }).first()).toBeVisible({
       timeout: 30_000,
     })
     await expect(page.locator('.crumb-current')).toHaveText('经营看板')
-    await page.getByTestId('global-doc-import-entry').click()
-    await expect(page).toHaveURL(/ai-hub\?.*tab=document-import/, { timeout: 20_000 })
-    await expect(page.getByRole('heading', { name: '智能文档导入', exact: true })).toBeVisible({
-      timeout: 30_000,
-    })
+    await openGlobalDocDrawer(page)
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
       .toBeLessThanOrEqual(1)
