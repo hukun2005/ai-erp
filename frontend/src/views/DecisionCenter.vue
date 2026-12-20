@@ -29,6 +29,11 @@ const decisions = ref([])
 const effectiveness = ref(null)
 const customRange = ref([])
 const overviewLoaded = ref(false)
+// 信息密度：长列表默认只露出最需要关注的前几条，其余由用户主动展开（数据仍完整保留在页面内）。
+const ANOMALY_PREVIEW = 3
+const DECISION_PREVIEW = 3
+const anomalyShowAll = ref(false)
+const decisionShowAll = ref(false)
 const sectionLoading = reactive({
   overview: false,
   report: false,
@@ -126,6 +131,16 @@ const kpis = computed(() => [
 ])
 
 const anomalySummary = computed(() => overview.value.anomaly_summary || {})
+const anomalies = computed(() => overview.value.anomalies || [])
+const visibleAnomalies = computed(() =>
+  anomalyShowAll.value ? anomalies.value : anomalies.value.slice(0, ANOMALY_PREVIEW),
+)
+const hiddenAnomalyCount = computed(() => Math.max(anomalies.value.length - ANOMALY_PREVIEW, 0))
+const visibleDecisions = computed(() =>
+  decisionShowAll.value ? decisions.value : decisions.value.slice(0, DECISION_PREVIEW),
+)
+const hiddenDecisionCount = computed(() => Math.max(decisions.value.length - DECISION_PREVIEW, 0))
+const rangeLabel = computed(() => rangeOptions.find((item) => item.value === range.value)?.label || range.value)
 const levelTag = { high: 'danger', medium: 'warning', low: 'info' }
 const levelText = { high: '高风险', medium: '中风险', low: '提示' }
 
@@ -363,24 +378,34 @@ onMounted(loadOverview)
       </el-alert>
     </template>
 
-    <div class="kpis">
-      <MetricCard
-        v-for="item in kpis"
-        :key="item.key"
-        :label="item.label"
-        :value="item.value"
-        :hint="item.hint"
-        :tone="item.tone"
-        :loading="sectionLoading.overview"
-        :unavailable="item.unavailable"
-        :clickable="Boolean(item.to)"
-        @action="item.to && router.push(item.to)"
-      />
-    </div>
+    <section class="decision-zone" aria-labelledby="decision-kpi-title">
+      <header class="zone-head">
+        <h2 id="decision-kpi-title">核心经营指标</h2>
+        <span class="data-tag data-tag--real">真实单据</span>
+        <span class="zone-note">统计区间：{{ rangeLabel }} · 来自已发生的销售、采购、库存与财务单据，点击指标进入明细</span>
+      </header>
+      <div class="kpis">
+        <MetricCard
+          v-for="item in kpis"
+          :key="item.key"
+          :label="item.label"
+          :value="item.value"
+          :hint="item.hint"
+          :tone="item.tone"
+          :loading="sectionLoading.overview"
+          :unavailable="item.unavailable"
+          :clickable="Boolean(item.to)"
+          @action="item.to && router.push(item.to)"
+        />
+      </div>
+    </section>
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">企业经营健康评分</div>
+        <div class="card-title">
+          企业经营健康评分
+          <span class="data-tag data-tag--real">规则计算 · 真实数据</span>
+        </div>
         <div class="health-head">
           <div class="health-score" :style="{ color: healthColor }">
             {{ health.overall ?? '—' }}
@@ -414,6 +439,7 @@ onMounted(loadOverview)
       <div class="card">
         <div class="card-title">
           今日经营简讯
+          <span class="data-tag data-tag--advice">规则汇总</span>
           <span class="muted">置信度 {{ Math.round((report.confidence || 0) * 100) }}%</span>
         </div>
         <div class="report-sections">
@@ -448,9 +474,11 @@ onMounted(loadOverview)
     <div class="card">
       <div class="card-title">
         经营异常
+        <span class="data-tag data-tag--real">真实单据</span>
         <span class="muted">
           高 {{ anomalySummary.high || 0 }} · 中 {{ anomalySummary.medium || 0 }} · 共 {{ anomalySummary.total || 0 }} 项
         </span>
+        <span class="muted card-title-note">按影响与等级优先展示{{ anomalyShowAll ? '全部' : '前 ' + ANOMALY_PREVIEW + ' 项' }}</span>
       </div>
       <el-empty
         v-if="overviewLoaded && !overview.anomalies?.length"
@@ -460,7 +488,7 @@ onMounted(loadOverview)
       <el-skeleton v-else-if="sectionLoading.overview && !overviewLoaded" :rows="3" animated />
       <div v-else-if="!overviewLoaded" class="muted">经营异常暂不可用，请检查经营概览模块。</div>
       <div v-else class="anomalies">
-        <div v-for="item in overview.anomalies" :key="item.id" class="anomaly">
+        <div v-for="item in visibleAnomalies" :key="item.id" class="anomaly">
           <el-tag :type="levelTag[item.level]" effect="dark" size="small">{{ levelText[item.level] }}</el-tag>
           <div class="anomaly-main">
             <div class="anomaly-title">{{ item.type_label }} · {{ item.object }}</div>
@@ -478,12 +506,25 @@ onMounted(loadOverview)
           </el-button>
           <el-button link type="primary" @click="createDecision(item)">加入决策</el-button>
         </div>
+        <div v-if="hiddenAnomalyCount" class="list-more">
+          <el-button
+            link
+            type="primary"
+            size="small"
+            :aria-expanded="anomalyShowAll ? 'true' : 'false'"
+            data-testid="decision-anomaly-toggle"
+            @click="anomalyShowAll = !anomalyShowAll"
+          >
+            {{ anomalyShowAll ? `收起，只看前 ${ANOMALY_PREVIEW} 项` : `展开其余 ${hiddenAnomalyCount} 项异常` }}
+          </el-button>
+        </div>
       </div>
     </div>
 
-    <div class="card">
+    <div class="card forecast-card" data-zone="forecast">
       <div class="card-title">
         现金流预测
+        <span class="data-tag data-tag--forecast">预测 · 情景模拟</span>
         <span class="muted">{{ cashflow.certainty_note }}</span>
         <div class="cash-tabs">
           <el-button
@@ -498,6 +539,9 @@ onMounted(loadOverview)
           <el-button size="small" @click="saveCashSnapshot">保存预测快照</el-button>
         </div>
       </div>
+      <p class="forecast-note">
+        A 类为当前真实资金余额（各情景一致）；B 类按历史回款/付款天数推算、C 类按近 90 天趋势估算，均为预测值，不当作实际余额，也不能触发付款或入账。
+      </p>
       <div class="certainty-strip">
         <div v-for="key in ['A', 'B', 'C']" :key="key" class="certainty-item">
           <b>{{ certainty[key]?.label || key }}</b>
@@ -577,13 +621,14 @@ onMounted(loadOverview)
     <div class="card">
       <div class="card-title">
         决策执行闭环
+        <span class="data-tag data-tag--real">执行跟踪</span>
         <span class="muted" v-if="effectiveness">
           采纳率 {{ effectiveness.acceptance_rate || 0 }}% · 已复盘 {{ effectiveness.verified || 0 }} 条
         </span>
       </div>
       <el-empty v-if="!decisions.length" description="还没有决策记录，可从异常一键加入" :image-size="80" />
       <div v-else class="decisions">
-        <div v-for="record in decisions" :key="record.id" class="decision">
+        <div v-for="record in visibleDecisions" :key="record.id" class="decision">
           <el-tag size="small" effect="plain">{{ statusText[record.status] || record.status }}</el-tag>
           <div class="decision-main">
             <div class="decision-title">{{ record.title }}</div>
@@ -597,6 +642,18 @@ onMounted(loadOverview)
             <el-button v-if="record.status === 'suggested'" size="small" @click="rejectDecision(record)">驳回</el-button>
             <span v-if="record.accuracy != null" class="muted">准确率 {{ record.accuracy }}%</span>
           </div>
+        </div>
+        <div v-if="hiddenDecisionCount" class="list-more">
+          <el-button
+            link
+            type="primary"
+            size="small"
+            :aria-expanded="decisionShowAll ? 'true' : 'false'"
+            data-testid="decision-record-toggle"
+            @click="decisionShowAll = !decisionShowAll"
+          >
+            {{ decisionShowAll ? `收起，只看前 ${DECISION_PREVIEW} 条` : `展开其余 ${hiddenDecisionCount} 条决策` }}
+          </el-button>
         </div>
       </div>
     </div>
@@ -612,6 +669,79 @@ onMounted(loadOverview)
 .section-error {
   margin-bottom: 12px;
 }
+.decision-zone {
+  min-width: 0;
+}
+.zone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  min-width: 0;
+}
+.zone-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--erp-text-primary, var(--text));
+}
+.zone-note {
+  color: var(--erp-text-tertiary, var(--text-3, #909399));
+  font-size: 12px;
+  line-height: 1.45;
+}
+.data-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.data-tag--real {
+  color: var(--erp-primary, #6366f1);
+  background: var(--erp-primary-soft, #eef2ff);
+}
+.data-tag--advice {
+  color: var(--erp-warning, #b45309);
+  background: var(--erp-warning-soft, #fffbeb);
+}
+.data-tag--forecast {
+  color: var(--erp-info, #0e7490);
+  background: var(--erp-info-soft, #ecfeff);
+}
+.card {
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  background: var(--erp-surface-card, #fff);
+  border: 1px solid var(--erp-border-card, #ebeef5);
+  border-radius: var(--erp-radius-card, 12px);
+  box-shadow: var(--erp-shadow-card, 0 1px 2px rgba(15, 23, 42, 0.06));
+}
+.grid-2 > .card {
+  margin-bottom: 0;
+}
+.card-title-note {
+  margin-left: auto;
+  font-weight: 400;
+}
+.list-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+.forecast-note {
+  margin: 0 0 8px;
+  color: var(--erp-text-tertiary, var(--text-3, #909399));
+  font-size: 12px;
+  line-height: 1.5;
+}
 .muted {
   color: var(--text-3, #909399);
   font-size: 12px;
@@ -619,9 +749,28 @@ onMounted(loadOverview)
 }
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.kpis :deep(.metric-card) {
+  min-height: 68px;
+  padding: 9px 12px;
+  gap: 2px;
+  border-radius: var(--erp-radius-md);
+}
+.kpis :deep(.metric-label) {
+  font-size: 12px;
+}
+.kpis :deep(.metric-value) {
+  font-size: 19px;
+}
+.kpis :deep(.metric-hint) {
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .kpi {
   background: var(--bg-card, #fff);
@@ -646,25 +795,26 @@ onMounted(loadOverview)
 }
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
 }
 .card-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-weight: 600;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .health-head {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 .health-score {
-  font-size: 46px;
+  font-size: 38px;
   font-weight: 700;
   line-height: 1;
 }
@@ -680,8 +830,8 @@ onMounted(loadOverview)
 }
 .dims {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px 12px;
 }
 .dim-top {
   display: flex;
@@ -694,34 +844,36 @@ onMounted(loadOverview)
 }
 .dim-note {
   color: #ef4444;
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.35;
   margin-top: 4px;
 }
 .report-sections {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 .report-top {
   display: flex;
   justify-content: space-between;
-  font-size: 14px;
+  font-size: 13px;
 }
 .report-value {
   font-weight: 600;
 }
 .report-detail {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   color: var(--text-2, #606266);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 .mt8 {
   margin-top: 8px;
 }
 .sub-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  margin: 12px 0 8px;
+  margin: 8px 0 4px;
 }
 .priorities,
 .advice {
@@ -732,9 +884,9 @@ onMounted(loadOverview)
   display: flex;
   gap: 8px;
   align-items: baseline;
-  padding: 6px 0;
+  padding: 4px 0;
   border-bottom: 1px dashed var(--border, #ebeef5);
-  font-size: 13px;
+  font-size: 12px;
 }
 .priority-title {
   font-weight: 500;
@@ -750,8 +902,8 @@ onMounted(loadOverview)
 .anomaly {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 10px 0;
+  gap: 10px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border, #ebeef5);
 }
 .anomaly-main {
@@ -759,15 +911,15 @@ onMounted(loadOverview)
 }
 .anomaly-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13px;
 }
 .anomaly-reason {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-2, #606266);
   margin: 2px 0;
 }
 .anomaly-evidence {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-3, #909399);
 }
 .anomaly-amount {
@@ -777,13 +929,15 @@ onMounted(loadOverview)
 .cash-tabs {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 .cash-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
-  margin-bottom: 12px;
+  gap: 8px 20px;
+  margin-bottom: 10px;
 }
 .cash-summary div {
   display: flex;
@@ -791,22 +945,23 @@ onMounted(loadOverview)
   font-size: 12px;
 }
 .cash-summary b {
-  font-size: 16px;
+  font-size: 15px;
 }
 .certainty-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
 }
 .certainty-item {
   border: 1px solid var(--border, #ebeef5);
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   font-size: 12px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
 }
 .cash-eval {
   margin: 8px 0 4px;
@@ -825,7 +980,7 @@ onMounted(loadOverview)
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  padding: 10px 0;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border, #ebeef5);
 }
 .decision-main {
@@ -833,15 +988,37 @@ onMounted(loadOverview)
 }
 .decision-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13px;
 }
 .decision-suggestion {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-2, #606266);
 }
 .decision-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+}
+@media (max-width: 1080px) {
+  .kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .certainty-strip {
+    grid-template-columns: 1fr;
+  }
+  .card-title-note {
+    margin-left: 0;
+  }
+}
+@media (max-width: 560px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .zone-head h2 {
+    width: 100%;
+  }
 }
 </style>

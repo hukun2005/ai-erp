@@ -7,7 +7,10 @@
  * 再次校验字段、权限、库存和状态机。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElButton, ElIcon } from 'element-plus'
+import { RefreshLeft, RefreshRight } from '@element-plus/icons-vue'
 import { parseClipboardText, serializeClipboardMatrix } from './clipboard'
+import TableToolbar from '../TableToolbar.vue'
 
 const props = defineProps({
   columns: { type: Array, required: true },
@@ -129,6 +132,21 @@ const selectionRect = computed(() => ({
   left: Math.max(0, Math.min(anchor.value.col, active.value.col)),
   right: Math.max(0, Math.max(anchor.value.col, active.value.col)),
 }))
+const selectionSummary = computed(() => {
+  const rect = selectionRect.value
+  const selectedRows = Math.max(0, rect.bottom - rect.top + 1)
+  const selectedCols = Math.max(0, rect.right - rect.left + 1)
+  const cells = selectedRows * selectedCols
+  return {
+    cells,
+    text: `已选 ${cells} 格${selectedRows > 1 || selectedCols > 1 ? `（${selectedRows} 行 × ${selectedCols} 列）` : ''}`,
+  }
+})
+const activeColumnLabel = computed(() => {
+  const column = columns.value[active.value.col]
+  return column?.label || column?.key || '—'
+})
+const findText = ref('')
 
 const clampActive = () => {
   const row = Math.max(0, Math.min(active.value.row, Math.max(0, rowCount.value - 1)))
@@ -271,6 +289,8 @@ const emitValidation = () => {
 // 撤销/重做只记录本地编辑操作；正式保存、提交和过账后的更正必须走后端流程。
 const undoStack = ref([])
 const redoStack = ref([])
+const canUndo = computed(() => props.editable && undoStack.value.length > 0)
+const canRedo = computed(() => props.editable && redoStack.value.length > 0)
 const MAX_HISTORY = 100
 const clearHistory = () => {
   undoStack.value = []
@@ -330,6 +350,64 @@ function redo() {
   undoStack.value.push(changes)
   emit('change', { source: 'redo', changes })
   emit('notice', { type: 'info', message: '已重做本地编辑' })
+}
+
+function handleUndo() {
+  undo()
+  nextTick(() => rootRef.value?.focus())
+}
+function handleRedo() {
+  redo()
+  nextTick(() => rootRef.value?.focus())
+}
+async function handleCopy() {
+  await copySelection()
+  nextTick(() => rootRef.value?.focus())
+}
+
+// 在当前网格的可见列中顺序查找并定位到下一个匹配单元格，不改变行数据与索引。
+function findNextMatch() {
+  const query = findText.value.trim().toLowerCase()
+  if (!query) {
+    emit('notice', { type: 'info', message: '请输入要查找的内容' })
+    return
+  }
+  if (editing.value) commitEdit()
+  const totalRows = props.rows.length
+  const totalCols = columns.value.length
+  if (!totalRows || !totalCols) {
+    emit('notice', { type: 'warning', message: `未找到「${findText.value.trim()}」` })
+    return
+  }
+  const total = totalRows * totalCols
+  const start = active.value.row * totalCols + active.value.col + 1
+  for (let offset = 0; offset < total; offset += 1) {
+    const flat = (start + offset) % total
+    const rowIndex = Math.floor(flat / totalCols)
+    const colIndex = flat % totalCols
+    const column = columns.value[colIndex]
+    const text = String(displayValue(props.rows[rowIndex], column) ?? '').toLowerCase()
+    if (!text.includes(query)) continue
+    active.value = { row: rowIndex, col: colIndex }
+    anchor.value = { row: rowIndex, col: colIndex }
+    ensureRowInVirtualWindow(rowIndex)
+    nextTick(() => {
+      const root = rootRef.value
+      const cell = root
+        ? Array.from(root.querySelectorAll('.spreadsheet-cell')).find(
+          (node) => node.dataset.row === String(rowIndex) && node.dataset.col === column.key,
+        )
+        : null
+      cell?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      root?.focus()
+    })
+    emit('notice', {
+      type: 'success',
+      message: `已定位到第 ${rowIndex + 1} 行 · ${column.label || column.key}`,
+    })
+    return
+  }
+  emit('notice', { type: 'warning', message: `未找到「${findText.value.trim()}」` })
 }
 
 const editing = ref(null)
@@ -852,6 +930,59 @@ defineExpose({
     @keydown="onRootKeydown"
     @paste="onPaste"
   >
+    <TableToolbar
+      v-model="findText"
+      class="spreadsheet-toolbar"
+      test-id="grid-toolbar"
+      variant="embedded"
+      aria-label="电子表格工具栏"
+      searchable
+      search-placeholder="在表格中查找…"
+      search-button-label="查找"
+      @search="findNextMatch"
+      @keydown.stop
+    >
+      <template #filters>
+        <div class="spreadsheet-toolbar__info">
+          <span class="spreadsheet-toolbar__count" data-test="grid-row-count">共 {{ rowCount }} 行</span>
+          <span class="spreadsheet-toolbar__selection" data-test="grid-selection-info">
+            {{ selectionSummary.text }}
+          </span>
+          <span class="spreadsheet-toolbar__cell" data-test="grid-active-cell">
+            当前：第 {{ active.row + 1 }} 行 · {{ activeColumnLabel }}
+          </span>
+        </div>
+      </template>
+      <template #actions>
+        <el-button
+          size="small"
+          :disabled="!editable || !canUndo"
+          data-test="grid-undo"
+          title="撤销上一步本地编辑（Ctrl+Z）"
+          @click="handleUndo"
+        >
+          <el-icon><RefreshLeft /></el-icon>&nbsp;撤销
+        </el-button>
+        <el-button
+          size="small"
+          :disabled="!editable || !canRedo"
+          data-test="grid-redo"
+          title="重做上一步本地编辑（Ctrl+Y）"
+          @click="handleRedo"
+        >
+          <el-icon><RefreshRight /></el-icon>&nbsp;重做
+        </el-button>
+        <el-button
+          size="small"
+          :disabled="!rowCount || !columnCount"
+          data-test="grid-copy"
+          title="复制当前选区（Ctrl+C）"
+          @click="handleCopy"
+        >
+          复制选区
+        </el-button>
+      </template>
+    </TableToolbar>
     <div ref="scrollRef" class="spreadsheet-scroll" :style="{ minHeight }" @scroll="onVirtualScroll">
       <table class="spreadsheet-table" :style="{ width: `${Math.max(totalWidth, 100)}px` }">
         <colgroup>
@@ -979,16 +1110,44 @@ defineExpose({
 .spreadsheet-root {
   position: relative;
   width: 100%;
-  border: 1px solid var(--el-border-color, #dcdfe6);
+  border: 1px solid var(--erp-border-base, var(--el-border-color, #dcdfe6));
   border-radius: 6px;
-  background: var(--el-bg-color, #fff);
+  background: var(--erp-bg-canvas, var(--el-bg-color, #fff));
   outline: none;
   overflow: hidden;
-  color: var(--text-primary, #1f2937);
+  color: var(--erp-text-primary, var(--text-primary, #1f2937));
   font-size: 13px;
 }
 .spreadsheet-root:focus-visible {
-  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.35);
+  box-shadow: var(--erp-focus-ring, 0 0 0 2px rgba(64, 158, 255, 0.35));
+}
+.spreadsheet-toolbar {
+  border-radius: 6px 6px 0 0;
+}
+.spreadsheet-toolbar__info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--erp-text-tertiary, #64748b);
+}
+.spreadsheet-toolbar__count {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--erp-text-secondary, #475569);
+}
+.spreadsheet-toolbar__selection {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--erp-primary, var(--el-color-primary, #2563eb));
+}
+.spreadsheet-toolbar__cell {
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .spreadsheet-scroll {
   width: 100%;
@@ -1007,8 +1166,8 @@ defineExpose({
   height: 32px;
   box-sizing: border-box;
   padding: 0 7px;
-  border-right: 1px solid #e5e7eb;
-  border-bottom: 1px solid #e5e7eb;
+  border-right: 1px solid var(--erp-border-subtle, #e5e7eb);
+  border-bottom: 1px solid var(--erp-border-subtle, #e5e7eb);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -1018,8 +1177,8 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 3;
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--erp-table-header-bg, var(--erp-bg-subtle, #f3f4f6));
+  color: var(--erp-text-secondary, #374151);
   font-weight: 600;
   user-select: none;
 }
@@ -1027,18 +1186,18 @@ defineExpose({
 .spreadsheet-table th.is-left-fixed {
   position: sticky;
   z-index: 2;
-  background: #fff;
-  box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.12);
+  background: var(--erp-bg-canvas, #fff);
+  box-shadow: 2px 0 4px -2px rgba(15, 23, 42, 0.12);
 }
 .spreadsheet-table th.is-left-fixed {
   z-index: 4;
-  background: #f3f4f6;
+  background: var(--erp-table-header-bg, var(--erp-bg-subtle, #f3f4f6));
 }
 .spreadsheet-table tbody tr:nth-child(even) td:not(.is-selected):not(.is-active):not(.is-error):not(.is-warning) {
-  background: #fafafa;
+  background: var(--erp-bg-subtle, #fafafa);
 }
 .spreadsheet-table tbody tr:nth-child(even) td.is-left-fixed:not(.is-selected):not(.is-active) {
-  background: #fafafa;
+  background: var(--erp-bg-subtle, #fafafa);
 }
 .virtual-spacer td {
   padding: 0 !important;
@@ -1051,19 +1210,19 @@ defineExpose({
   position: relative;
 }
 .spreadsheet-cell.is-numeric { text-align: right; }
-.spreadsheet-cell.is-readonly { color: #6b7280; cursor: default; }
+.spreadsheet-cell.is-readonly { color: var(--erp-text-tertiary, #6b7280); cursor: default; }
 .spreadsheet-cell.is-selected {
-  background: rgba(64, 158, 255, 0.10) !important;
-  box-shadow: inset 0 0 0 1px rgba(64, 158, 255, 0.35);
+  background: var(--erp-primary-soft, rgba(64, 158, 255, 0.10)) !important;
+  box-shadow: inset 0 0 0 1px var(--erp-primary-border, rgba(64, 158, 255, 0.35));
 }
 .spreadsheet-cell.is-active {
   z-index: 1;
-  background: #fff !important;
-  box-shadow: inset 0 0 0 2px var(--el-color-primary, #409eff);
+  background: var(--erp-bg-canvas, #fff) !important;
+  box-shadow: inset 0 0 0 2px var(--erp-primary, var(--el-color-primary, #409eff));
 }
-.spreadsheet-cell.is-error { box-shadow: inset 0 0 0 1px #f56c6c; }
-.spreadsheet-cell.is-warning { box-shadow: inset 0 0 0 1px #e6a23c; }
-.spreadsheet-cell.is-info { box-shadow: inset 0 0 0 1px #909399; }
+.spreadsheet-cell.is-error { box-shadow: inset 0 0 0 1px var(--erp-danger, #f56c6c); }
+.spreadsheet-cell.is-warning { box-shadow: inset 0 0 0 1px var(--erp-warning, #e6a23c); }
+.spreadsheet-cell.is-info { box-shadow: inset 0 0 0 1px var(--erp-neutral, #909399); }
 .spreadsheet-cell.is-error::after,
 .spreadsheet-cell.is-warning::after,
 .spreadsheet-cell.is-info::after {
@@ -1076,9 +1235,9 @@ defineExpose({
   border-style: solid;
   border-width: 0 7px 7px 0;
 }
-.spreadsheet-cell.is-error::after { border-color: transparent #f56c6c transparent transparent; }
-.spreadsheet-cell.is-warning::after { border-color: transparent #e6a23c transparent transparent; }
-.spreadsheet-cell.is-info::after { border-color: transparent #909399 transparent transparent; }
+.spreadsheet-cell.is-error::after { border-color: transparent var(--erp-danger, #f56c6c) transparent transparent; }
+.spreadsheet-cell.is-warning::after { border-color: transparent var(--erp-warning, #e6a23c) transparent transparent; }
+.spreadsheet-cell.is-info::after { border-color: transparent var(--erp-neutral, #909399) transparent transparent; }
 .spreadsheet-cell-text {
   display: block;
   overflow: hidden;
@@ -1091,10 +1250,10 @@ defineExpose({
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  border: 2px solid var(--el-color-primary, #409eff);
+  border: 2px solid var(--erp-primary, var(--el-color-primary, #409eff));
   outline: none;
   padding: 0 6px;
-  background: #fff;
+  background: var(--erp-bg-canvas, #fff);
   color: inherit;
   font: inherit;
   text-align: inherit;
@@ -1109,10 +1268,10 @@ defineExpose({
   max-height: 240px;
   overflow: auto;
   padding: 4px;
-  background: #fff;
-  border: 1px solid #d1d5db;
+  background: var(--erp-bg-canvas, #fff);
+  border: 1px solid var(--erp-border-strong, #d1d5db);
   border-radius: 6px;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+  box-shadow: var(--erp-shadow-lg, 0 6px 20px rgba(15, 23, 42, 0.16));
 }
 .spreadsheet-suggestion {
   display: flex;
@@ -1123,16 +1282,16 @@ defineExpose({
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #1f2937;
+  color: var(--erp-text-primary, #1f2937);
   text-align: left;
   cursor: pointer;
   white-space: normal;
 }
 .spreadsheet-suggestion:hover,
-.spreadsheet-suggestion.is-highlighted { background: #ecf5ff; }
-.spreadsheet-suggestion small { margin-top: 2px; color: #6b7280; }
-.spreadsheet-empty { height: 72px; color: #909399; text-align: center !important; }
-.required-star { color: #f56c6c; margin-left: 3px; }
+.spreadsheet-suggestion.is-highlighted { background: var(--erp-primary-soft, #ecf5ff); }
+.spreadsheet-suggestion small { margin-top: 2px; color: var(--erp-text-tertiary, #6b7280); }
+.spreadsheet-empty { height: 72px; color: var(--erp-text-tertiary, #909399); text-align: center !important; }
+.required-star { color: var(--erp-danger, #f56c6c); margin-left: 3px; }
 .col-resizer {
   position: absolute;
   top: 0;

@@ -1,12 +1,19 @@
 /**
- * AI-ERP 设计令牌（Design Tokens）
+ * AI-ERP 设计令牌（Design Tokens）— UI/UX 3.0
  *
  * 全系统唯一的设计变量来源：字体、字号、字重、主色/辅助色、状态色、间距、
- * 圆角、边框、阴影、布局尺寸与表格密度。页面与组件只允许引用这里的变量，
+ * 圆角、边框、阴影、布局尺寸、组件语义与表格密度。页面与组件只允许引用这里的变量，
  * 不允许各自硬编码颜色和圆角，避免同一状态在不同模块出现不同颜色。
  *
  * 主题通过 <html data-theme="light|dark" data-density="compact|standard|loose">
  * 切换；Element Plus 的 --el-* 变量在这里统一映射，组件无需单独换肤。
+ *
+ * 3.0 新增语义层：
+ *   - 间距：page / section / card / panel / form / button / cell 全部有明确区间；
+ *   - 表面：page / card / panel / modal / drawer / popover / topbar 语义色；
+ *   - 交互：hover / active / disabled / focus-ring 与 on-primary / on-danger 前景色；
+ *   - 布局：topbar / sidebar / tabs 与顶栏控件尺寸。
+ * 旧令牌全部保留，存量页面零改动兼容。
  */
 
 :root {
@@ -32,25 +39,40 @@
   --erp-line-height-normal: 1.5;
   --erp-line-height-relaxed: 1.7;
 
+  /* 语义字号（3.0）：页面 / 区块 / 卡片 / 正文 / 辅助说明 */
+  --erp-font-size-page-title: var(--erp-font-size-xl);
+  --erp-font-size-section-title: var(--erp-font-size-lg);
+  --erp-font-size-card-title: var(--erp-font-size-md);
+  --erp-font-size-body: var(--erp-font-size-base);
+  --erp-font-size-caption: var(--erp-font-size-sm);
+
   /* ── 品牌色 ─────────────────────────────────────────── */
   --erp-primary: #2563eb;
   --erp-primary-hover: #1d4ed8;
   --erp-primary-active: #1e40af;
   --erp-primary-soft: #eff6ff;
   --erp-primary-border: #bfdbfe;
+  --erp-primary-ring: rgba(37, 99, 235, 0.22);
+  --erp-on-primary: #ffffff;
   --erp-accent: #7c3aed;
 
   /* ── 状态色（统一语义，不允许模块自定义）──────────────── */
   --erp-success: #15803d;
+  --erp-success-hover: #166534;
   --erp-success-soft: #f0fdf4;
   --erp-success-border: #bbf7d0;
   --erp-warning: #b45309;
+  --erp-warning-hover: #92400e;
   --erp-warning-soft: #fffbeb;
   --erp-warning-border: #fde68a;
   --erp-danger: #b91c1c;
+  --erp-danger-hover: #991b1b;
+  --erp-danger-active: #7f1d1d;
   --erp-danger-soft: #fef2f2;
   --erp-danger-border: #fecaca;
+  --erp-on-danger: #ffffff;
   --erp-info: #0e7490;
+  --erp-info-hover: #155e75;
   --erp-info-soft: #ecfeff;
   --erp-info-border: #a5f3fc;
   --erp-neutral: #475569;
@@ -62,10 +84,14 @@
   --erp-bg-canvas: #ffffff;
   --erp-bg-subtle: #f8fafc;
   --erp-bg-hover: #f1f5f9;
+  --erp-bg-elevated: #ffffff;
+  --erp-bg-input: #ffffff;
   --erp-bg-mask: rgba(15, 23, 42, 0.45);
   --erp-text-primary: #0f172a;
   --erp-text-secondary: #475569;
-  --erp-text-tertiary: #64748b;
+  /* 辅助文字在 bg-body 上需 ≥ 4.5:1（#64748b 仅 4.44，3.0 起加深到 #5b6779） */
+  --erp-text-tertiary: #5b6779;
+  --erp-text-placeholder: #5b6779;
   --erp-text-disabled: #94a3b8;
   --erp-text-inverse: #ffffff;
 
@@ -73,6 +99,34 @@
   --erp-border-strong: #cbd5e1;
   --erp-border-base: #e2e8f0;
   --erp-border-subtle: #eef2f7;
+
+  /* ── 语义表面（page / card / panel / modal / drawer）──── */
+  --erp-surface-page: var(--erp-bg-body);
+  --erp-surface-card: var(--erp-bg-canvas);
+  --erp-surface-panel: var(--erp-bg-canvas);
+  --erp-surface-modal: var(--erp-bg-canvas);
+  --erp-surface-drawer: var(--erp-bg-canvas);
+  --erp-surface-popover: var(--erp-bg-elevated);
+  --erp-surface-topbar: var(--erp-bg-canvas);
+  --erp-surface-sidebar: var(--erp-nav-bg);
+  --erp-surface-table-header: var(--erp-bg-subtle);
+  --erp-surface-input: var(--erp-bg-input);
+  --erp-surface-hover: var(--erp-bg-hover);
+  --erp-surface-active: var(--erp-primary-soft);
+  --erp-surface-selected: var(--erp-primary-soft);
+  --erp-surface-disabled: var(--erp-bg-subtle);
+
+  /* 语义边框 */
+  --erp-border-card: var(--erp-border-base);
+  --erp-border-panel: var(--erp-border-base);
+  --erp-border-modal: var(--erp-border-base);
+  --erp-border-drawer: var(--erp-border-base);
+  --erp-border-popover: var(--erp-border-base);
+  --erp-border-topbar: var(--erp-border-base);
+  --erp-border-table: var(--erp-border-subtle);
+  --erp-border-input: var(--erp-border-base);
+  --erp-border-focus: var(--erp-primary);
+  --erp-border-disabled: var(--erp-border-base);
 
   /* ── 侧边导航 ───────────────────────────────────────── */
   --erp-nav-bg: #0f172a;
@@ -82,6 +136,9 @@
   --erp-nav-text-active: #ffffff;
   --erp-nav-hover: rgba(255, 255, 255, 0.06);
   --erp-nav-active: rgba(37, 99, 235, 0.28);
+  --erp-nav-divider: rgba(255, 255, 255, 0.07);
+  --erp-nav-brand-from: #6366f1;
+  --erp-nav-brand-to: #8b5cf6;
 
   /* ── 圆角 ───────────────────────────────────────────── */
   --erp-radius-xs: 4px;
@@ -90,6 +147,14 @@
   --erp-radius-lg: 12px;
   --erp-radius-xl: 16px;
   --erp-radius-pill: 999px;
+  /* 语义圆角 */
+  --erp-radius-card: var(--erp-radius-lg);
+  --erp-radius-panel: var(--erp-radius-lg);
+  --erp-radius-control: var(--erp-radius-md);
+  --erp-radius-modal: var(--erp-radius-lg);
+  --erp-radius-drawer: var(--erp-radius-lg);
+  --erp-radius-popover: var(--erp-radius-md);
+  --erp-radius-table-action: var(--erp-radius-sm);
 
   /* ── 间距（4px 基数）────────────────────────────────── */
   --erp-space-1: 4px;
@@ -98,44 +163,89 @@
   --erp-space-4: 16px;
   --erp-space-5: 20px;
   --erp-space-6: 24px;
+  --erp-space-7: 28px;
   --erp-space-8: 32px;
   --erp-space-10: 40px;
+
+  /* 语义间距（3.0）：与密度联动，区间见各 density 块 */
+  --erp-page-padding-block: clamp(20px, 1.6vw, 28px);
+  --erp-page-padding-inline: clamp(20px, 1.6vw, 28px);
+  --erp-page-padding: var(--erp-page-padding-block) var(--erp-page-padding-inline);
+  --erp-page-gap: 20px;
+  --erp-section-gap: 24px;
+  --erp-section-gap-sm: 20px;
+  --erp-card-padding: 20px;
+  --erp-card-padding-sm: 16px;
+  --erp-panel-padding: 20px;
+  --erp-form-gap: 16px;
+  --erp-form-row-gap: 16px;
+  --erp-form-item-gap: 12px;
+  --erp-button-gap: 8px;
+  --erp-cell-padding-y: 10px;
+  --erp-cell-padding-x: 12px;
+  --erp-toolbar-gap: 8px;
+  --erp-toolbar-padding: 12px 16px;
+  --erp-modal-padding: 24px;
+  --erp-drawer-padding: 24px;
+  --erp-control-gap: 6px;
+
+  /* 按钮语义（3.0）：高度默认跟随 Element Plus 密度映射 */
+  --erp-btn-height: var(--el-component-size, 32px);
+  --erp-btn-height-sm: var(--el-component-size-small, 28px);
+  --erp-btn-height-lg: var(--el-component-size-large, 38px);
+  --erp-btn-height-table: 26px;
+  --erp-btn-padding-x: 14px;
+  --erp-btn-padding-x-sm: 10px;
+  --erp-btn-radius: var(--erp-radius-md);
+  --erp-btn-font-size: var(--erp-font-size-base);
+  --erp-btn-font-weight: var(--erp-font-weight-medium);
 
   /* ── 阴影与焦点 ─────────────────────────────────────── */
   --erp-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
   --erp-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
   --erp-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
   --erp-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.16);
+  --erp-shadow-card: var(--erp-shadow-xs);
+  --erp-shadow-panel: var(--erp-shadow-sm);
+  --erp-shadow-popover: var(--erp-shadow-md);
+  --erp-shadow-modal: var(--erp-shadow-lg);
+  --erp-shadow-drawer: var(--erp-shadow-lg);
   --erp-focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  --erp-focus-outline: 2px solid var(--erp-primary);
+  --erp-focus-outline-offset: 2px;
+  --erp-transition-fast: 120ms ease;
   --erp-transition: 160ms ease;
+  --erp-transition-slow: 240ms ease;
+
+  /* ── 交互状态 ───────────────────────────────────────── */
+  --erp-state-hover-bg: var(--erp-bg-hover);
+  --erp-state-active-bg: var(--erp-primary-soft);
+  --erp-state-disabled-bg: var(--erp-bg-subtle);
+  --erp-state-disabled-text: var(--erp-text-disabled);
+  --erp-state-disabled-border: var(--erp-border-base);
+  --erp-state-disabled-opacity: 0.6;
 
   /* ── 布局 ───────────────────────────────────────────── */
-  --erp-sidebar-width: 224px;
+  --erp-sidebar-width: 216px;
   --erp-sidebar-width-collapsed: 64px;
   --erp-topbar-height: 56px;
   --erp-tabs-height: 38px;
-  --erp-page-padding: var(--erp-space-5);
+  --erp-layout-max-width: 1680px;
+  --erp-layout-sidebar-width: var(--erp-sidebar-width);
+  --erp-layout-sidebar-width-collapsed: var(--erp-sidebar-width-collapsed);
+  --erp-layout-topbar-height: var(--erp-topbar-height);
+  --erp-layout-tabs-height: var(--erp-tabs-height);
+  --erp-topbar-padding-inline: clamp(12px, 1.3vw, 20px);
+  --erp-topbar-gap: 12px;
+  --erp-topbar-control-size: 34px;
+  --erp-topbar-search-width: 220px;
 
   /* ── 表格密度（compact 默认）────────────────────────── */
   --erp-table-font: var(--erp-font-size-base);
-  --erp-table-cell-py: 6px;
-  --erp-table-cell-px: 10px;
+  --erp-table-cell-py: var(--erp-cell-padding-y);
+  --erp-table-cell-px: var(--erp-cell-padding-x);
   --erp-table-header-bg: var(--erp-bg-subtle);
-  --erp-table-row-height: 36px;
-}
-
-html[data-density='standard'] {
-  --erp-table-font: 13.5px;
-  --erp-table-cell-py: 9px;
-  --erp-table-cell-px: 12px;
-  --erp-table-row-height: 44px;
-}
-
-html[data-density='loose'] {
-  --erp-table-font: var(--erp-font-size-md);
-  --erp-table-cell-py: 12px;
-  --erp-table-cell-px: 14px;
-  --erp-table-row-height: 52px;
+  --erp-table-row-height: 40px;
 }
 
 html[data-theme='dark'] {
@@ -146,17 +256,27 @@ html[data-theme='dark'] {
   --erp-primary-active: #3b82f6;
   --erp-primary-soft: rgba(96, 165, 250, 0.12);
   --erp-primary-border: rgba(96, 165, 250, 0.36);
+  --erp-primary-ring: rgba(96, 165, 250, 0.3);
+  /* 深色主色是亮蓝，主按钮改用深色文字，保证 ≥ 7:1 对比度 */
+  --erp-on-primary: #0b1220;
+  --erp-accent: #a78bfa;
 
   --erp-success: #4ade80;
+  --erp-success-hover: #86efac;
   --erp-success-soft: rgba(74, 222, 128, 0.12);
   --erp-success-border: rgba(74, 222, 128, 0.32);
   --erp-warning: #fbbf24;
+  --erp-warning-hover: #fcd34d;
   --erp-warning-soft: rgba(251, 191, 36, 0.12);
   --erp-warning-border: rgba(251, 191, 36, 0.32);
   --erp-danger: #f87171;
+  --erp-danger-hover: #fca5a5;
+  --erp-danger-active: #ef4444;
   --erp-danger-soft: rgba(248, 113, 113, 0.12);
   --erp-danger-border: rgba(248, 113, 113, 0.32);
+  --erp-on-danger: #240b0b;
   --erp-info: #22d3ee;
+  --erp-info-hover: #67e8f9;
   --erp-info-soft: rgba(34, 211, 238, 0.12);
   --erp-info-border: rgba(34, 211, 238, 0.3);
   --erp-neutral: #94a3b8;
@@ -167,19 +287,32 @@ html[data-theme='dark'] {
   --erp-bg-canvas: #111a2c;
   --erp-bg-subtle: #16213a;
   --erp-bg-hover: #1b2740;
+  /* 浮层（弹窗 / 抽屉 / 下拉 / 气泡）比页面高一级，边界清晰 */
+  --erp-bg-elevated: #172238;
+  --erp-bg-input: #111a2c;
   --erp-bg-mask: rgba(2, 6, 23, 0.65);
   --erp-text-primary: #e2e8f0;
   --erp-text-secondary: #b6c2d4;
   --erp-text-tertiary: #94a3b8;
+  --erp-text-placeholder: #8ea0b8;
   --erp-text-disabled: #64748b;
 
   --erp-border-strong: #334155;
   --erp-border-base: #24324b;
   --erp-border-subtle: #1c2942;
 
+  --erp-surface-modal: var(--erp-bg-elevated);
+  --erp-surface-popover: var(--erp-bg-elevated);
+  --erp-surface-sidebar: var(--erp-nav-bg);
+  --erp-border-modal: var(--erp-border-strong);
+  --erp-border-drawer: var(--erp-border-strong);
+  --erp-border-popover: var(--erp-border-base);
+
   --erp-nav-bg: #080e1a;
   --erp-nav-text: #a9b6c9;
-  --erp-nav-text-muted: #6b7a90;
+  /* 深色侧栏辅助文字在 #080e1a 上 ≥ 4.5:1 */
+  --erp-nav-text-muted: #7d8ca3;
+  --erp-nav-divider: rgba(255, 255, 255, 0.08);
 
   --erp-shadow-sm: 0 1px 3px rgba(2, 6, 23, 0.5);
   --erp-shadow-md: 0 6px 18px rgba(2, 6, 23, 0.5);
@@ -225,6 +358,7 @@ html[data-theme='dark'] {
   --el-color-danger-light-8: #f5d9d9;
   --el-color-danger-light-9: var(--erp-danger-soft);
   --el-color-error: var(--erp-danger);
+  --el-color-error-light-9: var(--erp-danger-soft);
   --el-color-info: var(--erp-neutral);
   --el-color-info-light-3: #7c8798;
   --el-color-info-light-5: #aab3c1;
@@ -235,17 +369,19 @@ html[data-theme='dark'] {
   --el-text-color-primary: var(--erp-text-primary);
   --el-text-color-regular: var(--erp-text-secondary);
   --el-text-color-secondary: var(--erp-text-tertiary);
-  --el-text-color-placeholder: var(--erp-text-disabled);
+  --el-text-color-placeholder: var(--erp-text-placeholder);
   --el-text-color-disabled: var(--erp-text-disabled);
 
   --el-bg-color: var(--erp-bg-canvas);
   --el-bg-color-page: var(--erp-bg-body);
-  --el-bg-color-overlay: var(--erp-bg-canvas);
+  --el-bg-color-overlay: var(--erp-surface-popover);
   --el-fill-color-blank: var(--erp-bg-canvas);
+  --el-fill-color: var(--erp-bg-subtle);
   --el-fill-color-light: var(--erp-bg-subtle);
   --el-fill-color-lighter: var(--erp-bg-subtle);
   --el-fill-color-extra-light: var(--erp-bg-subtle);
   --el-fill-color-dark: var(--erp-bg-hover);
+  --el-fill-color-darker: var(--erp-border-base);
 
   --el-border-color: var(--erp-border-base);
   --el-border-color-light: var(--erp-border-base);
@@ -261,9 +397,104 @@ html[data-theme='dark'] {
   --el-box-shadow-light: var(--erp-shadow-sm);
   --el-box-shadow: var(--erp-shadow-md);
   --el-box-shadow-dark: var(--erp-shadow-lg);
+
+  --el-mask-color: var(--erp-bg-mask);
+  --el-mask-color-extra-light: rgba(15, 23, 42, 0.25);
+  --el-overlay-color-lighter: rgba(15, 23, 42, 0.55);
+  --el-disabled-bg-color: var(--erp-state-disabled-bg);
+  --el-disabled-text-color: var(--erp-state-disabled-text);
+  --el-disabled-border-color: var(--erp-state-disabled-border);
 }
 
+/* 深色模式：Element Plus 的浅色派生色（light-3…light-9）必须逐项改成深底可用值，
+ * 否则 tag/plain 按钮/悬浮态仍是白底浅蓝边，在深色弹窗里刺眼或文字不可读。 */
+html[data-theme='dark'] {
+  --el-color-primary-light-3: #3b82f6;
+  --el-color-primary-light-5: rgba(96, 165, 250, 0.55);
+  --el-color-primary-light-7: rgba(96, 165, 250, 0.42);
+  --el-color-primary-light-8: var(--erp-primary-border);
+  --el-color-primary-light-9: var(--erp-primary-soft);
+  --el-color-primary-dark-2: var(--erp-primary-hover);
+
+  --el-color-success-light-3: #22c55e;
+  --el-color-success-light-5: rgba(74, 222, 128, 0.55);
+  --el-color-success-light-7: rgba(74, 222, 128, 0.4);
+  --el-color-success-light-8: var(--erp-success-border);
+  --el-color-success-light-9: var(--erp-success-soft);
+  --el-color-success-dark-2: var(--erp-success-hover);
+
+  --el-color-warning-light-3: #f59e0b;
+  --el-color-warning-light-5: rgba(251, 191, 36, 0.55);
+  --el-color-warning-light-7: rgba(251, 191, 36, 0.4);
+  --el-color-warning-light-8: var(--erp-warning-border);
+  --el-color-warning-light-9: var(--erp-warning-soft);
+  --el-color-warning-dark-2: var(--erp-warning-hover);
+
+  --el-color-danger-light-3: #ef4444;
+  --el-color-danger-light-5: rgba(248, 113, 113, 0.55);
+  --el-color-danger-light-7: rgba(248, 113, 113, 0.4);
+  --el-color-danger-light-8: var(--erp-danger-border);
+  --el-color-danger-light-9: var(--erp-danger-soft);
+  --el-color-danger-dark-2: var(--erp-danger-hover);
+  --el-color-error: var(--erp-danger);
+  --el-color-error-light-8: var(--erp-danger-border);
+  --el-color-error-light-9: var(--erp-danger-soft);
+
+  --el-color-info-light-3: #94a3b8;
+  --el-color-info-light-5: rgba(148, 163, 184, 0.55);
+  --el-color-info-light-7: rgba(148, 163, 184, 0.4);
+  --el-color-info-light-8: var(--erp-neutral-border);
+  --el-color-info-light-9: var(--erp-neutral-soft);
+
+  --el-bg-color: var(--erp-bg-canvas);
+  --el-bg-color-page: var(--erp-bg-body);
+  --el-bg-color-overlay: var(--erp-bg-elevated);
+  --el-fill-color: var(--erp-bg-subtle);
+  --el-fill-color-blank: var(--erp-bg-canvas);
+  --el-fill-color-light: var(--erp-bg-subtle);
+  --el-fill-color-lighter: var(--erp-bg-subtle);
+  --el-fill-color-extra-light: var(--erp-bg-subtle);
+  --el-fill-color-dark: var(--erp-bg-hover);
+  --el-fill-color-darker: var(--erp-border-base);
+
+  --el-text-color-primary: var(--erp-text-primary);
+  --el-text-color-regular: var(--erp-text-secondary);
+  --el-text-color-secondary: var(--erp-text-tertiary);
+  --el-text-color-placeholder: var(--erp-text-placeholder);
+  --el-text-color-disabled: var(--erp-text-disabled);
+
+  --el-border-color: var(--erp-border-base);
+  --el-border-color-light: var(--erp-border-base);
+  --el-border-color-lighter: var(--erp-border-subtle);
+  --el-border-color-extra-light: var(--erp-border-subtle);
+  --el-border-color-dark: var(--erp-border-strong);
+  --el-border-color-darker: var(--erp-border-strong);
+
+  --el-mask-color: rgba(2, 6, 23, 0.65);
+  --el-mask-color-extra-light: rgba(2, 6, 23, 0.3);
+  --el-overlay-color-lighter: rgba(2, 6, 23, 0.72);
+  --el-disabled-bg-color: var(--erp-bg-subtle);
+  --el-disabled-text-color: var(--erp-text-disabled);
+  --el-disabled-border-color: var(--erp-border-base);
+}
+
+/* ============ 密度联动 ============
+ * 间距/内边距全部落在 3.0 规定区间：
+ * page 20–28 · section 20–24 · card 16–20 · form 12–16 · button 8 · cell 10–14 */
 html[data-density='compact'] {
+  --erp-section-gap: 20px;
+  --erp-section-gap-sm: 20px;
+  --erp-card-padding: 16px;
+  --erp-card-padding-sm: 16px;
+  --erp-panel-padding: 16px;
+  --erp-form-gap: 12px;
+  --erp-form-row-gap: 12px;
+  --erp-form-item-gap: 12px;
+  --erp-cell-padding-y: 10px;
+  --erp-cell-padding-x: 10px;
+  --erp-table-font: var(--erp-font-size-base);
+  --erp-table-row-height: 40px;
+
   --el-component-size: 30px;
   --el-component-size-small: 26px;
   --el-component-size-large: 36px;
@@ -271,23 +502,39 @@ html[data-density='compact'] {
 }
 
 html[data-density='standard'] {
+  --erp-section-gap: 24px;
+  --erp-section-gap-sm: 20px;
+  --erp-card-padding: 20px;
+  --erp-card-padding-sm: 16px;
+  --erp-panel-padding: 20px;
+  --erp-form-gap: 14px;
+  --erp-form-row-gap: 14px;
+  --erp-form-item-gap: 12px;
+  --erp-cell-padding-y: 11px;
+  --erp-cell-padding-x: 12px;
+  --erp-table-font: 13.5px;
+  --erp-table-row-height: 44px;
+
   --el-component-size: 32px;
   --el-component-size-small: 28px;
   --el-component-size-large: 38px;
 }
 
 html[data-density='loose'] {
+  --erp-section-gap: 24px;
+  --erp-section-gap-sm: 20px;
+  --erp-card-padding: 20px;
+  --erp-card-padding-sm: 16px;
+  --erp-panel-padding: 20px;
+  --erp-form-gap: 16px;
+  --erp-form-row-gap: 16px;
+  --erp-form-item-gap: 12px;
+  --erp-cell-padding-y: 12px;
+  --erp-cell-padding-x: 14px;
+  --erp-table-font: var(--erp-font-size-md);
+  --erp-table-row-height: 52px;
+
   --el-component-size: 36px;
   --el-component-size-small: 30px;
   --el-component-size-large: 42px;
-}
-
-/* 深色模式下 Element Plus 的浮层与填充需要单独覆盖，否则弹窗仍是白底 */
-html[data-theme='dark'] {
-  --el-mask-color: rgba(2, 6, 23, 0.65);
-  --el-mask-color-extra-light: rgba(2, 6, 23, 0.3);
-  --el-disabled-bg-color: var(--erp-bg-subtle);
-  --el-disabled-text-color: var(--erp-text-disabled);
-  --el-disabled-border-color: var(--erp-border-base);
-  --el-overlay-color-lighter: rgba(2, 6, 23, 0.72);
 }

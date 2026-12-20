@@ -3,6 +3,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { spreadsheetIoApi } from '../../api'
+import TableToolbar from '../TableToolbar.vue'
 
 const props = defineProps({
   columns: { type: Array, default: () => [] },
@@ -149,8 +150,16 @@ async function exportXlsx() {
 
 <template>
   <span class="spreadsheet-file-io">
-    <el-button size="small" :loading="parsing" :disabled="disabled" data-test="excel-import" @click="openFilePicker">Excel 导入</el-button>
-    <el-button size="small" :loading="exporting" :disabled="disabled" data-test="excel-export" @click="exportXlsx">导出 Excel</el-button>
+    <TableToolbar
+      variant="inline"
+      test-id="spreadsheet-io-toolbar"
+      aria-label="表格导入导出工具栏"
+    >
+      <template #actions>
+        <el-button size="small" :loading="parsing" :disabled="disabled" data-test="excel-import" @click="openFilePicker">Excel 导入</el-button>
+        <el-button size="small" :loading="exporting" :disabled="disabled" data-test="excel-export" @click="exportXlsx">导出 Excel</el-button>
+      </template>
+    </TableToolbar>
     <input ref="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="file-input" data-test="excel-file-input" @change="onFileChange" />
 
     <el-dialog v-model="mappingVisible" title="Excel 导入字段映射" width="760px" append-to-body>
@@ -186,19 +195,21 @@ async function exportXlsx() {
 </template>
 
 <style scoped>
-.spreadsheet-file-io { display: inline-flex; align-items: center; gap: 6px; }
-.spreadsheet-file-io :deep(.el-button + .el-button) { margin-left: 0; }
+.spreadsheet-file-io { display: inline-flex; align-items: center; max-width: 100%; }
 .file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.mapping-meta { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; color: #4b5563; font-size: 13px; }
-.mapping-meta span { color: #6b7280; font-size: 12px; }
+.mapping-meta { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; color: var(--erp-text-secondary, #4b5563); font-size: 13px; }
+.mapping-meta span { color: var(--erp-text-tertiary, #6b7280); font-size: 12px; }
 .mapping-tip { margin-bottom: 10px; }
 .mapping-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; max-height: 260px; overflow: auto; padding: 2px; }
 .mapping-row { display: flex; flex-direction: column; gap: 4px; }
-.mapping-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; }
-.mapping-target code { color: #9ca3af; font-size: 11px; }
-.required { padding: 0 4px; border-radius: 3px; background: #fef0f0; color: #f56c6c; font-size: 10px; }
-.mapping-preview { margin-top: 12px; border: 1px solid #e5e7eb; border-radius: 6px; overflow: auto; padding: 8px 10px; background: #fafafa; }
-.preview-title { color: #6b7280; font-size: 12px; margin-bottom: 6px; }
-.preview-row { display: flex; gap: 14px; flex-wrap: wrap; padding: 3px 0; color: #374151; font-size: 12px; border-top: 1px dashed #e5e7eb; }
+.mapping-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--erp-text-secondary, #374151); }
+.mapping-target code { color: var(--erp-text-tertiary, #9ca3af); font-size: 11px; }
+.required { padding: 0 4px; border-radius: 3px; background: var(--erp-danger-soft, #fef0f0); color: var(--erp-danger, #f56c6c); font-size: 10px; }
+.mapping-preview { margin-top: 12px; border: 1px solid var(--erp-border-base, #e5e7eb); border-radius: 6px; overflow: auto; padding: 8px 10px; background: var(--erp-bg-subtle, #fafafa); }
+.preview-title { color: var(--erp-text-tertiary, #6b7280); font-size: 12px; margin-bottom: 6px; }
+.preview-row { display: flex; gap: 14px; flex-wrap: wrap; padding: 3px 0; color: var(--erp-text-secondary, #374151); font-size: 12px; border-top: 1px dashed var(--erp-border-base, #e5e7eb); }
 .preview-row span { min-width: 50px; }
+@media (max-width: 640px) {
+  .mapping-grid { grid-template-columns: 1fr; }
+}
 </style>

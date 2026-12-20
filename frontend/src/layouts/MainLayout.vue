@@ -1,7 +1,14 @@
 <script setup>
 /**
- * 应用外壳：桌面侧栏 / 窄屏抽屉 + 顶栏（面包屑、全局搜索、快捷新建、AI、用户）。
+ * 应用外壳：桌面侧栏 / 窄屏抽屉 + 顶栏（左：导航与位置；中：高频操作；右：系统工具）。
  * 导航数据统一来自 utils/nav，权限过滤与路由守卫保持同一口径。
+ *
+ * UI/UX 3.0：顶栏分三区并保持全部既有入口 / aria-label：
+ *   左：折叠按钮 + 模块 + 面包屑
+ *   中：全局搜索 + 智能文档导入（现有 /document-import 路由，document:view）+ 快捷新建
+ *   右：消息 + AI 助手 + 快捷主题 + 显示设置（主题/密度）+ 用户菜单
+ * 窄屏（<=1320）搜索缩短为图标、AI/用户收文字；手机（<=768）新建/消息/AI 收入「更多工具」菜单，
+ * 智能文档导入与搜索保留图标入口，始终可找到。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -78,6 +85,14 @@ const currentTitle = computed(() => route.meta.title || currentRoute.value?.meta
 // 快捷新建：从任何页面一步进入开单，权限不足的入口直接不显示
 const quickActions = computed(() => availableQuickActions(userStore.hasPerm))
 
+// 智能文档导入：复用现有 /document-import → ai-hub?tab=document-import 路由与 document:view 权限。
+// 路由守卫以 ai-hub 的后端菜单授权为准；未拿到菜单时与守卫一致地回退到权限判断。
+const canImportDocuments = computed(() => {
+  if (!userStore.hasPerm('document:view')) return false
+  const allowed = userStore.menuPageNames
+  return !allowed.length || allowed.includes('ai-hub')
+})
+
 const navToggleLabel = computed(() => {
   if (isNarrow.value) return drawerOpen.value ? '关闭导航' : '打开导航'
   return collapsed.value ? '展开侧栏' : '收起侧栏'
@@ -88,6 +103,86 @@ const densityOptions = [
   { value: 'standard', label: '标准' },
   { value: 'loose', label: '宽松' },
 ]
+
+const themeOptions = [
+  { value: 'light', label: '浅色模式', icon: 'Sunny' },
+  { value: 'dark', label: '深色模式', icon: 'Moon' },
+]
+
+// 手机端「更多工具」菜单：低频工具与快捷新建统一收纳，入口仍按权限裁剪。
+const toolMenuItems = computed(() => {
+  const items = quickActions.value.map((action, index) => ({
+    key: `quick-${index}`,
+    label: action.label,
+    icon: action.icon,
+    command: { kind: 'quick', action },
+  }))
+  items.push({
+    key: 'inbox',
+    label: unreadCount.value ? `消息中心（${unreadCount.value} 条未读）` : '消息中心',
+    icon: 'Bell',
+    divided: items.length > 0,
+    command: { kind: 'route', to: '/inbox' },
+  })
+  if (userStore.hasPerm('ai:assist')) {
+    items.push({
+      key: 'ai',
+      label: 'AI 助手',
+      icon: 'MagicStick',
+      command: { kind: 'route', to: '/ai' },
+    })
+  }
+  return items
+})
+
+function onToolCommand(command) {
+  if (!command) return
+  if (command.kind === 'quick') goQuick(command.action)
+  else if (command.kind === 'route') router.push(command.to)
+}
+
+// 业务中心页面：内部 ?tab= 由 BusinessCenterTabs 承载，切换 tab 不应重建整页。
+const CENTER_CACHE_ROUTES = new Set([
+  'sales-center',
+  'purchase-center',
+  'partner-center',
+  'inventory-center',
+  'warehouse-center',
+  'bom-center',
+  'production-center',
+  'finance-center',
+  'ai-hub',
+  'system-center',
+])
+
+// 关闭/刷新页签时 tabsStore 以当时的 fullPath 为 key 递增版本；中心页聚合同一 path 下所有版本取最大值，
+// 保证关闭或刷新后重新进入一定拿到新实例（旧缓存 key 不复用）。
+function centerVersion(path) {
+  let version = 0
+  for (const [key, value] of Object.entries(tabsStore.versions)) {
+    if (key === path || key.startsWith(`${path}?`) || key.startsWith(`${path}#`)) {
+      version = Math.max(version, Number(value) || 0)
+    }
+  }
+  return version
+}
+
+/**
+ * KeepAlive key：
+ *   - 普通页面 / 详情页：保持 tabsStore.cacheKey（path + 全部 query + 版本），业务 query 缓存语义不变；
+ *   - 业务中心：path + 除 tab 外的 query/hash + 聚合版本，切换内部 tab 不改变 key。
+ */
+const contentCacheKey = computed(() => {
+  const current = route
+  if (!CENTER_CACHE_ROUTES.has(current.name)) return tabsStore.cacheKey(current)
+  const query = {}
+  for (const [key, value] of Object.entries(current.query)) {
+    // tab 是中心内页签，new 是一次性快捷新建动作；两者都不应销毁业务中心实例。
+    if (!['tab', 'new'].includes(key)) query[key] = value
+  }
+  const base = router.resolve({ path: current.path, query, hash: current.hash }).fullPath
+  return `${base}#${centerVersion(current.path)}`
+})
 
 function toggleNav() {
   if (isNarrow.value) {
@@ -222,7 +317,11 @@ async function handleLogout() {
 
 <template>
   <div class="layout" :class="{ narrow: isNarrow }">
-    <aside v-if="!isNarrow" class="sidebar" :style="{ width: collapsed ? '64px' : '216px' }">
+    <aside
+      v-if="!isNarrow"
+      class="sidebar"
+      :style="{ width: collapsed ? 'var(--erp-sidebar-width-collapsed)' : 'var(--erp-sidebar-width)' }"
+    >
       <div class="brand" :class="{ compact: collapsed }">
         <div class="brand-mark">AI</div>
         <div v-if="!collapsed" class="brand-text">
@@ -257,9 +356,16 @@ async function handleLogout() {
     </template>
 
     <div class="workspace" :class="{ 'with-mobile-tabbar': isMobile }">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button type="button" class="icon-btn" :aria-label="navToggleLabel" :title="navToggleLabel" @click="toggleNav">
+      <header class="topbar" data-testid="topbar">
+        <div class="topbar-left" data-testid="topbar-left">
+          <button
+            type="button"
+            class="icon-btn topbar-nav-toggle"
+            :aria-label="navToggleLabel"
+            :title="navToggleLabel"
+            data-testid="topbar-nav-toggle"
+            @click="toggleNav"
+          >
             <el-icon v-if="isNarrow">
               <Close v-if="drawerOpen" />
               <Operation v-else />
@@ -270,64 +376,52 @@ async function handleLogout() {
             </el-icon>
           </button>
           <nav class="crumbs" aria-label="当前位置">
-            <span class="crumb-group">{{ currentGroupName }}</span>
+            <span class="crumb-group" :title="currentGroupName">{{ currentGroupName }}</span>
             <el-icon class="crumb-sep"><ArrowRight /></el-icon>
-            <span class="crumb-current">{{ currentTitle }}</span>
+            <span class="crumb-current" :title="currentTitle">{{ currentTitle }}</span>
           </nav>
         </div>
 
-        <div class="topbar-right">
+        <div class="topbar-center" role="group" aria-label="高频操作" data-testid="topbar-center">
           <button
             type="button"
-            class="icon-btn"
-            :aria-label="uiStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
-            :title="uiStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
-            @click="uiStore.toggleTheme()"
+            class="search-btn"
+            aria-label="全局搜索（Ctrl+K）"
+            title="全局搜索（Ctrl+K）"
+            data-testid="topbar-search"
+            @click="openPalette"
           >
-            <el-icon>
-              <Sunny v-if="uiStore.isDark" />
-              <Moon v-else />
-            </el-icon>
-          </button>
-
-          <el-dropdown trigger="click" placement="bottom-end">
-            <button type="button" class="icon-btn" aria-label="显示密度" title="显示密度">
-              <el-icon><Setting /></el-icon>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item disabled>表格密度</el-dropdown-item>
-                <el-dropdown-item
-                  v-for="option in densityOptions"
-                  :key="option.value"
-                  @click="uiStore.setDensity(option.value)"
-                >
-                  <el-icon v-if="uiStore.density === option.value"><Check /></el-icon>
-                  <span :class="{ 'density-active': uiStore.density === option.value }">{{ option.label }}</span>
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-
-          <router-link
-            to="/inbox"
-            class="bell-btn"
-            :aria-label="`消息中心（${unreadCount} 条未读）`"
-            :title="`消息中心（${unreadCount} 条未读）`"
-          >
-            <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99">
-              <el-icon><Bell /></el-icon>
-            </el-badge>
-          </router-link>
-
-          <button type="button" class="search-btn" aria-label="全局搜索（Ctrl+K）" @click="openPalette">
             <el-icon><Search /></el-icon>
             <span class="search-text">搜索</span>
             <kbd>Ctrl K</kbd>
           </button>
 
-          <el-dropdown v-if="quickActions.length" trigger="click" placement="bottom-end" @command="goQuick">
-            <button type="button" class="create-btn">
+          <router-link
+            v-if="canImportDocuments"
+            to="/document-import"
+            class="doc-import-btn"
+            aria-label="智能文档导入"
+            title="智能文档导入：Word / Excel / CSV 自动识别并导入"
+            data-testid="global-doc-import-entry"
+          >
+            <el-icon><DocumentAdd /></el-icon>
+            <span class="doc-import-text">智能文档导入</span>
+          </router-link>
+
+          <el-dropdown
+            v-if="quickActions.length"
+            trigger="click"
+            placement="bottom-end"
+            class="quick-create-dropdown"
+            @command="goQuick"
+          >
+            <button
+              type="button"
+              class="create-btn"
+              aria-label="快捷新建"
+              title="快捷新建"
+              data-testid="topbar-quick-create"
+            >
               <el-icon><Plus /></el-icon>
               <span>新建</span>
             </button>
@@ -341,13 +435,129 @@ async function handleLogout() {
             </template>
           </el-dropdown>
 
-          <router-link v-if="userStore.hasPerm('ai:assist')" to="/ai" class="ai-chip">
+          <el-dropdown
+            trigger="click"
+            placement="bottom-end"
+            class="topbar-tools"
+            @command="onToolCommand"
+          >
+            <button
+              type="button"
+              class="icon-btn tools-btn"
+              aria-label="更多工具"
+              title="更多工具"
+              data-testid="topbar-tools"
+            >
+              <el-icon><MoreFilled /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu class="tools-menu">
+                <el-dropdown-item
+                  v-for="item in toolMenuItems"
+                  :key="item.key"
+                  :command="item.command"
+                  :divided="item.divided"
+                >
+                  <el-icon><component :is="item.icon" /></el-icon>
+                  <span>{{ item.label }}</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+
+        <div class="topbar-right" data-testid="topbar-right">
+          <router-link
+            to="/inbox"
+            class="bell-btn"
+            :aria-label="`消息中心（${unreadCount} 条未读）`"
+            :title="`消息中心（${unreadCount} 条未读）`"
+            data-testid="topbar-inbox"
+          >
+            <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99">
+              <el-icon><Bell /></el-icon>
+            </el-badge>
+          </router-link>
+
+          <router-link
+            v-if="userStore.hasPerm('ai:assist')"
+            to="/ai"
+            class="ai-chip"
+            aria-label="AI 助手"
+            title="AI 助手"
+            data-testid="topbar-ai"
+          >
             <el-icon><MagicStick /></el-icon>
             <span>AI 助手</span>
           </router-link>
 
+          <button
+            type="button"
+            class="icon-btn theme-btn"
+            :aria-label="uiStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
+            :title="uiStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
+            data-testid="theme-toggle"
+            @click="uiStore.toggleTheme()"
+          >
+            <el-icon>
+              <Sunny v-if="uiStore.isDark" />
+              <Moon v-else />
+            </el-icon>
+          </button>
+
+          <el-dropdown trigger="click" placement="bottom-end" popper-class="erp-display-popper">
+            <button
+              type="button"
+              class="icon-btn display-btn"
+              aria-label="显示设置"
+              title="显示设置"
+              data-testid="display-settings-trigger"
+            >
+              <el-icon><Setting /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu class="display-menu">
+                <el-dropdown-item disabled class="menu-caption">
+                  <el-icon><Brush /></el-icon>
+                  <span>主题</span>
+                </el-dropdown-item>
+                <el-dropdown-item
+                  v-for="option in themeOptions"
+                  :key="option.value"
+                  :class="{ 'is-selected': uiStore.theme === option.value }"
+                  :data-testid="`theme-option-${option.value}`"
+                  @click="uiStore.setTheme(option.value)"
+                >
+                  <el-icon v-if="uiStore.theme === option.value"><Check /></el-icon>
+                  <el-icon v-else><component :is="option.icon" /></el-icon>
+                  <span>{{ option.label }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item divided disabled class="menu-caption">
+                  <el-icon><Operation /></el-icon>
+                  <span>表格密度</span>
+                </el-dropdown-item>
+                <el-dropdown-item
+                  v-for="option in densityOptions"
+                  :key="option.value"
+                  :class="{ 'is-selected': uiStore.density === option.value }"
+                  :data-testid="`density-option-${option.value}`"
+                  @click="uiStore.setDensity(option.value)"
+                >
+                  <el-icon v-if="uiStore.density === option.value"><Check /></el-icon>
+                  <span :class="{ 'density-active': uiStore.density === option.value }">{{ option.label }}</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
           <el-dropdown trigger="click" placement="bottom-end">
-            <button type="button" class="user-chip">
+            <button
+              type="button"
+              class="user-chip"
+              aria-label="用户菜单"
+              title="用户菜单"
+              data-testid="user-menu-trigger"
+            >
               <el-avatar :size="28">{{ (userStore.displayName || '未').slice(0, 1) }}</el-avatar>
               <span class="user-name">{{ userStore.displayName }}</span>
               <el-icon class="user-caret"><ArrowDown /></el-icon>
@@ -405,7 +615,7 @@ async function handleLogout() {
         <router-view v-slot="{ Component }">
           <transition name="page-fade" mode="out-in">
             <keep-alive :max="10">
-              <component :is="Component" :key="tabsStore.cacheKey(route)" />
+              <component :is="Component" :key="contentCacheKey" />
             </keep-alive>
           </transition>
         </router-view>
@@ -423,7 +633,7 @@ async function handleLogout() {
   display: flex;
   height: 100vh;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--erp-bg-body);
 }
 
 .sidebar {
@@ -440,10 +650,10 @@ async function handleLogout() {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 58px;
-  padding: 0 14px;
+  height: var(--erp-topbar-height);
+  padding: 0 16px;
   flex-shrink: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--erp-nav-divider);
 }
 
 .brand.compact {
@@ -455,7 +665,7 @@ async function handleLogout() {
   width: 30px;
   height: 30px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  background: linear-gradient(135deg, var(--erp-nav-brand-from), var(--erp-nav-brand-to));
   color: #fff;
   font-weight: 700;
   font-size: 13px;
@@ -463,6 +673,7 @@ async function handleLogout() {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
 }
 
 .brand-text strong {
@@ -470,10 +681,11 @@ async function handleLogout() {
   color: #fff;
   font-size: 15px;
   line-height: 1.2;
+  letter-spacing: 0.2px;
 }
 
 .brand-text span {
-  color: #8b95a7;
+  color: var(--erp-nav-text-muted);
   font-size: 10.5px;
 }
 
@@ -481,7 +693,7 @@ async function handleLogout() {
   position: fixed;
   inset: 0;
   z-index: 2100;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--erp-bg-mask);
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.2s ease, visibility 0.2s ease;
@@ -501,7 +713,7 @@ async function handleLogout() {
   flex-direction: column;
   transform: translateX(-100%);
   transition: transform 0.24s ease;
-  box-shadow: 12px 0 32px rgba(15, 23, 42, 0.3);
+  box-shadow: 12px 0 32px rgba(2, 6, 23, 0.35);
 }
 
 .drawer-mask.open .drawer {
@@ -535,48 +747,70 @@ async function handleLogout() {
   height: 100%;
 }
 
+/* ── 顶栏：左（位置）/ 中（高频）/ 右（系统工具）三栏栅格 ───────────── */
 .topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  column-gap: var(--erp-topbar-gap);
   height: var(--erp-topbar-height);
-  padding: 0 18px;
-  background: var(--erp-bg-canvas);
-  border-bottom: 1px solid var(--erp-border-base);
+  min-width: 0;
+  padding: 0 var(--erp-topbar-padding-inline);
+  background: var(--erp-surface-topbar);
+  border-bottom: 1px solid var(--erp-border-topbar);
   flex-shrink: 0;
+  position: relative;
+  z-index: 20;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--erp-space-2);
+  min-width: 0;
+}
+
+.topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--erp-button-gap);
+  min-width: 0;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
   min-width: 0;
 }
 
 .icon-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: var(--erp-topbar-control-size);
+  height: var(--erp-topbar-control-size);
+  flex-shrink: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--erp-radius-md);
   background: transparent;
   color: var(--erp-text-secondary);
   cursor: pointer;
   font-size: 17px;
-  transition: background 0.16s, color 0.16s;
+  transition: background var(--erp-transition), color var(--erp-transition);
 }
 
 .icon-btn:hover {
-  background: var(--bg);
-  color: var(--brand);
+  background: var(--erp-surface-hover);
+  color: var(--erp-primary);
 }
 
 .icon-btn:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: var(--erp-focus-outline);
   outline-offset: 1px;
+  box-shadow: var(--erp-focus-ring);
 }
 
 .crumbs {
@@ -584,65 +818,80 @@ async function handleLogout() {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
   font-size: 12.5px;
-  color: var(--text-muted);
+  color: var(--erp-text-tertiary);
+  white-space: nowrap;
 }
 
 .crumb-group {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .crumb-sep {
   font-size: 10px;
-  color: #cbd5e1;
+  flex-shrink: 0;
+  color: var(--erp-border-strong);
 }
 
 .crumb-current {
-  color: var(--text);
-  font-weight: 600;
+  min-width: 24px;
+  color: var(--erp-text-primary);
+  font-weight: var(--erp-font-weight-semibold);
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
 .bell-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  color: #475569;
+  width: var(--erp-topbar-control-size);
+  height: var(--erp-topbar-control-size);
+  flex-shrink: 0;
+  border-radius: var(--erp-radius-md);
+  color: var(--erp-text-secondary);
   font-size: 18px;
   text-decoration: none;
-  transition: background 0.16s, color 0.16s;
+  transition: background var(--erp-transition), color var(--erp-transition);
 }
 
 .bell-btn:hover {
-  background: var(--bg);
-  color: var(--brand);
+  background: var(--erp-surface-hover);
+  color: var(--erp-primary);
+}
+
+.bell-btn:focus-visible {
+  outline: var(--erp-focus-outline);
+  outline-offset: 1px;
+}
+
+.bell-btn :deep(.el-badge__content) {
+  --el-badge-bg-color: var(--erp-danger);
+  color: var(--erp-on-danger);
+  border-color: var(--erp-surface-topbar);
+  font-weight: var(--erp-font-weight-semibold);
 }
 
 .search-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--erp-bg-canvas);
+  height: var(--erp-topbar-control-size);
+  padding: 0 10px;
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-surface-input);
   color: var(--erp-text-secondary);
+  font-family: inherit;
   font-size: 12.5px;
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color 0.16s, color 0.16s, background 0.16s;
+  transition: border-color var(--erp-transition), color var(--erp-transition),
+    background var(--erp-transition);
 }
 
 .search-btn:hover {
@@ -651,74 +900,161 @@ async function handleLogout() {
   background: var(--erp-primary-soft);
 }
 
+.search-btn:focus-visible {
+  outline: var(--erp-focus-outline);
+  outline-offset: 1px;
+}
+
+.search-btn .el-icon {
+  font-size: 15px;
+}
+
 .search-btn kbd {
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0 4px;
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-xs);
+  padding: 1px 5px;
   font-size: 10.5px;
   font-family: inherit;
+  line-height: 1.4;
   color: var(--erp-text-tertiary);
   background: var(--erp-bg-subtle);
 }
 
+.doc-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--erp-topbar-control-size);
+  padding: 0 11px;
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-surface-card);
+  color: var(--erp-text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: var(--erp-font-weight-medium);
+  white-space: nowrap;
+  text-decoration: none;
+  transition: border-color var(--erp-transition), color var(--erp-transition),
+    background var(--erp-transition);
+}
+
+.doc-import-btn .el-icon {
+  font-size: 15px;
+  color: var(--erp-info);
+}
+
+.doc-import-btn:hover {
+  border-color: var(--erp-primary-border);
+  color: var(--erp-primary);
+  background: var(--erp-primary-soft);
+}
+
+.doc-import-btn:hover .el-icon {
+  color: var(--erp-primary);
+}
+
+.doc-import-btn:focus-visible {
+  outline: var(--erp-focus-outline);
+  outline-offset: 1px;
+}
+
 .create-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 32px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #6366f1, #7c3aed);
-  color: #fff;
+  height: var(--erp-topbar-control-size);
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-primary);
+  color: var(--erp-on-primary);
+  font-family: inherit;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: var(--erp-font-weight-semibold);
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.28);
-  transition: box-shadow 0.16s, transform 0.16s;
+  box-shadow: 0 1px 2px var(--erp-primary-ring);
+  transition: background var(--erp-transition), box-shadow var(--erp-transition);
 }
 
 .create-btn:hover {
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.36);
-  transform: translateY(-1px);
+  background: var(--erp-primary-hover);
+  box-shadow: 0 4px 12px var(--erp-primary-ring);
+}
+
+.create-btn:active {
+  background: var(--erp-primary-active);
+}
+
+.create-btn:focus-visible {
+  outline: var(--erp-focus-outline);
+  outline-offset: 1px;
+}
+
+/* 「更多工具」仅手机端出现；桌面端由中栏的独立高频入口承担 */
+.topbar-tools {
+  display: none;
 }
 
 .ai-chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 32px;
+  height: var(--erp-topbar-control-size);
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--erp-radius-pill);
   background: var(--erp-primary-soft);
   color: var(--erp-primary);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: var(--erp-font-weight-medium);
+  white-space: nowrap;
   text-decoration: none;
-  transition: background 0.16s;
+  transition: background var(--erp-transition), color var(--erp-transition);
 }
 
 .ai-chip:hover {
   background: var(--erp-primary-border);
+  color: var(--erp-primary-hover);
+}
+
+.ai-chip:focus-visible {
+  outline: var(--erp-focus-outline);
+  outline-offset: 1px;
 }
 
 .user-chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
+  height: var(--erp-topbar-control-size);
   padding: 0 8px 0 3px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--erp-radius-md);
   background: transparent;
   color: var(--erp-text-primary);
+  font-family: inherit;
   font-size: 12.5px;
   cursor: pointer;
-  transition: background 0.16s;
+  transition: background var(--erp-transition);
 }
 
 .user-chip:hover {
-  background: var(--bg);
+  background: var(--erp-surface-hover);
+}
+
+.user-chip:focus-visible {
+  outline: var(--erp-focus-outline);
+  outline-offset: 1px;
+}
+
+.user-chip :deep(.el-avatar) {
+  --el-avatar-bg-color: var(--erp-primary-soft);
+  --el-avatar-text-color: var(--erp-primary);
+  border: 1px solid var(--erp-primary-border);
+  font-size: 12px;
+  font-weight: var(--erp-font-weight-semibold);
+  flex-shrink: 0;
 }
 
 .user-name {
@@ -730,13 +1066,14 @@ async function handleLogout() {
 
 .user-caret {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--erp-text-tertiary);
 }
 
 .content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--erp-bg-body);
 }
 
@@ -747,7 +1084,7 @@ async function handleLogout() {
   gap: 6px;
   height: var(--erp-tabs-height);
   padding: 0 12px;
-  background: var(--erp-bg-canvas);
+  background: var(--erp-surface-topbar);
   border-bottom: 1px solid var(--erp-border-base);
   flex-shrink: 0;
 }
@@ -835,6 +1172,31 @@ async function handleLogout() {
   color: var(--erp-primary);
 }
 
+.display-menu :deep(.menu-caption) {
+  min-height: 22px;
+  height: 22px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--erp-font-size-xs);
+  letter-spacing: 0.4px;
+  color: var(--erp-text-tertiary);
+  opacity: 1;
+}
+
+.display-menu :deep(.el-dropdown-menu__item.is-selected) {
+  color: var(--erp-primary);
+  font-weight: var(--erp-font-weight-semibold);
+}
+
+.display-menu :deep(.el-dropdown-menu__item:not(.is-disabled)) {
+  gap: 6px;
+}
+
+.tools-menu :deep(.el-dropdown-menu__item) {
+  gap: 6px;
+  min-width: 168px;
+}
+
 .page-fade-enter-active,
 .page-fade-leave-active {
   transition: opacity 0.16s ease, transform 0.16s ease;
@@ -849,49 +1211,100 @@ async function handleLogout() {
   opacity: 0;
 }
 
-@media (max-width: 1180px) {
+/* 窄桌面 / 平板：搜索缩短为图标，AI 与用户名收为图标（aria-label 保留） */
+@media (max-width: 1320px) {
+  .search-btn {
+    width: var(--erp-topbar-control-size);
+    padding: 0;
+    justify-content: center;
+  }
+
   .search-text,
-  .create-btn span,
+  .search-btn kbd {
+    display: none;
+  }
+
+  .ai-chip {
+    width: var(--erp-topbar-control-size);
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--erp-radius-md);
+  }
+
   .ai-chip span {
     display: none;
   }
 
-  .create-btn,
-  .ai-chip {
-    width: 34px;
-    justify-content: center;
-    padding: 0;
+  .user-chip {
+    gap: 0;
+    padding: 0 3px;
   }
 
-  .ai-chip {
-    border-radius: 9px;
+  .user-name,
+  .user-caret {
+    display: none;
   }
 }
 
-/* 手机端：底部快捷导航固定，内容区留出安全距离，顶栏只保留必要入口 */
-.with-mobile-tabbar .content {
-  padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
-}
-
+/* 手机端：新建 / 消息 / AI 收入「更多工具」菜单；搜索与智能文档导入保留图标入口 */
 @media (max-width: 768px) {
   .topbar {
-    padding: 0 10px;
-    gap: 8px;
+    column-gap: 6px;
+    padding: 0 8px;
   }
 
-  .crumb-group,
-  .crumb-sep,
-  .search-btn,
-  .ai-chip {
-    display: none;
+  .topbar-left {
+    gap: var(--erp-space-1);
   }
 
-  .user-name {
-    display: none;
+  .topbar-center {
+    gap: 4px;
   }
 
   .topbar-right {
-    gap: 4px;
+    gap: 2px;
   }
+
+  .crumb-group,
+  .crumb-sep {
+    display: none;
+  }
+
+  .quick-create-dropdown,
+  .create-btn,
+  .bell-btn,
+  .ai-chip,
+  .theme-btn {
+    display: none;
+  }
+
+  .topbar-tools {
+    display: inline-flex;
+  }
+
+  .search-btn,
+  .doc-import-btn {
+    width: var(--erp-topbar-control-size);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .search-btn .el-icon,
+  .doc-import-btn .el-icon {
+    font-size: 16px;
+  }
+
+  .doc-import-text {
+    display: none;
+  }
+
+  .crumb-current {
+    font-size: 13px;
+  }
+}
+
+/* 手机端：底部快捷导航固定，内容区留出安全距离 */
+.with-mobile-tabbar .content {
+  padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
 }
 </style>
