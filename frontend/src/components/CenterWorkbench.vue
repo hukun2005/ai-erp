@@ -8,11 +8,18 @@ const props = defineProps({
   centerKey: { type: String, required: true },
 })
 
+/** 默认只展示最重要的 3 项待办；其余由用户主动展开。 */
+const DEFAULT_VISIBLE_TASKS = 3
+const PREF_STORAGE_PREFIX = 'erp.uiux3.centerWorkbench.v1'
+
 const router = useRouter()
 const userStore = useUserStore()
 const states = reactive({})
 const loading = ref(false)
 const refreshedAt = ref('')
+const collapsed = ref(false)
+const tasksExpanded = ref(false)
+const prefReady = ref(false)
 let requestVersion = 0
 
 const definition = computed(() => CENTER_WORKBENCH[props.centerKey] || { tasks: [], metrics: [] })
@@ -28,7 +35,54 @@ const entries = computed(() => [
   ...(definition.value.metrics || []).map((item) => ({ ...item, kind: 'metric' })),
 ])
 const visibleEntries = computed(() => entries.value.filter(canAccess))
-const taskCount = computed(() => visibleEntries.value.filter((item) => item.kind === 'task').length)
+const taskEntries = computed(() => visibleEntries.value.filter((item) => item.kind === 'task'))
+const metricEntries = computed(() => visibleEntries.value.filter((item) => item.kind === 'metric'))
+const taskCount = computed(() => taskEntries.value.length)
+const shownTasks = computed(() =>
+  tasksExpanded.value ? taskEntries.value : taskEntries.value.slice(0, DEFAULT_VISIBLE_TASKS),
+)
+const hiddenTaskCount = computed(() => Math.max(taskCount.value - DEFAULT_VISIBLE_TASKS, 0))
+
+function preferenceKey() {
+  // 按账号隔离：同一浏览器切换账号时不会继承上一个账号的收起/展开偏好。
+  const userId = userStore.user?.id ?? userStore.user?.username ?? 'anonymous'
+  return `${PREF_STORAGE_PREFIX}.${userId}.${props.centerKey}`
+}
+
+function readPreferences() {
+  try {
+    const raw = localStorage.getItem(preferenceKey())
+    const saved = raw ? JSON.parse(raw) : null
+    collapsed.value = Boolean(saved?.collapsed)
+    tasksExpanded.value = Boolean(saved?.expanded)
+  } catch {
+    collapsed.value = false
+    tasksExpanded.value = false
+  }
+  prefReady.value = true
+}
+
+function persistPreferences() {
+  try {
+    localStorage.setItem(
+      preferenceKey(),
+      JSON.stringify({ collapsed: collapsed.value, expanded: tasksExpanded.value }),
+    )
+  } catch {
+    // 隐私模式或存储已满时不阻塞工作台使用，仅本次会话内生效。
+  }
+}
+
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  persistPreferences()
+  if (!collapsed.value && !refreshedAt.value && !loading.value) refresh()
+}
+
+function toggleTasksExpanded() {
+  tasksExpanded.value = !tasksExpanded.value
+  persistPreferences()
+}
 
 async function loadEntry(item, version = requestVersion) {
   const current = (states[item.key] ||= { loading: false, count: null, error: '' })
@@ -47,9 +101,11 @@ async function loadEntry(item, version = requestVersion) {
 }
 
 async function refresh() {
+  if (collapsed.value) return
   const version = ++requestVersion
   if (!visibleEntries.value.length) {
     refreshedAt.value = ''
+    loading.value = false
     return
   }
   loading.value = true
@@ -75,12 +131,22 @@ function displayCount(item) {
 }
 
 function onRefresh() {
-  refresh()
+  if (!collapsed.value) refresh()
+}
+
+function onUserChanged() {
+  requestVersion += 1
+  loading.value = false
+  for (const key of Object.keys(states)) delete states[key]
+  refreshedAt.value = ''
+  readPreferences()
+  if (!collapsed.value && userStore.token) refresh()
 }
 
 onMounted(() => {
-  refresh()
+  readPreferences()
   window.addEventListener('erp:permissions-changed', onRefresh)
+  if (!collapsed.value) refresh()
 })
 onBeforeUnmount(() => {
   requestVersion += 1
@@ -88,67 +154,116 @@ onBeforeUnmount(() => {
 })
 watch(
   () => userStore.user?.id,
-  () => refresh(),
+  () => {
+    if (prefReady.value) onUserChanged()
+  },
+)
+watch(
+  () => props.centerKey,
+  () => {
+    requestVersion += 1
+    loading.value = false
+    for (const key of Object.keys(states)) delete states[key]
+    refreshedAt.value = ''
+    readPreferences()
+    if (!collapsed.value && userStore.token) refresh()
+  },
 )
 </script>
 
 <template>
-  <section v-if="visibleEntries.length" class="center-workbench erp-card" aria-label="业务中心工作台">
+  <section
+    v-if="visibleEntries.length"
+    class="center-workbench erp-card"
+    :class="{ 'is-collapsed': collapsed }"
+    aria-label="业务中心工作台"
+    :data-collapsed="collapsed ? 'true' : 'false'"
+    :data-task-total="taskCount"
+    :data-visible-tasks="shownTasks.length"
+  >
     <header class="workbench-head">
-      <div>
+      <div class="workbench-title">
         <h2>当前待办与常用入口</h2>
-        <p>数量来自当前账号可见的实时业务接口，点击即可进入对应处理区域。</p>
+        <p v-if="!collapsed">数量来自当前账号可见的实时业务接口，点击即可进入对应处理区域。</p>
+        <p v-else class="workbench-collapsed-summary">
+          已收起<template v-if="taskCount"> · {{ taskCount }} 类待办入口</template><template v-if="refreshedAt"> · 更新于 {{ refreshedAt }}</template>
+        </p>
       </div>
       <div class="workbench-head-meta">
-        <span v-if="refreshedAt">更新于 {{ refreshedAt }}</span>
-        <el-button size="small" :loading="loading" @click="refresh">刷新任务</el-button>
+        <span v-if="!collapsed && refreshedAt">更新于 {{ refreshedAt }}</span>
+        <template v-if="!collapsed">
+          <el-button size="small" :loading="loading" @click="refresh">刷新任务</el-button>
+          <el-button size="small" text aria-label="收起工作台" @click="toggleCollapsed">收起</el-button>
+        </template>
+        <el-button v-else size="small" text aria-label="展开工作台" @click="toggleCollapsed">展开</el-button>
       </div>
     </header>
 
-    <div v-if="taskCount" class="task-grid">
-      <article
-        v-for="item in visibleEntries.filter((entry) => entry.kind === 'task')"
-        :key="item.key"
-        class="task-item"
-      >
-        <button type="button" class="task-main" @click="openEntry(item)">
-          <span class="task-label">{{ item.label }}</span>
-          <strong class="task-count" :class="{ muted: states[item.key]?.error }">
-            {{ states[item.key]?.loading ? '…' : displayCount(item) }}
-          </strong>
-          <span class="task-hint">{{ item.hint }}</span>
-        </button>
-        <button
-          v-if="states[item.key]?.error"
-          type="button"
-          class="task-retry"
-          @click="loadEntry(item)"
+    <template v-if="!collapsed">
+      <div v-if="taskCount" class="task-grid">
+        <article
+          v-for="item in shownTasks"
+          :key="item.key"
+          class="task-item"
+          :data-task-key="item.key"
         >
-          加载失败 · {{ states[item.key].error }} · 重试
-        </button>
-      </article>
-    </div>
+          <button type="button" class="task-main" @click="openEntry(item)">
+            <span class="task-label">{{ item.label }}</span>
+            <strong class="task-count" :class="{ muted: states[item.key]?.error }">
+              {{ states[item.key]?.loading ? '…' : displayCount(item) }}
+            </strong>
+            <span class="task-hint">{{ item.hint }}</span>
+          </button>
+          <button
+            v-if="states[item.key]?.error"
+            type="button"
+            class="task-retry"
+            @click="loadEntry(item)"
+          >
+            加载失败 · {{ states[item.key].error }} · 重试
+          </button>
+        </article>
+      </div>
 
-    <div v-if="visibleEntries.some((entry) => entry.kind === 'metric')" class="metric-strip">
-      <button
-        v-for="item in visibleEntries.filter((entry) => entry.kind === 'metric')"
-        :key="item.key"
-        type="button"
-        class="mini-metric"
-        @click="openEntry(item)"
-      >
-        <span>{{ item.label }}</span>
-        <strong>{{ states[item.key]?.loading ? '…' : displayCount(item) }}</strong>
-        <small v-if="states[item.key]?.error">暂不可用，点击进入重试</small>
-      </button>
-    </div>
+      <div v-if="hiddenTaskCount" class="task-more">
+        <el-button
+          size="small"
+          text
+          :aria-expanded="tasksExpanded ? 'true' : 'false'"
+          data-testid="workbench-toggle-tasks"
+          @click="toggleTasksExpanded"
+        >
+          {{ tasksExpanded ? '收起其余事项' : `展开其余 ${hiddenTaskCount} 项` }}
+        </el-button>
+        <span class="task-more-hint">
+          按业务影响顺序排列，默认先显示最重要的 {{ Math.min(DEFAULT_VISIBLE_TASKS, Math.max(taskCount, 1)) }} 项。
+        </span>
+      </div>
+
+      <div v-if="metricEntries.length" class="metric-strip">
+        <button
+          v-for="item in metricEntries"
+          :key="item.key"
+          type="button"
+          class="mini-metric"
+          @click="openEntry(item)"
+        >
+          <span>{{ item.label }}</span>
+          <strong>{{ states[item.key]?.loading ? '…' : displayCount(item) }}</strong>
+          <small v-if="states[item.key]?.error">暂不可用，点击进入重试</small>
+        </button>
+      </div>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .center-workbench {
   margin-bottom: 14px;
-  padding: 14px 16px;
+  padding: 12px 16px;
+}
+.center-workbench.is-collapsed {
+  padding: 8px 16px;
 }
 .workbench-head {
   display: flex;
@@ -156,6 +271,10 @@ watch(
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
+}
+.is-collapsed .workbench-head {
+  align-items: center;
+  margin-bottom: 0;
 }
 .workbench-head h2 {
   margin: 0;
@@ -165,6 +284,9 @@ watch(
   margin: 4px 0 0;
   color: var(--erp-text-tertiary);
   font-size: 12px;
+}
+.workbench-collapsed-summary {
+  margin-top: 2px !important;
 }
 .workbench-head-meta {
   display: flex;
@@ -231,6 +353,17 @@ watch(
   text-align: left;
   cursor: pointer;
 }
+.task-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+.task-more-hint {
+  color: var(--erp-text-tertiary);
+  font-size: 12px;
+}
 .metric-strip {
   display: flex;
   flex-wrap: wrap;
@@ -261,6 +394,9 @@ watch(
   }
   .workbench-head {
     flex-direction: column;
+  }
+  .is-collapsed .workbench-head {
+    align-items: flex-start;
   }
   .task-grid {
     grid-template-columns: 1fr;

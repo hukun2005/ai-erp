@@ -211,31 +211,33 @@ function clearKeyword() {
 </template>
 
 <style scoped>
+/* 侧栏始终为深色表面：统一引用 --erp-nav-* 令牌，使浅/深主题下的层级一致。 */
 .sidenav {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  color: #cbd5e1;
+  color: var(--erp-nav-text);
 }
 
 .nav-filter {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 10px 12px 6px;
-  padding: 0 8px;
-  height: 32px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  color: #94a3b8;
-  transition: border-color 0.18s, background 0.18s;
+  gap: var(--erp-space-2);
+  margin: 12px 12px 8px;
+  padding: 0 10px;
+  height: 34px;
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-nav-bg-elevated);
+  border: 1px solid var(--erp-nav-divider);
+  color: var(--erp-nav-text-muted);
+  transition: border-color var(--erp-transition), background var(--erp-transition);
 }
 
 .nav-filter:focus-within {
-  border-color: rgba(129, 140, 248, 0.65);
+  border-color: #818cf8;
   background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.2);
 }
 
 .filter-icon {
@@ -248,13 +250,13 @@ function clearKeyword() {
   border: none;
   outline: none;
   background: transparent;
-  color: #e5e7eb;
-  font-size: 12.5px;
+  color: var(--erp-text-inverse);
+  font-size: var(--erp-font-size-base);
   font-family: inherit;
 }
 
 .nav-filter input::placeholder {
-  color: #7c8798;
+  color: var(--erp-nav-text-muted);
 }
 
 .filter-clear {
@@ -262,14 +264,14 @@ function clearKeyword() {
   align-items: center;
   border: none;
   background: transparent;
-  color: #94a3b8;
+  color: var(--erp-nav-text-muted);
   cursor: pointer;
   padding: 2px;
-  border-radius: 4px;
+  border-radius: var(--erp-radius-xs);
 }
 
 .filter-clear:hover {
-  color: #fff;
+  color: var(--erp-nav-text-active);
 }
 
 .nav-body {
@@ -277,8 +279,9 @@ function clearKeyword() {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 8px 12px;
+  padding: 2px 8px 14px;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 .nav-body::-webkit-scrollbar {
@@ -291,16 +294,16 @@ function clearKeyword() {
 }
 
 .section-label {
-  margin: 10px 8px 4px;
+  margin: 12px 8px 4px;
   font-size: 11px;
   letter-spacing: 0.6px;
-  color: #7c8798;
+  color: var(--erp-nav-text-muted);
 }
 
 .nav-recent {
-  padding-bottom: 6px;
+  padding-bottom: 8px;
   margin-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--erp-nav-divider);
 }
 
 .recent-item .item-icon {
@@ -317,22 +320,27 @@ function clearKeyword() {
   gap: 6px;
   width: 100%;
   margin: 8px 0 2px;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--erp-radius-sm);
   background: transparent;
-  color: #8b95a7;
+  color: var(--erp-nav-text-muted);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: var(--erp-font-weight-semibold);
   letter-spacing: 0.5px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.16s, color 0.16s;
+  transition: background var(--erp-transition), color var(--erp-transition);
 }
 
 .group-head:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #e2e8f0;
+  background: var(--erp-nav-hover);
+  color: var(--erp-text-primary);
+}
+
+.group-head:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 1px;
 }
 
 .group-name {
@@ -341,17 +349,17 @@ function clearKeyword() {
 
 .group-count {
   font-size: 10.5px;
-  font-weight: 500;
-  color: #64748b;
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 999px;
+  font-weight: var(--erp-font-weight-medium);
+  color: var(--erp-nav-text-muted);
+  background: var(--erp-nav-bg-elevated);
+  border-radius: var(--erp-radius-pill);
   padding: 0 6px;
   line-height: 16px;
 }
 
 .group-chevron {
   font-size: 10px;
-  color: #64748b;
+  color: var(--erp-nav-text-muted);
   transition: transform 0.18s ease;
 }
 
@@ -362,35 +370,53 @@ function clearKeyword() {
 .group-items {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   margin-left: 7px;
   padding-left: 7px;
-  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  border-left: 1px solid var(--erp-nav-divider);
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--erp-space-2);
   height: 34px;
-  padding: 0 9px;
-  border-radius: 8px;
-  color: #b6bfcd;
+  padding: 0 10px;
+  border-radius: var(--erp-radius-md);
+  color: var(--erp-nav-text);
   text-decoration: none;
-  font-size: 13px;
+  font-size: var(--erp-font-size-base);
   line-height: 1;
-  transition: background 0.16s, color 0.16s;
+  transition: background var(--erp-transition), color var(--erp-transition);
 }
 
 .nav-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  background: var(--erp-nav-hover);
+  color: var(--erp-nav-text-active);
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: -2px;
 }
 
 .nav-item.active {
-  background: rgba(99, 102, 241, 0.2);
-  color: #fff;
-  font-weight: 500;
+  background: var(--erp-nav-active);
+  color: var(--erp-nav-text-active);
+  font-weight: var(--erp-font-weight-semibold);
+}
+
+.sidenav:not(.collapsed) .nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 0 2px 2px 0;
+  background: #818cf8;
 }
 
 .nav-item.active .item-icon {
@@ -442,12 +468,13 @@ function clearKeyword() {
 
 .star-btn:focus-visible {
   opacity: 1;
-  outline: 1px solid var(--erp-primary);
+  outline: 2px solid #818cf8;
+  outline-offset: 1px;
 }
 
 .item-icon {
   font-size: 15px;
-  color: #8b95a7;
+  color: var(--erp-nav-text-muted);
   flex-shrink: 0;
 }
 
@@ -459,13 +486,13 @@ function clearKeyword() {
 
 /* 收起态：仅图标，靠分隔线区分分组 */
 .sidenav.collapsed .nav-body {
-  padding: 6px 6px 12px;
+  padding: 8px 6px 14px;
 }
 
 .sidenav.collapsed .nav-group + .nav-group {
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid var(--erp-nav-divider);
 }
 
 .sidenav.collapsed .group-items {
@@ -500,8 +527,8 @@ function clearKeyword() {
 
 .nav-empty {
   padding: 18px 10px;
-  font-size: 12px;
+  font-size: var(--erp-font-size-sm);
   line-height: 1.6;
-  color: #7c8798;
+  color: var(--erp-nav-text-muted);
 }
 </style>

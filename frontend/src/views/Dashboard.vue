@@ -72,7 +72,7 @@ const avgOrderValue = computed(() => {
   return Number(summary.value.today_sales || 0) / orders
 })
 
-// 6 个核心指标：每张卡都带一个可点击的去处，点一下就能处理对应的事
+// 4 个核心经营指标：每张卡都带一个可点击的去处；库存预警与待收货采购单统一放在「今日待办」，避免两处重复展示。
 const cards = computed(() => [
   {
     key: 'today_sales',
@@ -115,28 +115,6 @@ const cards = computed(() => [
     hint: `${summary.value.product_count || 0} 个在售商品`,
     hintTone: 'muted',
     to: '/inventory',
-  },
-  {
-    key: 'low_stock_count',
-    label: '库存预警商品',
-    icon: 'Warning',
-    color: '#ef4444',
-    value: Number(summary.value.low_stock_count || 0),
-    hint: '低于安全库存，需补货',
-    hintTone: Number(summary.value.low_stock_count || 0) > 0 ? 'down' : 'muted',
-    to: '/inventory',
-    query: { low: '1' },
-  },
-  {
-    key: 'pending_purchase_count',
-    label: '待入库采购单',
-    icon: 'Van',
-    color: '#10b981',
-    value: Number(summary.value.pending_purchase_count || 0),
-    hint: '已下单，等待收货',
-    hintTone: Number(summary.value.pending_purchase_count || 0) > 0 ? 'up' : 'muted',
-    to: '/purchase-orders',
-    query: { status: 'ordered' },
   },
 ])
 
@@ -514,8 +492,6 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <WorkflowBoard v-if="userStore.hasPerm('dashboard:view')" />
-
     <el-alert
       v-if="summaryError"
       :title="`经营指标加载失败：${summaryError}`"
@@ -537,21 +513,34 @@ onBeforeUnmount(() => {
       <el-button link type="primary" @click="retrySection('approvals')">重试待审批</el-button>
     </el-alert>
 
-    <div class="stat-grid">
-      <MetricCard
-        v-for="card in cards"
-        :key="card.key"
-        :label="card.label"
-        :value="card.value"
-        :hint="card.hint"
-        :tone="card.hintTone === 'down' ? 'danger' : card.hintTone === 'up' ? 'success' : 'neutral'"
-        :loading="summaryLoading"
-        :unavailable="Boolean(summaryError)"
-        clickable
-        @action="router.push({ path: card.to, query: card.query || {} })"
-      />
-    </div>
+    <section class="dash-zone dash-zone--kpi" aria-labelledby="dash-kpi-title">
+      <header class="zone-head">
+        <h2 id="dash-kpi-title">核心经营指标</h2>
+        <span class="data-tag data-tag--real">真实数据</span>
+        <span class="zone-note">已发生单据汇总 · 点击指标可进入对应明细</span>
+      </header>
+      <div class="stat-grid">
+        <MetricCard
+          v-for="card in cards"
+          :key="card.key"
+          :label="card.label"
+          :value="card.value"
+          :hint="card.hint"
+          :tone="card.hintTone === 'down' ? 'danger' : card.hintTone === 'up' ? 'success' : 'neutral'"
+          :loading="summaryLoading"
+          :unavailable="Boolean(summaryError)"
+          clickable
+          @action="router.push({ path: card.to, query: card.query || {} })"
+        />
+      </div>
+    </section>
 
+    <section class="dash-zone" aria-labelledby="dash-trend-title">
+      <header class="zone-head">
+        <h2 id="dash-trend-title">销售趋势与今日待办</h2>
+        <span class="data-tag data-tag--real">真实数据</span>
+        <span class="zone-note">趋势按已确认/已完成订单统计；待办按业务影响排序，可直接进入处理</span>
+      </header>
     <div class="row row-main">
       <ChartContainer
         class="chart-card"
@@ -609,20 +598,43 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    </section>
 
-    <ChartContainer
-      v-if="userStore.hasPerm('finance:view')"
-      title="收入、成本与毛利趋势"
-      subtitle="来自财务趋势接口；成本按销售订单商品当前成本价统计"
-      :loading="financeTrendLoading"
-      :error="financeTrendError"
-      :empty="!financeTrend.length && !financeTrendLoading && !financeTrendError"
-      empty-text="这段时间还没有财务趋势数据"
-      @retry="loadFinanceTrend"
-    >
-      <div ref="financeRef" class="chart finance-chart"></div>
-    </ChartContainer>
+    <section v-if="userStore.hasPerm('finance:view')" class="dash-zone" aria-labelledby="dash-finance-title">
+      <header class="zone-head">
+        <h2 id="dash-finance-title">利润与成本</h2>
+        <span class="data-tag data-tag--real">真实数据</span>
+        <span class="zone-note">来自财务趋势接口，按已发生订单与当前商品成本价核算</span>
+      </header>
+      <ChartContainer
+        title="收入、成本与毛利趋势"
+        subtitle="来自财务趋势接口；成本按销售订单商品当前成本价统计"
+        :loading="financeTrendLoading"
+        :error="financeTrendError"
+        :empty="!financeTrend.length && !financeTrendLoading && !financeTrendError"
+        empty-text="这段时间还没有财务趋势数据"
+        @retry="loadFinanceTrend"
+      >
+        <div ref="financeRef" class="chart finance-chart"></div>
+      </ChartContainer>
+    </section>
 
+    <section v-if="userStore.hasPerm('dashboard:view')" class="dash-zone" aria-labelledby="dash-workflow-title">
+      <header class="zone-head">
+        <h2 id="dash-workflow-title">业务链路</h2>
+        <span class="data-tag data-tag--real">真实单据</span>
+        <span class="zone-note">从销售订单到回款的各节点实时单据量与异常，点击节点进入处理</span>
+      </header>
+      <WorkflowBoard />
+    </section>
+
+    <section class="dash-zone" aria-labelledby="dash-insight-title">
+      <header class="zone-head">
+        <h2 id="dash-insight-title">经营洞察与结构</h2>
+        <span class="data-tag data-tag--advice">AI 建议</span>
+        <span class="data-tag data-tag--real">真实数据</span>
+        <span class="zone-note">AI 洞察只是建议、不是预测口径；订单与占比为已发生数据</span>
+      </header>
     <div class="row row-secondary">
       <div class="card">
         <div class="card-head">
@@ -630,7 +642,10 @@ onBeforeUnmount(() => {
             <el-icon class="ai-icon"><MagicStick /></el-icon>
             AI 经营洞察
           </h3>
-          <router-link v-if="userStore.hasPerm('ai:assist')" to="/ai" class="more-link">更多 →</router-link>
+          <span class="card-head-right">
+            <span class="data-tag data-tag--advice">AI 建议 · 非预测</span>
+            <router-link v-if="userStore.hasPerm('ai:assist')" to="/ai" class="more-link">更多 →</router-link>
+          </span>
         </div>
         <div class="insight-list">
         <el-alert
@@ -667,7 +682,10 @@ onBeforeUnmount(() => {
 
       <div class="card">
         <div class="card-head">
-          <h3>最新销售订单</h3>
+          <h3>
+            最新销售订单
+            <span class="data-tag data-tag--real">真实数据</span>
+          </h3>
           <router-link to="/sales-orders" class="more-link">全部 →</router-link>
         </div>
         <el-alert
@@ -709,6 +727,7 @@ onBeforeUnmount(() => {
         <div ref="pieRef" class="chart pie-chart"></div>
       </ChartContainer>
     </div>
+    </section>
   </div>
 </template>
 
@@ -723,7 +742,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .quick-label {
@@ -736,32 +755,102 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--erp-border-base);
   border-radius: 999px;
-  background: #fff;
-  color: var(--text);
+  background: var(--erp-surface-card);
+  color: var(--erp-text-primary);
   font-size: 12.5px;
   cursor: pointer;
   transition: border-color 0.16s, color 0.16s, background 0.16s;
 }
 
 .quick-item .el-icon {
-  color: var(--brand);
+  color: var(--erp-primary);
 }
 
 .quick-item:hover {
-  border-color: #c7cbf5;
-  background: #f8f9ff;
-  color: var(--brand-dark);
+  border-color: var(--erp-primary-border);
+  background: var(--erp-primary-soft);
+  color: var(--erp-primary-hover);
 }
 
+.dash-zone {
+  min-width: 0;
+  margin-bottom: 4px;
+}
+.dash-zone .card {
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--erp-surface-card);
+  border: 1px solid var(--erp-border-card);
+  border-radius: var(--erp-radius-card);
+  box-shadow: var(--erp-shadow-card);
+}
+.zone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 12px 0 8px;
+  min-width: 0;
+}
+.dash-zone--kpi .zone-head {
+  margin-top: 2px;
+}
+.zone-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--erp-text-primary);
+}
+.zone-note {
+  color: var(--erp-text-tertiary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.data-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.data-tag--real {
+  color: var(--erp-primary);
+  background: var(--erp-primary-soft);
+}
+.data-tag--advice {
+  color: var(--erp-warning);
+  background: var(--erp-warning-soft);
+}
+.card-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 0;
+}
+.stat-grid :deep(.metric-card) {
+  min-height: 78px;
+  padding: 10px 14px;
+  gap: 3px;
+  border-radius: var(--erp-radius-md);
+}
+.stat-grid :deep(.metric-value) {
+  font-size: 22px;
 }
 
 .stat-card {
@@ -832,8 +921,8 @@ onBeforeUnmount(() => {
 
 .row {
   display: grid;
-  gap: 14px;
-  margin-bottom: 14px;
+  gap: 12px;
+  margin-bottom: 0;
 }
 
 .row-main {
@@ -867,7 +956,7 @@ onBeforeUnmount(() => {
 }
 
 .ai-icon {
-  color: #6366f1;
+  color: var(--erp-primary);
 }
 
 .chart {
@@ -900,7 +989,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: #fff;
+  background: var(--erp-surface-card);
   color: var(--text-muted);
   font-size: 12.5px;
   border-radius: 10px;
@@ -922,7 +1011,7 @@ onBeforeUnmount(() => {
 
 .more-link {
   font-size: 12px;
-  color: #6366f1;
+  color: var(--erp-primary);
   text-decoration: none;
 }
 
@@ -931,8 +1020,8 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--erp-warning-soft);
+  color: var(--erp-warning);
   font-size: 12px;
   font-weight: 600;
   display: inline-flex;
@@ -941,8 +1030,8 @@ onBeforeUnmount(() => {
 }
 
 .todo-total.clear {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--erp-success-soft);
+  color: var(--erp-success);
 }
 
 .todo-list {
@@ -963,7 +1052,7 @@ onBeforeUnmount(() => {
 }
 
 .todo-item:hover {
-  background: #f7f8ff;
+  background: var(--erp-bg-hover);
 }
 
 .todo-item.quiet {
@@ -974,8 +1063,8 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   border-radius: 9px;
-  background: #eef2ff;
-  color: #4338ca;
+  background: var(--erp-primary-soft);
+  color: var(--erp-primary);
   font-weight: 700;
   font-size: 13px;
   display: flex;
@@ -986,8 +1075,8 @@ onBeforeUnmount(() => {
 }
 
 .todo-item.quiet .todo-count {
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--erp-bg-subtle);
+  color: var(--erp-text-tertiary);
 }
 
 .todo-text {
@@ -1012,7 +1101,7 @@ onBeforeUnmount(() => {
 }
 
 .todo-arrow {
-  color: #cbd5e1;
+  color: var(--erp-text-tertiary);
   font-size: 13px;
 }
 
@@ -1030,7 +1119,7 @@ onBeforeUnmount(() => {
 
 .todo-empty .el-icon {
   font-size: 28px;
-  color: #34d399;
+  color: var(--erp-success);
 }
 
 .todo-empty p {
@@ -1069,7 +1158,7 @@ onBeforeUnmount(() => {
 }
 
 .insight-item.clickable:hover {
-  background: var(--bg-soft, #f6f7fb);
+  background: var(--erp-bg-hover);
 }
 
 .insight-item.clickable:hover .insight-action {
@@ -1091,7 +1180,7 @@ onBeforeUnmount(() => {
 
 .insight-action {
   font-size: 12px;
-  color: #6366f1;
+  color: var(--erp-primary);
 }
 
 .mini-empty {
@@ -1099,12 +1188,6 @@ onBeforeUnmount(() => {
   text-align: center;
   color: var(--text-muted);
   font-size: 12.5px;
-}
-
-@media (max-width: 1500px) {
-  .stat-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 1180px) {
@@ -1121,6 +1204,15 @@ onBeforeUnmount(() => {
   .trend-chart,
   .pie-chart {
     height: 230px;
+  }
+}
+
+@media (max-width: 640px) {
+  .stat-grid {
+    grid-template-columns: 1fr;
+  }
+  .zone-head h2 {
+    width: 100%;
   }
 }
 </style>

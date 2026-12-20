@@ -12,6 +12,7 @@ import { viewConfigApi } from '../api'
 import { useBreakpoint } from '../composables/useBreakpoint'
 import { useUserStore } from '../stores/user'
 import StatusTag from './StatusTag.vue'
+import TableToolbar from './TableToolbar.vue'
 
 const props = defineProps({
   moduleKey: { type: String, default: '' },
@@ -653,110 +654,106 @@ defineExpose({
 
 <template>
   <div class="pro-table">
-    <div class="pro-toolbar">
-      <el-input
-        v-if="searchable"
-        v-model="keyword"
-        :placeholder="searchPlaceholder"
-        clearable
-        size="small"
-        class="table-search"
-        @keyup.enter="submitSearch"
-        @clear="submitSearch"
-      />
-      <slot name="filters" />
-      <el-button
-        v-if="filterFields.length"
-        size="small"
-        :type="filterVisible || activeFilterCount() ? 'primary' : 'default'"
-        plain
-        @click="filterVisible = !filterVisible"
-      >
-        高级筛选{{ activeFilterCount() ? `（${activeFilterCount()}）` : '' }}
-      </el-button>
-      <div class="spacer" />
-      <el-button v-if="searchable" size="small" type="primary" @click="submitSearch">查询</el-button>
-      <el-radio-group :model-value="density" size="small" @change="setDensity">
-        <el-radio-button value="compact">紧凑</el-radio-button>
-        <el-radio-button value="standard">标准</el-radio-button>
-        <el-radio-button value="loose">宽松</el-radio-button>
-      </el-radio-group>
-      <el-button size="small" @click="settingsVisible = true">列设置（{{ visibleColumns.length }}）</el-button>
-      <el-button v-if="exportable" size="small" :loading="exportLoading" @click="emit('export')">
-        导出当前筛选
-      </el-button>
-      <el-button size="small" @click="emit('refresh')">刷新</el-button>
-      <slot name="actions" />
-    </div>
-
-    <section v-if="filterFields.length && filterVisible" class="filter-panel" aria-label="高级筛选">
-      <div class="filter-grid">
-        <label v-for="field in filterFields" :key="field.key" class="filter-field">
-          <span>{{ field.label || field.key }}</span>
-          <el-select
-            v-if="field.type === 'select'"
-            v-model="filterValues[field.key]"
-            :placeholder="field.placeholder || '请选择'"
-            clearable
-            filterable
-          >
-            <el-option
-              v-for="option in normalizeOptions(field)"
-              :key="String(option.value)"
-              :label="option.label"
-              :value="option.value"
-            />
-          </el-select>
-          <el-date-picker
-            v-else-if="field.type === 'daterange'"
-            v-model="filterValues[field.key]"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            unlink-panels
-          />
-          <div v-else-if="field.type === 'numberrange'" class="number-range">
-            <el-input-number
-              v-model="filterValues[field.key]"
-              :controls="false"
-              :min="field.min"
-              :max="field.max"
-              placeholder="最小值"
-            />
-            <span>—</span>
-            <el-input-number
-              v-model="filterValues[`${field.key}__max`]"
-              :controls="false"
-              :min="field.min"
-              :max="field.max"
-              placeholder="最大值"
-            />
+    <TableToolbar
+      v-model="keyword"
+      test-id="protable-toolbar"
+      :searchable="searchable"
+      :search-placeholder="searchPlaceholder"
+      :loading="loading"
+      :show-advanced="filterFields.length > 0"
+      :advanced-open="filterVisible"
+      :active-filter-count="filterFields.length ? activeFilterCount() : 0"
+      :reset-visible="filterFields.length > 0 && activeFilterCount() > 0"
+      :exportable="exportable"
+      :export-loading="exportLoading"
+      refreshable
+      @search="submitSearch"
+      @toggle-advanced="filterVisible = !filterVisible"
+      @reset="clearFilters"
+      @refresh="emit('refresh')"
+      @export="emit('export')"
+    >
+      <template #filters><slot name="filters" /></template>
+      <template #actions>
+        <el-radio-group :model-value="density" size="small" @change="setDensity">
+          <el-radio-button value="compact">紧凑</el-radio-button>
+          <el-radio-button value="standard">标准</el-radio-button>
+          <el-radio-button value="loose">宽松</el-radio-button>
+        </el-radio-group>
+        <el-button size="small" @click="settingsVisible = true">列设置（{{ visibleColumns.length }}）</el-button>
+        <slot name="actions" />
+      </template>
+      <template #advanced>
+        <section v-if="filterFields.length" class="filter-panel" aria-label="高级筛选">
+          <div class="filter-grid">
+            <label v-for="field in filterFields" :key="field.key" class="filter-field">
+              <span>{{ field.label || field.key }}</span>
+              <el-select
+                v-if="field.type === 'select'"
+                v-model="filterValues[field.key]"
+                :placeholder="field.placeholder || '请选择'"
+                clearable
+                filterable
+              >
+                <el-option
+                  v-for="option in normalizeOptions(field)"
+                  :key="String(option.value)"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <el-date-picker
+                v-else-if="field.type === 'daterange'"
+                v-model="filterValues[field.key]"
+                type="daterange"
+                value-format="YYYY-MM-DD"
+                start-placeholder="开始日期"
+                end-placeholder="结束日期"
+                unlink-panels
+              />
+              <div v-else-if="field.type === 'numberrange'" class="number-range">
+                <el-input-number
+                  v-model="filterValues[field.key]"
+                  :controls="false"
+                  :min="field.min"
+                  :max="field.max"
+                  placeholder="最小值"
+                />
+                <span>—</span>
+                <el-input-number
+                  v-model="filterValues[`${field.key}__max`]"
+                  :controls="false"
+                  :min="field.min"
+                  :max="field.max"
+                  placeholder="最大值"
+                />
+              </div>
+              <el-input
+                v-else
+                v-model="filterValues[field.key]"
+                :placeholder="field.placeholder || '请输入'"
+                clearable
+                @keyup.enter="applyFilters"
+              />
+            </label>
           </div>
-          <el-input
-            v-else
-            v-model="filterValues[field.key]"
-            :placeholder="field.placeholder || '请输入'"
-            clearable
-            @keyup.enter="applyFilters"
-          />
-        </label>
-      </div>
-      <div v-if="savedSchemes.length" class="saved-schemes">
-        <span>我的方案</span>
-        <span v-for="scheme in savedSchemes" :key="scheme.name" class="scheme-chip">
-          <button type="button" @click="applyScheme(scheme)">{{ scheme.name }}</button>
-          <button type="button" class="scheme-remove" :aria-label="`删除方案 ${scheme.name}`" @click="deleteScheme(scheme.name)">
-            ×
-          </button>
-        </span>
-      </div>
-      <div class="filter-actions">
-        <el-button size="small" @click="clearFilters">清空条件</el-button>
-        <el-button size="small" @click="saveSchemeAs">保存当前方案</el-button>
-        <el-button size="small" type="primary" @click="applyFilters">应用筛选</el-button>
-      </div>
-    </section>
+          <div v-if="savedSchemes.length" class="saved-schemes">
+            <span>我的方案</span>
+            <span v-for="scheme in savedSchemes" :key="scheme.name" class="scheme-chip">
+              <button type="button" @click="applyScheme(scheme)">{{ scheme.name }}</button>
+              <button type="button" class="scheme-remove" :aria-label="`删除方案 ${scheme.name}`" @click="deleteScheme(scheme.name)">
+                ×
+              </button>
+            </span>
+          </div>
+          <div class="filter-actions">
+            <el-button size="small" @click="clearFilters">清空条件</el-button>
+            <el-button size="small" @click="saveSchemeAs">保存当前方案</el-button>
+            <el-button size="small" type="primary" @click="applyFilters">应用筛选</el-button>
+          </div>
+        </section>
+      </template>
+    </TableToolbar>
 
     <div v-if="selectedRows.length" class="batch-bar">
       <span>已选 {{ selectedRows.length }} 条</span>
@@ -1002,21 +999,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.pro-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.spacer {
-  flex: 1;
-}
-.table-search {
-  width: min(280px, 100%);
-}
 .filter-panel {
-  margin-bottom: 10px;
   padding: 12px;
   border: 1px solid var(--erp-border-base);
   border-radius: var(--erp-radius-md);
@@ -1250,12 +1233,6 @@ defineExpose({
   font-size: 13px;
 }
 @media (max-width: 640px) {
-  .pro-toolbar {
-    align-items: stretch;
-  }
-  .table-search {
-    width: 100%;
-  }
   .filter-grid {
     grid-template-columns: 1fr;
   }

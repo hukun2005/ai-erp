@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-// 只面向当前支持的现代环境（Windows 10/11 桌面端 Electron 45+ 与主流浏览器）。
-// Windows 7 / Chromium 108 专项构建已移除，不再降级编译目标。
+// 两套运行环境共用同一份前端源码，只有编译目标不同：
+//   production（默认）—— Windows 10/11 主版本，Electron 45（Chromium 140+），
+//                        沿用 Vite 默认目标（modules），对局域网浏览器访问也保持较宽兼容。
+// 业务页面里不要写任何系统/内核判断，差异只存在于构建配置。
 export default defineConfig(() => {
   return {
     plugins: [vue()],

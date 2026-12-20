@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, productionCenterApi } from '../api'
 import ProductionOrders from './production-center/ProductionOrders.vue'
@@ -12,8 +12,99 @@ import BatchTrace from './production-center/BatchTrace.vue'
 import CostProfit from './production-center/CostProfit.vue'
 import KnowledgeCenter from './production-center/KnowledgeCenter.vue'
 import GlobalDocumentImportButton from '../components/GlobalDocumentImportButton.vue'
+import CenterGroupedTabs from '../components/center/CenterGroupedTabs.vue'
+import { CENTER_TAB_CACHE_LIMIT, useCenterTabCache } from '../components/center/useCenterTabCache'
 
 const tab = ref('overview')
+
+// 生产协同的 16 个标签：常用入口置顶，其余按业务域分组，全部保留原 name / label / 组件。
+const PRODUCTION_TAB_GROUPS = [
+  { key: 'execution', label: '生产执行', hint: '备料领料、超领与退料' },
+  { key: 'material', label: '物料与 BOM', hint: 'BOM 工艺与 MRP 采购协同' },
+  { key: 'resource', label: '设备与人员', hint: '产线、设备维护与交接班' },
+  { key: 'insight', label: '分析与追溯', hint: '批次追溯、成本与 AI 分析' },
+]
+
+const PRODUCTION_TABS = [
+  { name: 'overview', label: '生产总览', group: 'execution', pinned: true },
+  { name: 'schedule', label: 'AI 智能排程', group: 'execution', pinned: true },
+  { name: 'orders', label: '生产订单', group: 'execution', pinned: true, component: ProductionOrders },
+  { name: 'lines', label: '生产线管理', group: 'resource', component: ProductionLines },
+  { name: 'bom', label: 'BOM 与工艺', group: 'material', component: BomVersions },
+  { name: 'equipment', label: '设备维护', group: 'resource', component: EquipmentMaintenance },
+  { name: 'trace', label: '批次追溯', group: 'insight', component: BatchTrace },
+  { name: 'handover', label: '交接班', group: 'resource', component: ShiftHandover },
+  { name: 'cost', label: '成本与利润', group: 'insight', component: CostProfit },
+  { name: 'mrp', label: 'MRP 与采购协同', group: 'material', component: ProductionMaterials, props: { mode: 'mrp' } },
+  { name: 'prep', label: '备料与领料', group: 'execution', component: ProductionMaterials, props: { mode: 'prep' } },
+  { name: 'overissue', label: '生产超领', group: 'execution', component: ProductionMaterials, props: { mode: 'overissue' } },
+  { name: 'damage', label: '损坏与退料', group: 'execution', component: ProductionMaterials, props: { mode: 'damage' } },
+  { name: 'exceptions', label: '异常中心', group: 'insight' },
+  { name: 'knowledge', label: 'AI 生产知识', group: 'insight', component: KnowledgeCenter },
+  { name: 'learning', label: 'AI 学习与分析', group: 'insight' },
+]
+
+const componentTabDefs = PRODUCTION_TABS.filter((item) => item.component)
+const activeComponentTabName = computed(() => (componentTabDefs.some((item) => item.name === tab.value) ? tab.value : ''))
+const {
+  visited: visitedProductionTabs,
+  cacheInclude: productionCacheInclude,
+  wrapperFor: productionWrapperFor,
+} = useCenterTabCache({
+  prefix: 'production',
+  active: activeComponentTabName,
+  availableTabs: computed(() => componentTabDefs),
+})
+const activeComponentWrapper = computed(() => {
+  const current = componentTabDefs.find((item) => item.name === tab.value)
+  return current ? productionWrapperFor(current) : null
+})
+
+// 生产协同内部的标签共用外层 .content 滚动容器：按标签记住滚动位置，切回时恢复。
+const productionStageEl = ref(null)
+const productionScrollPositions = new Map()
+let productionScroller = null
+
+function productionContentScroller() {
+  if (!productionScroller || !productionScroller.isConnected) {
+    productionScroller = productionStageEl.value?.closest('.content') || null
+  }
+  return productionScroller
+}
+
+function rememberProductionScroll(name) {
+  const container = productionContentScroller()
+  if (container && name) productionScrollPositions.set(name, container.scrollTop)
+}
+
+function restoreProductionScroll(name) {
+  const container = productionContentScroller()
+  if (container && name && productionScrollPositions.has(name)) {
+    container.scrollTop = productionScrollPositions.get(name)
+  }
+}
+
+watch(
+  tab,
+  async (next, prev) => {
+    rememberProductionScroll(prev)
+    await nextTick()
+    restoreProductionScroll(next)
+  },
+  { flush: 'pre' },
+)
+watch(visitedProductionTabs, (list) => {
+  for (const key of [...productionScrollPositions.keys()]) {
+    if (!list.includes(key)) productionScrollPositions.delete(key)
+  }
+})
+onActivated(async () => {
+  await nextTick()
+  restoreProductionScroll(tab.value)
+})
+onDeactivated(() => {
+  rememberProductionScroll(tab.value)
+})
 const meta = ref({})
 const overview = ref(null)
 const today = ref([])
@@ -279,8 +370,24 @@ onMounted(async () => {
       </el-alert>
     </div>
 
-    <el-tabs v-model="tab" class="pc-tabs">
-      <el-tab-pane label="生产总览" name="overview">
+    <CenterGroupedTabs
+      v-model="tab"
+      class="pc-tabs"
+      :tabs="PRODUCTION_TABS"
+      :groups="PRODUCTION_TAB_GROUPS"
+      aria-label="生产协同功能标签"
+    />
+    <p class="pc-cache-hint" data-testid="production-cache-hint">
+      常用入口已置顶，其余标签按业务域分组；最近访问的 {{ CENTER_TAB_CACHE_LIMIT }} 个业务页面会保留筛选与填写内容（已缓存 {{ visitedProductionTabs.length }}/{{ CENTER_TAB_CACHE_LIMIT }}）。
+    </p>
+    <div
+      ref="productionStageEl"
+      class="pc-tab-stage"
+      :data-active-tab="tab"
+      :data-cached-tabs="visitedProductionTabs.join(',')"
+      :data-cache-limit="CENTER_TAB_CACHE_LIMIT"
+    >
+      <section v-if="tab === 'overview'" class="pc-pane" aria-label="生产总览">
         <div v-if="overview" class="metric-grid">
           <div class="metric"><span class="label">今日计划产量</span><strong>{{ overview.today_plan_qty }}</strong></div>
           <div class="metric"><span class="label">今日实际投产</span><strong>{{ overview.today_actual_qty }}</strong></div>
@@ -317,9 +424,9 @@ onMounted(async () => {
             </el-table-column>
           </el-table>
         </el-card>
-      </el-tab-pane>
+      </section>
 
-      <el-tab-pane label="AI 智能排程" name="schedule">
+      <section v-if="tab === 'schedule'" class="pc-pane" aria-label="AI 智能排程">
         <el-card shadow="never">
           <el-space wrap>
             <el-input v-model="scheduleForm.reason" placeholder="排程说明（可留空）" style="width: 240px" />
@@ -395,53 +502,9 @@ onMounted(async () => {
             </el-table-column>
           </el-table>
         </el-card>
-      </el-tab-pane>
+      </section>
 
-      <el-tab-pane label="生产订单" name="orders">
-        <ProductionOrders />
-      </el-tab-pane>
-
-      <el-tab-pane label="生产线管理" name="lines">
-        <ProductionLines />
-      </el-tab-pane>
-
-      <el-tab-pane label="BOM 与工艺" name="bom">
-        <BomVersions />
-      </el-tab-pane>
-
-      <el-tab-pane label="设备维护" name="equipment">
-        <EquipmentMaintenance />
-      </el-tab-pane>
-
-      <el-tab-pane label="批次追溯" name="trace">
-        <BatchTrace />
-      </el-tab-pane>
-
-      <el-tab-pane label="交接班" name="handover">
-        <ShiftHandover />
-      </el-tab-pane>
-
-      <el-tab-pane label="成本与利润" name="cost">
-        <CostProfit />
-      </el-tab-pane>
-
-      <el-tab-pane label="MRP 与采购协同" name="mrp">
-        <ProductionMaterials mode="mrp" />
-      </el-tab-pane>
-
-      <el-tab-pane label="备料与领料" name="prep">
-        <ProductionMaterials mode="prep" />
-      </el-tab-pane>
-
-      <el-tab-pane label="生产超领" name="overissue">
-        <ProductionMaterials mode="overissue" />
-      </el-tab-pane>
-
-      <el-tab-pane label="损坏与退料" name="damage">
-        <ProductionMaterials mode="damage" />
-      </el-tab-pane>
-
-      <el-tab-pane label="异常中心" name="exceptions">
+      <section v-if="tab === 'exceptions'" class="pc-pane" aria-label="异常中心">
         <el-card shadow="never">
           <el-space>
             <el-button type="primary" @click="scanExceptions">扫描异常</el-button>
@@ -466,13 +529,9 @@ onMounted(async () => {
             </template>
           </el-table-column>
         </el-table>
-      </el-tab-pane>
+      </section>
 
-      <el-tab-pane label="AI 生产知识" name="knowledge">
-        <KnowledgeCenter />
-      </el-tab-pane>
-
-      <el-tab-pane label="AI 学习与分析" name="learning">
+      <section v-if="tab === 'learning'" class="pc-pane" aria-label="AI 学习与分析">
         <el-space class="section">
           <el-button @click="loadLearning">重新分析</el-button>
           <span class="hint">只基于已完工工单的真实结果，样本不足时不给出结论</span>
@@ -529,8 +588,11 @@ onMounted(async () => {
             />
           </el-card>
         </template>
-      </el-tab-pane>
-    </el-tabs>
+      </section>
+      <KeepAlive :include="productionCacheInclude" :max="CENTER_TAB_CACHE_LIMIT">
+        <component :is="activeComponentWrapper" v-if="activeComponentWrapper" :key="tab" />
+      </KeepAlive>
+    </div>
 
     <el-dialog v-model="urgentDialog" title="加急插单分析" width="760px">
       <el-form label-width="90px">
@@ -587,6 +649,19 @@ onMounted(async () => {
 <style scoped>
 .pc-tabs {
   margin-top: 8px;
+}
+.pc-cache-hint {
+  margin: 8px 2px 0;
+  color: var(--erp-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pc-tab-stage {
+  margin-top: 10px;
+  min-width: 0;
+}
+.pc-tab-stage :deep(.center-tab-panel) {
+  min-width: 0;
 }
 .section-errors {
   display: grid;
