@@ -4,25 +4,31 @@
  * 分组展开状态按账号记在 localStorage；搜索时强制展开全部命中分组。
  */
 import { computed, ref, watch } from 'vue'
-import { favoriteNavItems, isFavorite, toggleFavorite } from '../utils/nav'
+import {
+  favoriteNavItems,
+  openGroupsStorageKey,
+  readFavoriteNames,
+  toggleFavorite,
+} from '../utils/nav'
 
 const props = defineProps({
   groups: { type: Array, default: () => [] },
   recent: { type: Array, default: () => [] },
   activePath: { type: String, default: '' },
   collapsed: { type: Boolean, default: false },
+  // 当前账号 id：收藏 / 最近访问 / 分组展开状态均按 user_id 隔离
+  owner: { type: String, default: '' },
   // 菜单加载状态：loading / error / empty / ready（默认 ready 保持旧调用方兼容）
   state: { type: String, default: 'ready' },
   stateText: { type: String, default: '' },
 })
 const emit = defineEmits(['retry'])
 
-const OPEN_KEY = 'erp.nav.openGroups'
 const keyword = ref('')
 
 function readOpenGroups() {
   try {
-    const value = JSON.parse(localStorage.getItem(OPEN_KEY) || 'null')
+    const value = JSON.parse(localStorage.getItem(openGroupsStorageKey(props.owner)) || 'null')
     return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : null
   } catch {
     return null
@@ -33,11 +39,24 @@ const activeGroup = computed(
   () => props.groups.find((group) => group.items.some((item) => item.path === props.activePath))?.name,
 )
 
-const savedOpenGroups = readOpenGroups()
-const openGroups = ref(new Set(savedOpenGroups || (activeGroup.value ? [activeGroup.value] : [])))
+const openGroups = ref(new Set())
+
+function loadOpenGroups() {
+  const saved = readOpenGroups()
+  const active = activeGroup.value
+  const next = new Set(saved || (active ? [active] : []))
+  if (active) next.add(active)
+  openGroups.value = next
+}
+
+loadOpenGroups()
 
 function persist() {
-  localStorage.setItem(OPEN_KEY, JSON.stringify([...openGroups.value]))
+  try {
+    localStorage.setItem(openGroupsStorageKey(props.owner), JSON.stringify([...openGroups.value]))
+  } catch {
+    // 存储不可用时仅本次会话内生效
+  }
 }
 
 function isOpen(name) {
@@ -83,37 +102,53 @@ const filteredGroups = computed(() => {
 // 菜单未就绪（加载中/失败/空菜单）时不展示旧分组、收藏与最近访问，避免误用旧账号或本地全量菜单
 const visibleGroups = computed(() => (props.state === 'ready' ? filteredGroups.value : []))
 
-// 当前页在分组里已经有高亮，最近访问里不再重复出现
-const recentItems = computed(() => props.recent.filter((item) => item.path !== props.activePath))
-
 // 收藏用版本号触发重算：收藏状态存在 localStorage，切换后侧栏立即刷新
 const favoriteVersion = ref(0)
-const favoriteItems = computed(() => {
-  favoriteVersion.value
-  return favoriteNavItems(buildRouteProxies()).filter((item) => item.path !== props.activePath)
-})
-
-function buildRouteProxies() {
+const routeProxies = computed(() =>
   // SideNav 只拿到分组后的导航项，这里还原成 visibleRoutes 需要的 { name, meta } 结构
-  return props.groups.flatMap((group) =>
+  props.groups.flatMap((group) =>
     group.items.map((item) => ({
       name: item.name,
       // 还原成与 workspaceRoutes 一致的相对 path（无前导 /），让 toNavItem 生成的绝对路径不会变成 //xxx
       path: String(item.path || '').replace(/^\/+/, ''),
       meta: { title: item.title, icon: item.icon, desc: item.desc, group: group.name },
     })),
-  )
-}
+  ),
+)
+
+const favoriteSet = computed(() => {
+  favoriteVersion.value
+  return new Set(readFavoriteNames())
+})
+
+const favoriteItems = computed(() => {
+  favoriteVersion.value
+  return favoriteNavItems(routeProxies.value).filter((item) => item.path !== props.activePath)
+})
+
+// 当前页在分组里已经有高亮；收藏页已在「收藏」区展示，最近访问不再重复出现
+const recentItems = computed(() =>
+  props.recent.filter((item) => item.path !== props.activePath && !favoriteSet.value.has(item.name)),
+)
 
 function isFav(name) {
-  favoriteVersion.value
-  return isFavorite(name)
+  return favoriteSet.value.has(name)
 }
 
 function toggleFav(name) {
   toggleFavorite(name)
   favoriteVersion.value += 1
 }
+
+// 切换账号：重新加载该账号的分组展开状态与收藏，清空筛选关键字
+watch(
+  () => props.owner,
+  () => {
+    keyword.value = ''
+    loadOpenGroups()
+    favoriteVersion.value += 1
+  },
+)
 
 function clearKeyword() {
   keyword.value = ''
@@ -254,9 +289,9 @@ function clearKeyword() {
 }
 
 .nav-filter:focus-within {
-  border-color: #818cf8;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.2);
+  border-color: var(--erp-nav-focus);
+  background: var(--erp-nav-control-hover);
+  box-shadow: 0 0 0 2px var(--erp-primary-ring);
 }
 
 .filter-icon {
@@ -326,7 +361,7 @@ function clearKeyword() {
 }
 
 .recent-item .item-icon {
-  color: #818cf8;
+  color: var(--erp-nav-accent);
 }
 
 .nav-group + .nav-group {
@@ -354,11 +389,11 @@ function clearKeyword() {
 
 .group-head:hover {
   background: var(--erp-nav-hover);
-  color: var(--erp-text-primary);
+  color: var(--erp-nav-text-active);
 }
 
 .group-head:focus-visible {
-  outline: 2px solid #818cf8;
+  outline: 2px solid var(--erp-nav-focus);
   outline-offset: 1px;
 }
 
@@ -416,7 +451,7 @@ function clearKeyword() {
 }
 
 .nav-item:focus-visible {
-  outline: 2px solid #818cf8;
+  outline: 2px solid var(--erp-nav-focus);
   outline-offset: -2px;
 }
 
@@ -435,11 +470,11 @@ function clearKeyword() {
   height: 16px;
   transform: translateY(-50%);
   border-radius: 0 2px 2px 0;
-  background: #818cf8;
+  background: var(--erp-nav-accent);
 }
 
 .nav-item.active .item-icon {
-  color: #a5b4fc;
+  color: var(--erp-nav-accent-soft);
 }
 
 /* 收藏：整行悬停时出现星标，已收藏常亮 */
@@ -477,17 +512,17 @@ function clearKeyword() {
 
 .star-btn.on {
   opacity: 1;
-  color: #f59e0b;
+  color: var(--erp-nav-star);
 }
 
 .star-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fbbf24;
+  background: var(--erp-nav-control-hover);
+  color: var(--erp-nav-star-hover);
 }
 
 .star-btn:focus-visible {
   opacity: 1;
-  outline: 2px solid #818cf8;
+  outline: 2px solid var(--erp-nav-focus);
   outline-offset: 1px;
 }
 
@@ -541,7 +576,7 @@ function clearKeyword() {
   width: 3px;
   height: 16px;
   border-radius: 2px;
-  background: #818cf8;
+  background: var(--erp-nav-accent);
 }
 
 .nav-empty {
@@ -569,7 +604,7 @@ function clearKeyword() {
   border: 0;
   padding: 0;
   background: transparent;
-  color: #a5b4fc;
+  color: var(--erp-nav-accent-soft);
   text-decoration: underline;
   cursor: pointer;
   font-family: inherit;

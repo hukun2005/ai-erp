@@ -21,6 +21,7 @@ import {
   buildNavGroupsFromMenu,
   recentNavItems,
   rememberVisit,
+  setNavStorageOwner,
 } from '../utils/nav'
 import {
   accessibleRoutesFor,
@@ -34,6 +35,7 @@ import CommandPalette from '../components/CommandPalette.vue'
 import AiContextPanel from '../components/AiContextPanel.vue'
 import MobileTabBar from '../components/MobileTabBar.vue'
 import SideNav from '../components/SideNav.vue'
+import PageTabs from '../components/layout/PageTabs.vue'
 import GlobalDocumentImportDrawer from '../components/GlobalDocumentImportDrawer.vue'
 import BusinessCreationCenter from '../components/creation/BusinessCreationCenter.vue'
 import { useBreakpoint } from '../composables/useBreakpoint'
@@ -233,6 +235,9 @@ function tabAccessPredicate(tab) {
 watch(
   [() => userStore.user?.id, () => userStore.menu, () => userStore.menuUsable],
   () => {
+    // 导航本地偏好（最近访问/收藏/分组展开）与页签一致，按当前账号 user_id 隔离
+    setNavStorageOwner(userStore.userId)
+    recentVersion.value += 1
     tabsStore.bindAccount(userStore.user?.id, tabAccessPredicate)
     // 菜单快照由失败恢复为可用（或守卫刚写入新快照）后，补记当前合法页面的一级页签
     if (route.name && route.meta?.title && canAccessRouteName(userStore, route.name)) {
@@ -346,6 +351,15 @@ function onVisibilityChange() {
   if (!document.hidden) refreshPermissions()
 }
 
+// 窗口重新获得焦点时避免短时间内重复拉取权限（多窗口切换/弹窗关闭会连续触发 focus）
+let lastFocusRefresh = 0
+function onWindowFocus() {
+  const now = Date.now()
+  if (now - lastFocusRefresh < 5000) return
+  lastFocusRefresh = now
+  refreshPermissions()
+}
+
 function openDocImportFromHeader() {
   openDocumentImport({ source: 'global-header', label: '全局入口' })
 }
@@ -354,7 +368,7 @@ onMounted(() => {
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('erp-perm-changed', onPermChanged)
-  window.addEventListener('focus', onPermChanged)
+  window.addEventListener('focus', onWindowFocus)
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (userStore.token) refreshPermissions()
   loadUnread()
@@ -367,7 +381,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('erp-perm-changed', onPermChanged)
-  window.removeEventListener('focus', onPermChanged)
+  window.removeEventListener('focus', onWindowFocus)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   if (unreadTimer) clearInterval(unreadTimer)
   if (permTimer) clearInterval(permTimer)
@@ -405,6 +419,7 @@ async function handleLogout() {
         :recent="recent"
         :active-path="route.path"
         :collapsed="collapsed"
+        :owner="userStore.userId"
         :state="navState"
         :state-text="navStateText"
         @retry="refreshPermissions"
@@ -428,6 +443,7 @@ async function handleLogout() {
             :groups="groups"
             :recent="recent"
             :active-path="route.path"
+            :owner="userStore.userId"
             :state="navState"
             :state-text="navStateText"
             @retry="refreshPermissions"
@@ -634,42 +650,17 @@ async function handleLogout() {
         </div>
       </header>
 
-      <nav v-if="!isMobile && tabs.length" class="page-tabs" aria-label="已打开页面" data-testid="page-tabs">
-        <div class="tabs-scroll">
-          <button
-            v-for="tab in tabs"
-            :key="tab.path"
-            type="button"
-            class="page-tab"
-            :class="{ active: isActiveTab(tab) }"
-            :title="tab.title"
-            @click="openTab(tab)"
-          >
-            <span class="tab-title">{{ tab.title }}</span>
-            <span
-              v-if="!tab.fixed"
-              class="tab-close"
-              role="button"
-              :aria-label="`关闭 ${tab.title}`"
-              @click.stop="closeTab(tab)"
-            >
-              <el-icon><Close /></el-icon>
-            </span>
-          </button>
-        </div>
-        <el-dropdown trigger="click" placement="bottom-end">
-          <button type="button" class="tabs-more" aria-label="页签操作" title="页签操作">
-            <el-icon><MoreFilled /></el-icon>
-          </button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item @click="refreshCurrent">刷新当前页</el-dropdown-item>
-              <el-dropdown-item @click="closeOtherTabs">关闭其他页签</el-dropdown-item>
-              <el-dropdown-item @click="closeAllTabs">关闭全部页签</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-      </nav>
+      <PageTabs
+        v-if="!isMobile"
+        :tabs="tabs"
+        :current-full-path="route.fullPath"
+        :current-path="route.path"
+        @open="openTab"
+        @close="closeTab"
+        @refresh="refreshCurrent"
+        @close-others="closeOtherTabs"
+        @close-all="closeAllTabs"
+      />
 
       <main class="content">
         <div v-if="!menuUsable" class="shell-state" data-testid="menu-state" role="status">
@@ -756,19 +747,19 @@ async function handleLogout() {
   height: 30px;
   border-radius: 9px;
   background: linear-gradient(135deg, var(--erp-nav-brand-from), var(--erp-nav-brand-to));
-  color: #fff;
+  color: var(--erp-text-inverse);
   font-weight: 700;
   font-size: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+  box-shadow: var(--erp-nav-brand-shadow);
 }
 
 .brand-text strong {
   display: block;
-  color: #fff;
+  color: var(--erp-nav-text-active);
   font-size: 15px;
   line-height: 1.2;
   letter-spacing: 0.2px;
@@ -819,14 +810,14 @@ async function handleLogout() {
   height: 28px;
   border: none;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #cbd5e1;
+  background: var(--erp-nav-bg-elevated);
+  color: var(--erp-nav-text);
   cursor: pointer;
 }
 
 .drawer-close:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--erp-nav-control-hover);
+  color: var(--erp-nav-text-active);
 }
 
 .workspace {
@@ -864,6 +855,7 @@ async function handleLogout() {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: nowrap;
   gap: var(--erp-button-gap);
   min-width: 0;
 }
@@ -969,9 +961,10 @@ async function handleLogout() {
 .search-btn {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   height: var(--erp-topbar-control-size);
-  padding: 0 10px;
+  padding: 0 var(--erp-topbar-pill-padding-x);
   border: 1px solid var(--erp-border-base);
   border-radius: var(--erp-radius-md);
   background: var(--erp-surface-input);
@@ -1013,9 +1006,10 @@ async function handleLogout() {
 .doc-import-btn {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   height: var(--erp-topbar-control-size);
-  padding: 0 11px;
+  padding: 0 var(--erp-topbar-pill-padding-x);
   border: 1px solid var(--erp-border-base);
   border-radius: var(--erp-radius-md);
   background: var(--erp-surface-card);
@@ -1050,39 +1044,6 @@ async function handleLogout() {
   outline-offset: 1px;
 }
 
-.create-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: var(--erp-topbar-control-size);
-  padding: 0 13px;
-  border: 1px solid transparent;
-  border-radius: var(--erp-radius-md);
-  background: var(--erp-primary);
-  color: var(--erp-on-primary);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: var(--erp-font-weight-semibold);
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: 0 1px 2px var(--erp-primary-ring);
-  transition: background var(--erp-transition), box-shadow var(--erp-transition);
-}
-
-.create-btn:hover {
-  background: var(--erp-primary-hover);
-  box-shadow: 0 4px 12px var(--erp-primary-ring);
-}
-
-.create-btn:active {
-  background: var(--erp-primary-active);
-}
-
-.create-btn:focus-visible {
-  outline: var(--erp-focus-outline);
-  outline-offset: 1px;
-}
-
 /* 「更多工具」仅手机端出现；桌面端由中栏的独立高频入口承担 */
 .topbar-tools {
   display: none;
@@ -1091,9 +1052,10 @@ async function handleLogout() {
 .ai-chip {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 5px;
   height: var(--erp-topbar-control-size);
-  padding: 0 11px;
+  padding: 0 var(--erp-topbar-pill-padding-x);
   border-radius: var(--erp-radius-pill);
   background: var(--erp-primary-soft);
   color: var(--erp-primary);
@@ -1117,6 +1079,7 @@ async function handleLogout() {
 .user-chip {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 7px;
   height: var(--erp-topbar-control-size);
   padding: 0 8px 0 3px;
@@ -1168,96 +1131,7 @@ async function handleLogout() {
   background: var(--erp-bg-body);
 }
 
-/* 页签栏：多页签切换与关闭 */
-.page-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--erp-tabs-height);
-  padding: 0 12px;
-  background: var(--erp-surface-topbar);
-  border-bottom: 1px solid var(--erp-border-base);
-  flex-shrink: 0;
-}
-
-.tabs-scroll {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.tabs-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.page-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--erp-radius-sm);
-  background: transparent;
-  color: var(--erp-text-secondary);
-  font-size: var(--erp-font-size-sm);
-  font-family: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--erp-transition), color var(--erp-transition);
-}
-
-.page-tab:hover {
-  background: var(--erp-bg-hover);
-  color: var(--erp-text-primary);
-}
-
-.page-tab.active {
-  background: var(--erp-primary-soft);
-  border-color: var(--erp-primary-border);
-  color: var(--erp-primary);
-  font-weight: var(--erp-font-weight-semibold);
-}
-
-.tab-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  font-size: 10px;
-  color: inherit;
-  opacity: 0.55;
-}
-
-.tab-close:hover {
-  background: var(--erp-bg-hover);
-  opacity: 1;
-}
-
-.tabs-more {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: var(--erp-radius-sm);
-  background: transparent;
-  color: var(--erp-text-tertiary);
-  cursor: pointer;
-}
-
-.tabs-more:hover {
-  background: var(--erp-bg-hover);
-  color: var(--erp-text-primary);
-}
-
+/* 页签栏样式已拆分为独立组件 components/layout/PageTabs.vue */
 .density-active {
   font-weight: var(--erp-font-weight-semibold);
   color: var(--erp-primary);
@@ -1300,6 +1174,13 @@ async function handleLogout() {
 
 .page-fade-leave-to {
   opacity: 0;
+}
+
+/* 中等宽度桌面：先隐藏低优先级的快捷键提示，保留搜索文字与全部入口 */
+@media (max-width: 1360px) {
+  .search-btn kbd {
+    display: none;
+  }
 }
 
 /* 窄桌面 / 平板：搜索缩短为图标，AI 与用户名收为图标（aria-label 保留） */
@@ -1363,8 +1244,6 @@ async function handleLogout() {
     display: none;
   }
 
-  .quick-create-dropdown,
-  .create-btn,
   .bell-btn,
   .ai-chip,
   .theme-btn {
@@ -1408,9 +1287,9 @@ async function handleLogout() {
   gap: 6px;
   margin: 8px 10px 0;
   padding: 6px 8px;
-  border: 1px solid rgba(251, 191, 36, 0.35);
+  border: 1px solid var(--erp-warning-border);
   border-radius: var(--erp-radius-sm);
-  color: #fcd34d;
+  color: var(--erp-nav-warning);
   font-size: 11px;
   line-height: 1.4;
 }
@@ -1420,7 +1299,7 @@ async function handleLogout() {
   margin-left: auto;
   border: 0;
   background: transparent;
-  color: #fcd34d;
+  color: var(--erp-nav-warning);
   text-decoration: underline;
   cursor: pointer;
   font-family: inherit;

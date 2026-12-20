@@ -139,6 +139,15 @@
   --erp-nav-divider: rgba(255, 255, 255, 0.07);
   --erp-nav-brand-from: #6366f1;
   --erp-nav-brand-to: #8b5cf6;
+  --erp-nav-brand-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+  /* 侧栏强调色/交互色：侧栏始终深色，不随明暗主题反转 */
+  --erp-nav-accent: #818cf8;
+  --erp-nav-accent-soft: #a5b4fc;
+  --erp-nav-focus: #818cf8;
+  --erp-nav-control-hover: rgba(255, 255, 255, 0.1);
+  --erp-nav-star: #f59e0b;
+  --erp-nav-star-hover: #fbbf24;
+  --erp-nav-warning: #fcd34d;
 
   /* ── 圆角 ───────────────────────────────────────────── */
   --erp-radius-xs: 4px;
@@ -188,6 +197,11 @@
   --erp-modal-padding: 24px;
   --erp-drawer-padding: 24px;
   --erp-control-gap: 6px;
+  /* 弹窗/抽屉统一内边距与滚动约束（3.1）：底部操作区固定可见，正文超长滚动 */
+  --erp-dialog-padding: 20px;
+  --erp-dialog-body-max-height: max(220px, calc(100vh - 260px));
+  --erp-dialog-footer-gap: 8px;
+  --erp-drawer-footer-padding: 12px 20px;
 
   /* 按钮语义（3.0）：高度默认跟随 Element Plus 密度映射 */
   --erp-btn-height: var(--el-component-size, 32px);
@@ -239,6 +253,7 @@
   --erp-topbar-gap: 12px;
   --erp-topbar-control-size: 34px;
   --erp-topbar-search-width: 220px;
+  --erp-topbar-pill-padding-x: 11px;
 
   /* ── 表格密度（compact 默认）────────────────────────── */
   --erp-table-font: var(--erp-font-size-base);
@@ -246,6 +261,12 @@
   --erp-table-cell-px: var(--erp-cell-padding-x);
   --erp-table-header-bg: var(--erp-bg-subtle);
   --erp-table-row-height: 40px;
+  /* 表格视觉统一（3.1）：表头高度、斑马纹、选中行、合计行 */
+  --erp-table-header-height: 38px;
+  --erp-table-zebra-bg: #fbfcfe;
+  --erp-table-row-hover-bg: var(--erp-bg-hover);
+  --erp-table-selected-bg: var(--erp-primary-soft);
+  --erp-table-summary-bg: var(--erp-bg-subtle);
 }
 
 html[data-theme='dark'] {
@@ -320,6 +341,7 @@ html[data-theme='dark'] {
   --erp-focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.28);
 
   --erp-table-header-bg: #16213a;
+  --erp-table-zebra-bg: #131e33;
 }
 
 /* ============ Element Plus 变量映射 ============ */

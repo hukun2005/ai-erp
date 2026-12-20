@@ -1,0 +1,42 @@
+{
+  "phase": "before",
+  "viewports": {},
+  "densities": {
+    "compact": {
+      "rowHeight": 42,
+      "headerHeight": 41,
+      "buttonHeight": 32
+    },
+    "standard": {
+      "rowHeight": 44,
+      "headerHeight": 43,
+      "buttonHeight": 32
+    },
+    "loose": {
+      "rowHeight": 47,
+      "headerHeight": 46,
+      "buttonHeight": 32
+    }
+  },
+  "perf": {
+    "switchDurationsMs": [
+      169,
+      171,
+      247,
+      161,
+      157
+    ],
+    "avgSwitchMs": 181,
+    "apiRequestCount": 15,
+    "duplicateRequests": [
+      [
+        "/api/auth/menus",
+        4
+      ],
+      [
+        "/api/creation-center/actions",
+        4
+      ]
+    ]
+  }
+}

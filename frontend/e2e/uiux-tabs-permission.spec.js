@@ -379,12 +379,13 @@ test('P0-TABS-02 切换账号不残留页签/菜单/最近访问/收藏/命令�
     '发票三单匹配', '总账与报表', '税务报表', '银行对账',
   ])
   await visitCenter(page, '/system-center', ['用户管理', '角色权限', '数据范围', '审计日志', '系统配置', '自动化管理', '数据交换', '审批与信用', '备份与恢复', '初始化向导'])
-  await page.evaluate(() => {
+  // 3.1：导航收藏/最近访问按 user_id 隔离存储（erp.nav.favorites.<userId>）
+  await page.evaluate((uid) => {
     localStorage.setItem(
-      'erp.nav.favorites',
+      `erp.nav.favorites.${uid}`,
       JSON.stringify(['finance-center', 'access-control', 'sales-center', 'inbox', 'dashboard']),
     )
-  })
+  }, adminState.adminId)
   const adminTabsBefore = await topTabTitles(page)
   expect(adminTabsBefore).toEqual(['经营看板', '销售中心', '生产中心', '财务中心', '系统管理中心'])
 
@@ -407,16 +408,24 @@ test('P0-TABS-02 切换账号不残留页签/菜单/最近访问/收藏/命令�
   const salesId = adminState.ids[ACCOUNTS.sales.username]
   expect(storageAfterSwitch[`erp.tabs.${salesId}`].map((tab) => tab.path)).toEqual(['/dashboard'])
 
-  // 2) 侧栏菜单 + 收藏 + 最近访问：无财务/系统管理越权入口
+  // 2) 侧栏菜单 + 收藏 + 最近访问：无财务/系统管理越权入口；管理员收藏不泄漏到销售账号
   const sidenav = page.locator('.sidenav')
   await expect(sidenav.locator('[data-page="finance-center"]')).toHaveCount(0)
   await expect(sidenav.locator('[data-page="access-control"]')).toHaveCount(0)
-  await expect(sidenav.locator('.nav-favorite')).toBeVisible()
-  expect(sorted(await sidenav.locator('.nav-favorite [data-page]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-page'))))).toEqual(sorted(['sales-center', 'inbox']))
+  await expect(sidenav.locator('.nav-favorite')).toHaveCount(0)
+  const navKeysAfterSwitch = await page.evaluate((uid) => {
+    const adminFavorites = JSON.parse(localStorage.getItem(`erp.nav.favorites.${uid}`) || '[]')
+    const salesKeys = Object.keys(localStorage).filter((key) => key.startsWith('erp.nav.'))
+    return { adminFavorites, salesKeys }
+  }, adminState.adminId)
+  expect(navKeysAfterSwitch.adminFavorites).toContain('finance-center')
+  expect(navKeysAfterSwitch.salesKeys.some((key) => key.startsWith(`erp.nav.favorites.${salesId}`))).toBe(false)
   const recentPages = await sidenav.locator('.nav-recent:not(.nav-favorite) [data-page]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-page')))
   expect(recentPages).not.toContain('finance-center')
   expect(recentPages).not.toContain('access-control')
   expect(recentPages).not.toContain('system-center')
+  expect(recentPages).not.toContain('sales-center')
+  expect(recentPages).not.toContain('production-center')
   await page.screenshot({ path: resolve(QA_DIR, 'tags-switch-sales-no-residue.png') })
 
   // 3) 全局命令面板：无越权菜单/快捷操作；远程搜索不出现敏感入口
@@ -426,7 +435,8 @@ test('P0-TABS-02 切换账号不残留页签/菜单/最近访问/收藏/命令�
   const initialPaletteText = await palette.innerText()
   expect(initialPaletteText).not.toContain('财务中心')
   expect(initialPaletteText).not.toContain('系统管理中心')
-  expect(initialPaletteText).toContain('销售中心')
+  // 3.1：最近访问按 user_id 隔离，管理员最近访问的销售中心不再泄漏给销售账号
+  expect(initialPaletteText).not.toContain('销售中心')
   const quickGroup = palette.locator('.cmd-group').filter({ hasText: '快捷操作' })
   await expect(quickGroup.locator('.cmd-item-title')).toHaveText(['新建销售订单', '新增客户'])
   await palette.locator('.cmd-input input').fill('财务')

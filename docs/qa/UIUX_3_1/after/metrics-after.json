@@ -1,0 +1,115 @@
+{
+  "phase": "after",
+  "viewports": {
+    "1920x1080": {
+      "topbarControls": 7,
+      "searchWidth": 116,
+      "createWidth": 68,
+      "toolbarHeight": 84,
+      "dialogWidth": 1060,
+      "dialogHeight": 707,
+      "stacked": false
+    },
+    "1600x900": {
+      "topbarControls": 7,
+      "searchWidth": 116,
+      "createWidth": 68,
+      "toolbarHeight": 84,
+      "dialogWidth": 1060,
+      "dialogHeight": 689,
+      "stacked": false
+    },
+    "1440x900": {
+      "topbarControls": 7,
+      "searchWidth": 116,
+      "createWidth": 68,
+      "toolbarHeight": 84,
+      "dialogWidth": 1060,
+      "dialogHeight": 689,
+      "stacked": false
+    },
+    "1366x768": {
+      "topbarControls": 7,
+      "searchWidth": 116,
+      "createWidth": 68,
+      "toolbarHeight": 84,
+      "dialogWidth": 1060,
+      "dialogHeight": 612,
+      "stacked": false
+    },
+    "1280x800": {
+      "topbarControls": 7,
+      "searchWidth": 34,
+      "createWidth": 68,
+      "toolbarHeight": 84,
+      "dialogWidth": 1060,
+      "dialogHeight": 631,
+      "stacked": false
+    },
+    "1024x768": {
+      "topbarControls": 7,
+      "searchWidth": 34,
+      "createWidth": 68,
+      "toolbarHeight": 84,
+      "dialogWidth": 973,
+      "dialogHeight": 612,
+      "stacked": false
+    },
+    "768x1024": {
+      "topbarControls": 4,
+      "searchWidth": 34,
+      "createWidth": 34,
+      "toolbarHeight": 116,
+      "dialogWidth": 722,
+      "dialogHeight": 860,
+      "stacked": true
+    },
+    "390x844": {
+      "topbarControls": 4,
+      "searchWidth": 34,
+      "createWidth": 34,
+      "toolbarHeight": 190,
+      "dialogWidth": 367,
+      "dialogHeight": 709,
+      "stacked": true
+    }
+  },
+  "densities": {
+    "compact": {
+      "rowHeight": 42,
+      "headerHeight": 38,
+      "buttonHeight": 32
+    },
+    "standard": {
+      "rowHeight": 44,
+      "headerHeight": 38,
+      "buttonHeight": 32
+    },
+    "loose": {
+      "rowHeight": 52,
+      "headerHeight": 38,
+      "buttonHeight": 32
+    }
+  },
+  "perf": {
+    "switchDurationsMs": [
+      156,
+      153,
+      155,
+      279,
+      164
+    ],
+    "avgSwitchMs": 181,
+    "apiRequestCount": 17,
+    "duplicateRequests": [
+      [
+        "/api/auth/menus",
+        5
+      ],
+      [
+        "/api/creation-center/actions",
+        5
+      ]
+    ]
+  }
+}
