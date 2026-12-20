@@ -217,13 +217,8 @@ function onMoreCommand(action) {
   margin-top: 2px;
 }
 
-.header-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--erp-button-gap);
-  flex-shrink: 0;
+/* .header-actions 基础布局统一由 styles/main.css 提供，这里只保留页头专属约束 */
+.erp-page-header .header-actions {
   max-width: 100%;
 }
 
@@ -234,7 +229,7 @@ function onMoreCommand(action) {
     gap: var(--erp-space-3);
   }
 
-  .header-actions {
+  .erp-page-header .header-actions {
     width: 100%;
     justify-content: flex-start;
   }

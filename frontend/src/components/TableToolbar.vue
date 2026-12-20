@@ -167,7 +167,7 @@ function onMore(command) {
                   :command="item.key"
                   :disabled="item.disabled"
                   :divided="item.divided"
-                  :style="item.danger ? { color: 'var(--danger)' } : {}"
+                  :style="item.danger ? { color: 'var(--erp-danger)' } : {}"
                   :data-test="`${testId}-more-${item.key}`"
                 >
                   {{ item.label }}
@@ -191,25 +191,25 @@ function onMore(command) {
 .table-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--erp-space-2);
   min-width: 0;
   max-width: 100%;
-  color: var(--erp-text-primary, var(--text, #1f2937));
+  color: var(--erp-text-primary);
 }
 .table-toolbar--plain {
-  margin-bottom: 10px;
+  margin-bottom: var(--erp-space-3);
 }
 .table-toolbar--card {
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  background: var(--erp-bg-canvas, var(--card, #fff));
-  border: 1px solid var(--erp-border-base, var(--border, #e2e8f0));
-  border-radius: var(--erp-radius-md, 8px);
+  padding: var(--erp-space-3) var(--erp-space-4);
+  margin-bottom: var(--erp-space-3);
+  background: var(--erp-surface-card);
+  border: 1px solid var(--erp-border-card);
+  border-radius: var(--erp-radius-card);
 }
 .table-toolbar--embedded {
   padding: 6px 8px;
-  background: var(--erp-bg-subtle, #f8fafc);
-  border-bottom: 1px solid var(--erp-border-base, #e2e8f0);
+  background: var(--erp-bg-subtle);
+  border-bottom: 1px solid var(--erp-border-base);
 }
 .table-toolbar--inline {
   display: inline-flex;
@@ -259,9 +259,9 @@ function onMore(command) {
 }
 .table-toolbar__summary {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--erp-font-size-sm);
   line-height: 1.5;
-  color: var(--erp-text-tertiary, var(--text-muted, #64748b));
+  color: var(--erp-text-tertiary);
   overflow-wrap: anywhere;
 }
 .table-toolbar__advanced {

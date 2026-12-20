@@ -103,6 +103,41 @@ const showCollapsedHint = computed(
   () => !keyword.value.trim() && preferredActions.value.length > 0 && restCount.value > 0 && !expanded.value,
 )
 
+/**
+ * 列表统一数据模型：搜索结果 / 常用与最近 / 普通分组共用同一套列表项模板，
+ * 不再维护三份重复模板。仅改变展示结构，权限计算、偏好、搜索与导入上下文保持不变。
+ */
+const displaySections = computed(() => {
+  if (keyword.value.trim()) {
+    return groupedFiltered.value.map((section) => ({
+      key: `search-${section.name}`,
+      name: section.name,
+      items: section.items,
+      expandRest: false,
+    }))
+  }
+  const sections = []
+  if (preferredActions.value.length) {
+    sections.push({
+      key: 'preferred',
+      name: '常用与最近',
+      items: preferredActions.value,
+      expandRest: showCollapsedHint.value,
+    })
+  }
+  if (!showCollapsedHint.value) {
+    for (const section of groupedRest.value) {
+      sections.push({
+        key: `rest-${section.name}`,
+        name: section.name,
+        items: section.items,
+        expandRest: false,
+      })
+    }
+  }
+  return sections
+})
+
 const preferredMode = computed(() => preferredCreationMode(detailAction.value, prefs.value))
 const modeOrder = computed(() =>
   preferredMode.value === 'import' ? ['import', 'manual'] : ['manual', 'import'],
@@ -246,8 +281,13 @@ function onPermChanged() {
   loadActions({ silent: true })
 }
 
+let lastFocusLoad = 0
 function onFocus() {
   if (!userStore.token) return
+  // 窗口焦点短时间反复触发时避免重复请求动作清单（权限变更走 erp-perm-changed 立即刷新）
+  const now = Date.now()
+  if (now - lastFocusLoad < 10000) return
+  lastFocusLoad = now
   loadActions({ silent: true })
 }
 
@@ -368,53 +408,12 @@ onBeforeUnmount(() => {
             <span>可尝试搜索“销售订单”“入库单”或“智能文档导入”</span>
           </div>
 
-          <template v-else-if="keyword.trim()">
-            <section v-for="section in groupedFiltered" :key="section.name" class="creation-group">
+          <template v-else>
+            <section v-for="section in displaySections" :key="section.key" class="creation-group">
               <h3 class="creation-group-title">
                 {{ section.name }} <span class="creation-group-count">{{ section.items.length }}</span>
               </h3>
               <div v-for="item in section.items" :key="item.key" class="creation-item-row">
-                <button
-                  type="button"
-                  role="option"
-                  class="creation-item"
-                  :class="{ selected: detailAction?.key === item.key }"
-                  :aria-selected="detailAction?.key === item.key"
-                  :data-testid="`creation-action-${item.key}`"
-                  :data-action-key="item.key"
-                  @click="selectAction(item)"
-                >
-                  <el-icon class="creation-item-icon"><component :is="item.icon" /></el-icon>
-                  <span class="creation-item-main">
-                    <span class="creation-item-label">{{ item.label }}</span>
-                    <span class="creation-item-sub">{{ item.center }} · {{ item.group }}</span>
-                  </span>
-                  <span class="creation-item-tags">
-                    <span v-if="item.manual_allowed" class="mini-tag manual">手动</span>
-                    <span v-if="item.import_allowed" class="mini-tag import">导入</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  class="creation-fav-btn"
-                  :class="{ active: isFavorite(item.key) }"
-                  :aria-label="isFavorite(item.key) ? `取消置顶 ${item.label}` : `置顶 ${item.label}`"
-                  :title="isFavorite(item.key) ? '取消置顶' : '置顶为常用'"
-                  :data-testid="`creation-favorite-${item.key}`"
-                  @click="toggleFavorite(item.key)"
-                >
-                  <el-icon><StarFilled v-if="isFavorite(item.key)" /><Star v-else /></el-icon>
-                </button>
-              </div>
-            </section>
-          </template>
-
-          <template v-else>
-            <section v-if="preferredActions.length" class="creation-group">
-              <h3 class="creation-group-title">
-                常用与最近 <span class="creation-group-count">{{ preferredActions.length }}</span>
-              </h3>
-              <div v-for="item in preferredActions" :key="item.key" class="creation-item-row">
                 <button
                   type="button"
                   role="option"
@@ -448,60 +447,17 @@ onBeforeUnmount(() => {
                   <el-icon><StarFilled v-if="isFavorite(item.key)" /><Star v-else /></el-icon>
                 </button>
               </div>
+              <button
+                v-if="section.expandRest"
+                type="button"
+                class="creation-expand"
+                data-testid="creation-center-expand"
+                @click="expanded = true"
+              >
+                <span>展开全部业务类型（还有 {{ restCount }} 项）</span>
+                <el-icon><ArrowDown /></el-icon>
+              </button>
             </section>
-
-            <button
-              v-if="showCollapsedHint"
-              type="button"
-              class="creation-expand"
-              data-testid="creation-center-expand"
-              @click="expanded = true"
-            >
-              <span>展开全部业务类型（还有 {{ restCount }} 项）</span>
-              <el-icon><ArrowDown /></el-icon>
-            </button>
-
-            <template v-else>
-              <section v-for="section in groupedRest" :key="section.name" class="creation-group">
-                <h3 class="creation-group-title">
-                  {{ section.name }} <span class="creation-group-count">{{ section.items.length }}</span>
-                </h3>
-                <div v-for="item in section.items" :key="item.key" class="creation-item-row">
-                  <button
-                    type="button"
-                    role="option"
-                    class="creation-item"
-                    :class="{ selected: detailAction?.key === item.key }"
-                    :aria-selected="detailAction?.key === item.key"
-                    :data-testid="`creation-action-${item.key}`"
-                    :data-action-key="item.key"
-                    @click="selectAction(item)"
-                  >
-                    <el-icon class="creation-item-icon"><component :is="item.icon" /></el-icon>
-                    <span class="creation-item-main">
-                      <span class="creation-item-label">{{ item.label }}</span>
-                      <span class="creation-item-sub">{{ item.center }} · {{ item.group }}</span>
-                    </span>
-                    <span class="creation-item-tags">
-                      <span v-if="isFavorite(item.key)" class="mini-tag pin">置顶</span>
-                      <span v-if="item.manual_allowed" class="mini-tag manual">手动</span>
-                      <span v-if="item.import_allowed" class="mini-tag import">导入</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="creation-fav-btn"
-                    :class="{ active: isFavorite(item.key) }"
-                    :aria-label="isFavorite(item.key) ? `取消置顶 ${item.label}` : `置顶 ${item.label}`"
-                    :title="isFavorite(item.key) ? '取消置顶' : '置顶为常用'"
-                    :data-testid="`creation-favorite-${item.key}`"
-                    @click="toggleFavorite(item.key)"
-                  >
-                    <el-icon><StarFilled v-if="isFavorite(item.key)" /><Star v-else /></el-icon>
-                  </button>
-                </div>
-              </section>
-            </template>
           </template>
         </div>
 
@@ -572,7 +528,7 @@ onBeforeUnmount(() => {
                   </div>
                   <el-button
                     v-if="detailAction.import_allowed"
-                    type="success"
+                    class="mode-submit import-submit"
                     size="large"
                     data-testid="creation-import-submit"
                     @click="runImport"
@@ -580,7 +536,7 @@ onBeforeUnmount(() => {
                     智能文档导入
                   </el-button>
                   <template v-else>
-                    <el-button type="success" size="large" disabled data-testid="creation-import-unavailable">
+                    <el-button class="mode-submit import-submit" size="large" disabled data-testid="creation-import-unavailable">
                       智能文档导入不可用
                     </el-button>
                     <p class="mode-reason" data-testid="creation-import-reason">
@@ -615,33 +571,34 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   gap: 5px;
-  height: var(--erp-topbar-control-size, 34px);
-  padding: 0 13px;
+  height: var(--erp-topbar-control-size);
+  padding: 0 var(--erp-topbar-pill-padding-x);
   border: 1px solid transparent;
-  border-radius: var(--erp-radius-md, 8px);
-  background: var(--erp-primary, #2563eb);
-  color: var(--erp-on-primary, #fff);
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-primary);
+  color: var(--erp-on-primary);
   font-family: inherit;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: var(--erp-font-weight-semibold);
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 1px 2px var(--erp-primary-ring, rgba(37, 99, 235, 0.22));
-  transition: background 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: 0 1px 2px var(--erp-primary-ring);
+  transition: background var(--erp-transition), box-shadow var(--erp-transition);
 }
 
 .creation-trigger:hover {
-  background: var(--erp-primary-hover, #1d4ed8);
-  box-shadow: 0 4px 12px var(--erp-primary-ring, rgba(37, 99, 235, 0.22));
+  background: var(--erp-primary-hover);
+  box-shadow: 0 4px 12px var(--erp-primary-ring);
 }
 
 .creation-trigger:active {
-  background: var(--erp-primary-active, #1e40af);
+  background: var(--erp-primary-active);
 }
 
 .creation-trigger:focus-visible {
-  outline: var(--erp-focus-outline, 2px solid var(--erp-primary, #2563eb));
+  outline: var(--erp-focus-outline);
   outline-offset: 1px;
 }
 
@@ -657,42 +614,42 @@ onBeforeUnmount(() => {
 }
 
 .creation-dialog-mark {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--erp-radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--erp-primary-soft, #eff6ff);
-  color: var(--erp-primary, #2563eb);
-  border: 1px solid var(--erp-primary-border, #bfdbfe);
-  font-size: 18px;
+  background: var(--erp-primary-soft);
+  color: var(--erp-primary);
+  border: 1px solid var(--erp-primary-border);
+  font-size: 17px;
 }
 
 .creation-dialog-title h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--erp-font-size-lg);
   line-height: 1.3;
-  color: var(--erp-text-primary, #0f172a);
+  color: var(--erp-text-primary);
 }
 
 .creation-dialog-title p {
-  margin: 3px 0 0;
-  font-size: 12.5px;
+  margin: 2px 0 0;
+  font-size: var(--erp-font-size-sm);
   line-height: 1.5;
-  color: var(--erp-text-tertiary, #5b6779);
+  color: var(--erp-text-tertiary);
 }
 
 .creation-center {
-  color: var(--erp-text-primary, #0f172a);
+  color: var(--erp-text-primary);
 }
 
 .creation-search-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 10px;
 }
 
 .creation-search-row :deep(.el-input) {
@@ -702,41 +659,41 @@ onBeforeUnmount(() => {
 
 .creation-count {
   flex-shrink: 0;
-  font-size: 12px;
-  color: var(--erp-text-tertiary, #5b6779);
+  font-size: var(--erp-font-size-xs);
+  color: var(--erp-text-tertiary);
   white-space: nowrap;
 }
 
 .creation-body {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-  gap: 16px;
-  min-height: 340px;
+  gap: 12px;
+  min-height: 320px;
 }
 
 .creation-list {
-  border: 1px solid var(--erp-border-base, #e2e8f0);
-  border-radius: 12px;
-  background: var(--erp-bg-subtle, #f8fafc);
-  padding: 8px;
-  max-height: min(60vh, 560px);
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-lg);
+  background: var(--erp-bg-subtle);
+  padding: 6px;
+  max-height: min(58vh, 540px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .creation-group + .creation-group {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .creation-group-title {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 8px 4px;
-  font-size: 11.5px;
-  font-weight: 600;
+  margin: 6px 8px 3px;
+  font-size: var(--erp-font-size-xs);
+  font-weight: var(--erp-font-weight-semibold);
   letter-spacing: 0.03em;
-  color: var(--erp-text-tertiary, #5b6779);
+  color: var(--erp-text-tertiary);
 }
 
 .creation-group-count {
@@ -746,11 +703,11 @@ onBeforeUnmount(() => {
   min-width: 18px;
   height: 16px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: var(--erp-bg-hover, #f1f5f9);
+  border-radius: var(--erp-radius-pill);
+  background: var(--erp-bg-hover);
   font-size: 10.5px;
-  font-weight: 500;
-  color: var(--erp-text-tertiary, #5b6779);
+  font-weight: var(--erp-font-weight-medium);
+  color: var(--erp-text-tertiary);
 }
 
 .creation-item-row {
@@ -764,44 +721,45 @@ onBeforeUnmount(() => {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 8px;
+  gap: 8px;
+  padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--erp-radius-md);
   background: transparent;
   color: inherit;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background var(--erp-transition-fast), border-color var(--erp-transition-fast),
+    box-shadow var(--erp-transition-fast);
 }
 
 .creation-item:hover {
-  background: var(--erp-surface-hover, #f1f5f9);
+  background: var(--erp-surface-hover);
 }
 
 .creation-item:focus-visible {
-  outline: 2px solid var(--erp-primary, #2563eb);
+  outline: var(--erp-focus-outline);
   outline-offset: -2px;
 }
 
 .creation-item.selected {
-  background: var(--erp-surface-card, #fff);
-  border-color: var(--erp-primary-border, #bfdbfe);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  background: var(--erp-surface-card);
+  border-color: var(--erp-primary-border);
+  box-shadow: inset 2px 0 0 var(--erp-primary), var(--erp-shadow-xs);
 }
 
 .creation-item-icon {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  background: var(--erp-primary-soft, #eff6ff);
-  color: var(--erp-primary, #2563eb);
-  font-size: 15px;
+  border-radius: var(--erp-radius-sm);
+  background: var(--erp-primary-soft);
+  color: var(--erp-primary);
+  font-size: 14px;
 }
 
 .creation-item-main {
@@ -813,8 +771,8 @@ onBeforeUnmount(() => {
 }
 
 .creation-item-label {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--erp-font-size-base);
+  font-weight: var(--erp-font-weight-semibold);
   line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
@@ -822,9 +780,9 @@ onBeforeUnmount(() => {
 }
 
 .creation-item-sub {
-  font-size: 11px;
+  font-size: var(--erp-font-size-xs);
   line-height: 1.35;
-  color: var(--erp-text-tertiary, #5b6779);
+  color: var(--erp-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -866,29 +824,40 @@ onBeforeUnmount(() => {
 
 .creation-fav-btn {
   flex-shrink: 0;
-  width: 28px;
+  width: 26px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--erp-radius-sm);
   background: transparent;
-  color: var(--erp-text-disabled, #94a3b8);
+  color: var(--erp-text-tertiary);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  opacity: 0.4;
+  transition: opacity var(--erp-transition-fast), background var(--erp-transition-fast),
+    color var(--erp-transition-fast);
+}
+
+.creation-item-row:hover .creation-fav-btn,
+.creation-item-row:focus-within .creation-fav-btn {
+  opacity: 0.85;
 }
 
 .creation-fav-btn:hover {
-  background: var(--erp-surface-hover, #f1f5f9);
-  color: var(--erp-warning, #b45309);
+  background: var(--erp-surface-hover);
+  color: var(--erp-warning);
+  opacity: 1;
 }
 
 .creation-fav-btn.active {
-  color: var(--erp-warning, #b45309);
+  color: var(--erp-warning);
+  opacity: 1;
 }
 
 .creation-fav-btn:focus-visible {
-  outline: 2px solid var(--erp-primary, #2563eb);
+  outline: var(--erp-focus-outline);
   outline-offset: -2px;
+  opacity: 1;
 }
 
 .creation-expand {
@@ -954,10 +923,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border: 1px solid var(--erp-border-base, #e2e8f0);
-  border-radius: 12px;
-  background: var(--erp-surface-card, #fff);
-  max-height: min(60vh, 560px);
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-lg);
+  background: var(--erp-surface-card);
+  max-height: min(58vh, 540px);
   overflow-y: auto;
 }
 
@@ -986,16 +955,16 @@ onBeforeUnmount(() => {
 
 .detail-head-text h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--erp-font-size-lg);
   line-height: 1.35;
-  color: var(--erp-text-primary, #0f172a);
+  color: var(--erp-text-primary);
 }
 
 .detail-head-text p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--erp-font-size-sm);
   line-height: 1.55;
-  color: var(--erp-text-secondary, #475569);
+  color: var(--erp-text-secondary);
 }
 
 .detail-meta {
@@ -1039,23 +1008,23 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 11px 12px;
-  border: 1px solid var(--erp-border-base, #e2e8f0);
-  border-radius: 10px;
-  background: var(--erp-bg-subtle, #f8fafc);
+  padding: 10px 12px;
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-surface-card);
 }
 
 .mode-card.import {
-  background: var(--erp-success-soft, #f0fdf4);
-  border-color: var(--erp-success-border, #bbf7d0);
+  background: var(--erp-success-soft);
+  border-color: var(--erp-success-border);
 }
 
 .mode-card.preferred {
-  box-shadow: 0 0 0 1px var(--erp-primary-border, #bfdbfe);
+  box-shadow: 0 0 0 1px var(--erp-primary-border);
 }
 
 .mode-card.unavailable {
-  background: var(--erp-bg-subtle, #f8fafc);
+  background: var(--erp-bg-subtle);
   border-style: dashed;
 }
 
@@ -1118,6 +1087,22 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
+/* 手动新建保持唯一实心主操作；智能文档导入为清晰的次级描边操作 */
+.mode-card .import-submit.el-button {
+  --el-button-bg-color: var(--erp-surface-card);
+  --el-button-border-color: var(--erp-success-border);
+  --el-button-text-color: var(--erp-success);
+  --el-button-hover-bg-color: var(--erp-success-soft);
+  --el-button-hover-border-color: var(--erp-success);
+  --el-button-hover-text-color: var(--erp-success-hover);
+  --el-button-active-bg-color: var(--erp-success-soft);
+  --el-button-active-border-color: var(--erp-success);
+  --el-button-active-text-color: var(--erp-success-hover);
+  --el-button-disabled-bg-color: var(--erp-bg-subtle);
+  --el-button-disabled-border-color: var(--erp-border-base);
+  --el-button-disabled-text-color: var(--erp-text-disabled);
+}
+
 .mode-reason {
   margin: 0;
   font-size: 11.5px;
@@ -1142,18 +1127,52 @@ onBeforeUnmount(() => {
   color: var(--erp-text-tertiary, #5b6779);
 }
 
-@media (max-width: 720px) {
+/* 平板/窄桌面（<=860）：左右区域改为上下布局，避免业务列表与详情同时被挤压 */
+@media (max-width: 860px) {
   .creation-body {
     grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-height: 0;
   }
 
-  .creation-list,
+  .creation-list {
+    max-height: 34vh;
+  }
+
   .creation-detail {
     max-height: none;
   }
 
+  .creation-item-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 480px) {
+  .creation-dialog-title p {
+    display: none;
+  }
+
+  .creation-dialog-title {
+    gap: 8px;
+    padding-right: 16px;
+  }
+
+  .creation-search-row {
+    gap: 6px;
+  }
+
   .creation-list {
-    max-height: 36vh;
+    max-height: 32vh;
+  }
+
+  .creation-detail {
+    padding: 12px;
+  }
+
+  .detail-foot {
+    margin-top: 4px;
   }
 }
 

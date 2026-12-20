@@ -4,10 +4,44 @@
  */
 import { navGroupMeta, workspaceRoutes } from '../router/routes'
 
-const RECENT_KEY = 'erp.nav.recent'
+const RECENT_NAME = 'recent'
 const RECENT_LIMIT = 5
-const FAVORITE_KEY = 'erp.nav.favorites'
+const FAVORITE_NAME = 'favorites'
 const FAVORITE_LIMIT = 8
+const OPEN_GROUPS_NAME = 'openGroups'
+
+/**
+ * 导航本地偏好（最近访问 / 收藏 / 分组展开）按后端 user.id 隔离存储。
+ * 由外壳在账号变化时调用 setNavStorageOwner 同步；未登录/未知账号退化为 anonymous，
+ * 不读取其他账号的旧全局 key，避免切换账号后残留上一账号的收藏与访问轨迹。
+ */
+let storageOwner = ''
+
+function normalizeOwner(owner) {
+  if (owner === null || owner === undefined || owner === '') return ''
+  return String(owner)
+}
+
+export function setNavStorageOwner(owner) {
+  storageOwner = normalizeOwner(owner)
+}
+
+export function getNavStorageOwner() {
+  return storageOwner
+}
+
+export function navStorageKey(name, owner = storageOwner) {
+  const id = normalizeOwner(owner) || 'anonymous'
+  return `erp.nav.${name}.${id}`
+}
+
+function scopedKey(name) {
+  return navStorageKey(name)
+}
+
+export function openGroupsStorageKey(owner) {
+  return navStorageKey(OPEN_GROUPS_NAME, owner)
+}
 
 /** 权限判断：meta.perm 命中即可；只有 meta.permAny 时任一命中即可 */
 export function canSeeRoute(route, hasPerm, hasAnyPerm) {
@@ -91,7 +125,7 @@ export function buildNavGroupsFromMenu(menu, routes) {
 /** 最近访问的名字列表；存储损坏时当作空列表，不让导航崩掉 */
 export function readRecentNames() {
   try {
-    const value = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]')
+    const value = JSON.parse(localStorage.getItem(scopedKey(RECENT_NAME)) || '[]')
     return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
   } catch {
     return []
@@ -103,7 +137,11 @@ export function rememberVisit(name) {
   if (!name) return
   const list = readRecentNames().filter((item) => item !== name)
   list.unshift(name)
-  localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_LIMIT)))
+  try {
+    localStorage.setItem(scopedKey(RECENT_NAME), JSON.stringify(list.slice(0, RECENT_LIMIT)))
+  } catch {
+    // 隐私模式/配额不足时不阻塞导航
+  }
 }
 
 /** 最近访问对应的导航项；已无权访问或已下线的页面自动跳过 */
@@ -117,7 +155,7 @@ export function recentNavItems(routes) {
 /** 收藏的页面名列表；存储损坏时返回空数组 */
 export function readFavoriteNames() {
   try {
-    const value = JSON.parse(localStorage.getItem(FAVORITE_KEY) || '[]')
+    const value = JSON.parse(localStorage.getItem(scopedKey(FAVORITE_NAME)) || '[]')
     return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
   } catch {
     return []
@@ -135,7 +173,11 @@ export function toggleFavorite(name) {
   const index = list.indexOf(name)
   if (index >= 0) list.splice(index, 1)
   else list.unshift(name)
-  localStorage.setItem(FAVORITE_KEY, JSON.stringify(list.slice(0, FAVORITE_LIMIT)))
+  try {
+    localStorage.setItem(scopedKey(FAVORITE_NAME), JSON.stringify(list.slice(0, FAVORITE_LIMIT)))
+  } catch {
+    // 隐私模式/配额不足时仅本次会话内存生效
+  }
   return readFavoriteNames()
 }
 

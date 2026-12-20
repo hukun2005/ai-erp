@@ -233,25 +233,35 @@ function setDensity(value) {
   }
 }
 
+const NUMERIC_TYPES = new Set(['money', 'number', 'quantity', 'percent'])
+let columnLoadSeq = 0
+
+function defaultAlign(column) {
+  return NUMERIC_TYPES.has(column?.type) ? 'right' : 'left'
+}
+
 function normalizeColumns() {
   return props.columns.map((column) => ({
     visible: true,
-    align: 'left',
     ...column,
+    align: column.align || defaultAlign(column),
   }))
 }
 
 async function loadColumnConfig() {
+  const seq = ++columnLoadSeq
   columnState.value = normalizeColumns()
   if (!props.moduleKey) return
   try {
     const view = await viewConfigApi.effective({ module_key: props.moduleKey })
+    if (seq !== columnLoadSeq) return
     // 生效视图只返回可见列，用户隐藏的列要到个人视图里读 hidden，否则隐藏列会被当成新列重新出现
     let hiddenKeys = []
     try {
       const personalId = view.view_ids?.personal
       if (personalId) {
         const views = await viewConfigApi.views({ module_key: props.moduleKey })
+        if (seq !== columnLoadSeq) return
         const personal = (views.items || []).find((item) => item.id === personalId)
         hiddenKeys = personal?.columns?.hidden || []
       }
@@ -268,14 +278,14 @@ async function loadColumnConfig() {
         label: item.label || def.label,
         width: item.width || def.width,
         fixed: item.fixed || def.fixed || false,
-        align: item.align || def.align || 'left',
+        align: item.align || def.align || defaultAlign(def),
         visible: true,
       })
     }
     for (const column of props.columns) {
       if (!merged.find((item) => item.key === column.key)) {
         // 目录里没有登记的列（如不同主数据类型的差异列）默认可见，不做静默隐藏
-        merged.push({ ...column, visible: !hiddenKeys.includes(column.key) })
+        merged.push({ ...column, align: column.align || defaultAlign(column), visible: !hiddenKeys.includes(column.key) })
       }
     }
     columnState.value = merged
@@ -289,7 +299,7 @@ async function loadColumnConfig() {
     }
   } catch (error) {
     // 视图中心不可用时退回组件内置列，不影响页面可用
-    columnState.value = normalizeColumns()
+    if (seq === columnLoadSeq) columnState.value = normalizeColumns()
   }
 }
 
@@ -470,7 +480,7 @@ function clearFilters() {
   emitQuery()
 }
 
-function activeFilterCount() {
+const activeFilterCountValue = computed(() => {
   let count = keyword.value.trim() ? 1 : 0
   for (const field of props.filterFields) {
     if (field.type === 'numberrange') {
@@ -480,7 +490,7 @@ function activeFilterCount() {
     }
   }
   return count
-}
+})
 
 function normalizeOptions(field) {
   return (field.options || []).map((option) =>
@@ -605,11 +615,15 @@ function cellClass(column, value) {
   return ''
 }
 
-watch(
-  () => props.columns,
-  () => loadColumnConfig(),
-  { deep: true },
+// 只在列定义内容真正变化时重新加载视图配置：避免父组件每次渲染生成新数组触发重复请求
+const columnsSignature = computed(() =>
+  (props.columns || [])
+    .map((column) =>
+      [column.key, column.label, column.width || '', column.type || '', column.fixed || '', column.align || '', column.sortable ? 1 : 0].join(':'),
+    )
+    .join('|'),
 )
+watch(columnsSignature, () => loadColumnConfig())
 
 watch(
   () => props.keyword,
@@ -662,8 +676,8 @@ defineExpose({
       :loading="loading"
       :show-advanced="filterFields.length > 0"
       :advanced-open="filterVisible"
-      :active-filter-count="filterFields.length ? activeFilterCount() : 0"
-      :reset-visible="filterFields.length > 0 && activeFilterCount() > 0"
+      :active-filter-count="filterFields.length ? activeFilterCountValue : 0"
+      :reset-visible="filterFields.length > 0 && activeFilterCountValue > 0"
       :exportable="exportable"
       :export-loading="exportLoading"
       refreshable
@@ -868,6 +882,7 @@ defineExpose({
       :height="height || undefined"
       :row-class-name="rowClassName"
       border
+      stripe
       show-overflow-tooltip
       :default-sort="defaultSort"
       class="grid"
@@ -1072,12 +1087,14 @@ defineExpose({
 .batch-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 6px 10px;
   margin-bottom: 8px;
-  background: var(--el-color-primary-light-9);
-  border-radius: 6px;
-  font-size: 13px;
+  background: var(--erp-primary-soft);
+  border: 1px solid var(--erp-primary-border);
+  border-radius: var(--erp-radius-sm);
+  font-size: var(--erp-font-size-base);
 }
 .state {
   margin: 8px 0;
@@ -1088,8 +1105,8 @@ defineExpose({
 .virtual-table-wrap {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
+  border: 1px solid var(--erp-border-table);
+  border-radius: var(--erp-radius-md);
 }
 .virtual-grid {
   min-width: 100%;
@@ -1182,7 +1199,7 @@ defineExpose({
   color: var(--erp-danger);
 }
 .code-cell {
-  font-family: 'Cascadia Mono', 'Consolas', monospace;
+  font-family: var(--erp-font-mono);
 }
 .pro-summary {
   display: flex;
@@ -1191,26 +1208,26 @@ defineExpose({
   align-items: baseline;
   padding: 8px 12px;
   margin-top: 6px;
-  background: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  font-size: 13px;
+  background: var(--erp-table-summary-bg);
+  border: 1px solid var(--erp-border-table);
+  border-radius: var(--erp-radius-sm);
+  font-size: var(--erp-font-size-base);
 }
 .summary-item {
   display: flex;
   gap: 6px;
 }
 .summary-label {
-  color: var(--text-secondary, #6b7280);
+  color: var(--erp-text-secondary);
 }
 .summary-value {
-  font-weight: 600;
+  font-weight: var(--erp-font-weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 .summary-note {
   flex-basis: 100%;
-  color: var(--text-secondary, #6b7280);
-  font-size: 12px;
+  color: var(--erp-text-secondary);
+  font-size: var(--erp-font-size-sm);
 }
 .pager {
   display: flex;

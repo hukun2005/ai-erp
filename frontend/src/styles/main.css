@@ -538,10 +538,34 @@ h4 {
   --el-dialog-box-shadow: var(--erp-shadow-modal);
   border: 1px solid var(--erp-border-modal);
   border-radius: var(--erp-radius-modal);
+  /* 3.1：弹窗高度适配视口，正文超长内部滚动，底部操作区始终可见 */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 16vh);
+}
+
+.el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.el-dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--erp-dialog-footer-gap);
+}
+
+.el-dialog__footer .el-button + .el-button {
+  margin-left: 0;
 }
 
 .el-dialog__header {
   font-weight: var(--erp-font-weight-semibold);
+  flex-shrink: 0;
 }
 
 .el-dialog__title,
@@ -559,6 +583,17 @@ h4 {
 /* 固定尺寸抽屉在窄屏不得超出视口 */
 .el-drawer {
   max-width: 100vw;
+}
+
+.el-drawer__body {
+  overflow-y: auto;
+}
+
+.el-drawer__footer {
+  flex-shrink: 0;
+  padding: var(--erp-drawer-footer-padding);
+  border-top: 1px solid var(--erp-border-subtle);
+  background: var(--erp-surface-drawer);
 }
 
 .el-message-box {
@@ -646,13 +681,28 @@ h4 {
   margin-bottom: var(--erp-form-gap);
 }
 
+.el-form-item__label {
+  color: var(--erp-text-secondary);
+  font-weight: var(--erp-font-weight-medium);
+}
+
+.el-form-item.is-required:not(.is-no-asterisk) > .el-form-item__label::before {
+  color: var(--erp-danger);
+}
+
+.el-form-item__error {
+  padding-top: 2px;
+  font-size: var(--erp-font-size-xs);
+  line-height: 1.4;
+}
+
 .el-table {
   --el-table-border-color: var(--erp-border-table);
   --el-table-border: 1px solid var(--erp-border-table);
   --el-table-text-color: var(--erp-text-primary);
   --el-table-header-text-color: var(--erp-text-secondary);
-  --el-table-row-hover-bg-color: var(--erp-surface-hover);
-  --el-table-current-row-bg-color: var(--erp-surface-selected);
+  --el-table-row-hover-bg-color: var(--erp-table-row-hover-bg);
+  --el-table-current-row-bg-color: var(--erp-table-selected-bg);
   --el-table-header-bg-color: var(--erp-surface-table-header);
   --el-table-tr-bg-color: var(--erp-surface-card);
   --el-table-bg-color: var(--erp-surface-card);
@@ -665,6 +715,9 @@ h4 {
 }
 
 .el-table th.el-table__cell {
+  height: var(--erp-table-header-height);
+  padding-top: 6px;
+  padding-bottom: 6px;
   background: var(--erp-table-header-bg);
   color: var(--erp-text-secondary);
   font-weight: var(--erp-font-weight-semibold);
@@ -677,6 +730,34 @@ h4 {
 
 .el-table--small .el-table__cell {
   padding: var(--erp-table-cell-py) 0;
+}
+
+/* 斑马纹 / 选中行 / 合计行统一走令牌，明暗主题一致 */
+.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background: var(--erp-table-zebra-bg);
+}
+
+.el-table .el-table__body tr.current-row > td.el-table__cell,
+.el-table .el-table__body tr.el-table__row.current-row > td.el-table__cell {
+  background: var(--erp-table-selected-bg);
+}
+
+.el-table .el-table__footer-wrapper td.el-table__cell {
+  background: var(--erp-table-summary-bg);
+  color: var(--erp-text-primary);
+  font-weight: var(--erp-font-weight-semibold);
+}
+
+.el-table__empty-block {
+  min-height: 140px;
+}
+
+/* 数字列统一右对齐 + 等宽数字 */
+.el-table .cell .num-cell,
+.el-table .cell .num {
+  display: block;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .el-tag {
@@ -693,8 +774,8 @@ h4 {
   --el-skeleton-to-color: var(--erp-bg-hover);
 }
 
-/* 密度切换后表格行高跟随设计令牌 */
-html[data-density='compact'] .el-table .el-table__row {
+/* 密度切换后表格行高跟随设计令牌（compact / standard / loose 全部生效） */
+html[data-density] .el-table .el-table__row {
   height: var(--erp-table-row-height);
 }
 
