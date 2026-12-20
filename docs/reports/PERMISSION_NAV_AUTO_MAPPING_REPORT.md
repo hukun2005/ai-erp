@@ -2,6 +2,7 @@
 
 > 任务：取消重复标签授权 + 动态菜单生成 + 动态业务中心标签 + 全账号权限同步
 > 分支：`feat/permission-nav-auto-sync`（基于最新 `main` `3141744`）
+> PR：https://github.com/hukun2005/ai-erp/pull/104 （目标 `main`，不自动合并）
 > 原则：业务操作权限是唯一的业务授权依据；业务中心标签、左侧菜单与页面入口是系统根据最终有效权限自动生成的展示结果。
 
 ## 1. 最新仓库审计
@@ -221,7 +222,7 @@
 
 - 新增 `backend/tests/test_center_auto_permissions.py`（9 项）：覆盖映射完整性、测试 A–H、只读扩展与显式 deny 优先。
 - 定向运行结果：`python -m pytest tests/test_center_auto_permissions.py tests/test_rbac_dynamic_nav.py::test_wildcard_role_user_deny_overrides_wildcard tests/test_tabs_access.py::test_center_tab_permission_codes_exist_in_backend_catalog -q` → **11 passed**；`tests/test_tabs_access.py` 更新新映射期望后 **7 passed**。
-- 全量后端测试：`python -m pytest tests -q` → 结果见交付说明（执行完成后回填）。
+- 全量后端测试：`python -m pytest tests -q -n 8 --dist loadfile` → **690 passed, 7 failed**；7 项失败全部集中在 `tests/test_order_intake.py`（3 项）与 `tests/test_order_workflow.py`（4 项），根因是测试样例交货日期 `2026-12-20` 在当前系统日期 `2026-12-21` 已过期，触发高风险审批/缺货路径导致销售订单为 `pending`；已在干净 `origin/main`（`3141744`）临时 worktree 上复现同样失败（`test_confirm_creates_confirmed_order_and_is_idempotent`、`test_sufficient_stock_creates_outbound_draft` 均失败），与本次权限导航改动无关。所有权限/菜单/访问控制相关后端测试（`test_center_auto_permissions.py`、`test_tabs_access.py`、`test_rbac_dynamic_nav.py`、`test_creation_center_registry.py`、`test_pr09_permission_matrix.py`）均通过。
 
 ### 5.2 前端构建与单元测试
 
