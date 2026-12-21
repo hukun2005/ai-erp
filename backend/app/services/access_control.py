@@ -534,10 +534,15 @@ def centers_for_user(db: Session, user: User) -> List[dict]:
     （含查看权限）即自动显示；权限撤销或临时授权到期后下一次计算立即隐藏。
     """
     perms = effective_permissions(db, user)
+    denied = {
+        (grant.permission or "").strip()
+        for grant in _active_grants(db, user.id)
+        if grant.effect != "allow" and (grant.permission or "").strip()
+    }
     if "*" in perms:
-        return nav_mapping.center_visibility(lambda _perm: True)
+        return nav_mapping.center_visibility(lambda _perm: True, lambda perm: perm in denied)
     allowed = set(perms)
-    return nav_mapping.center_visibility(lambda perm: perm in allowed)
+    return nav_mapping.center_visibility(lambda perm: perm in allowed, lambda perm: perm in denied)
 
 
 def grants_payload(db: Session, user_id: int) -> List[dict]:

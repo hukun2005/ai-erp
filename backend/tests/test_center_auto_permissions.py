@@ -367,4 +367,7 @@ def test_explicit_deny_of_view_is_not_bypassed_by_operation_read_extension(api):
     assert api.client.get("/api/purchase-orders", headers=_headers(token)).status_code == 403
     payload = _menus(api, token)
     # 仍持有 purchase:receive，采购中心按操作权限自动显示
-    assert _centers(payload)["purchase"]["visible"] is True
+    purchase = _centers(payload)["purchase"]
+    assert purchase["visible"] is True
+    # 但 purchase:view 被显式收回后采购订单只读接口已 403，对应内部标签必须隐藏
+    assert _tabs(purchase)["orders"]["visible"] is False

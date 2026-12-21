@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  backendCenterTabVisible,
+  canAccessCenterTab,
   computeCenterVisibility,
   routePermissionAllowed,
 } from '../../src/utils/centerPermissions.js'
@@ -80,4 +82,20 @@ test('路由权限在本地 meta 未命中时回退到后端自动生成的菜�
     menu: [{ name: '销售管理', pages: [{ name: 'sales-center', perms_any: ['sales:view'] }] }],
   })
   assert.equal(routePermissionAllowed(route, otherCenter), false)
+})
+
+test('内部标签优先采用后端 centers 的最终可见性（显式收回查看权限后隐藏）', () => {
+  const store = makeStore({ permissions: ['return:manage', 'return:approve'] })
+  store.centers = [
+    {
+      center_key: 'sales',
+      tabs: [{ tab_key: 'returns', visible: false }],
+    },
+  ]
+  const returnsTab = { name: 'returns', permsAny: ['return:view', 'return:manage', 'return:approve'] }
+  assert.equal(backendCenterTabVisible(store, 'sales', 'returns'), false)
+  assert.equal(canAccessCenterTab(returnsTab, store, 'sales'), false)
+  // 后端未下发该中心/标签时回退本地声明
+  assert.equal(backendCenterTabVisible(store, 'purchase', 'orders'), null)
+  assert.equal(canAccessCenterTab(returnsTab, store, 'purchase'), true)
 })
