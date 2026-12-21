@@ -26,10 +26,6 @@ export function setNavStorageOwner(owner) {
   storageOwner = normalizeOwner(owner)
 }
 
-export function getNavStorageOwner() {
-  return storageOwner
-}
-
 export function navStorageKey(name, owner = storageOwner) {
   const id = normalizeOwner(owner) || 'anonymous'
   return `erp.nav.${name}.${id}`
@@ -66,24 +62,6 @@ export function toNavItem(route) {
     desc: route.meta.desc || '',
     group: route.meta.group || '其他',
   }
-}
-
-/** 按 meta.group 归组，返回按 navGroupMeta.order 排序的分组数组 */
-export function buildNavGroups(routes) {
-  const groups = new Map()
-  for (const route of routes) {
-    const name = route.meta.group || '其他'
-    if (!groups.has(name)) {
-      groups.set(name, {
-        name,
-        order: navGroupMeta[name]?.order ?? 99,
-        hint: navGroupMeta[name]?.hint || '',
-        items: [],
-      })
-    }
-    groups.get(name).items.push(toNavItem(route))
-  }
-  return [...groups.values()].sort((a, b) => a.order - b.order)
 }
 
 /**

@@ -13,7 +13,3 @@ export function can(perm) {
   const perms = user?.permissions || []
   return perms.includes('*') || perms.includes(perm)
 }
-
-export function canAny(perms) {
-  return (perms || []).some((p) => can(p))
-}
