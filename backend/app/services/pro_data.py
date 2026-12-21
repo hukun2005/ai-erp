@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -54,10 +54,25 @@ from ..models import (
     UnitGroup,
     Warehouse,
 )
-from ..permissions import can_view_cost, has_permission
+from ..permissions import has_permission
 from . import payables, reservation
 
 MAX_PAGE_SIZE = 200
+
+
+def _has_any_perm(role: str, permissions: Optional[Iterable[str]], *needed: str) -> bool:
+    """敏感字段可见性统一走最终有效权限（多角色 + 用户级授权/收回）。
+
+    未传入 permissions 时回落到角色模板（兼容服务层直接调用/历史测试）。
+    """
+    if permissions is not None:
+        perms = set(permissions)
+        return "*" in perms or any(item in perms for item in needed)
+    return any(has_permission(role, item) for item in needed)
+
+
+def _can_view_cost(role: str, permissions: Optional[Iterable[str]] = None) -> bool:
+    return _has_any_perm(role, permissions, "finance:view", "purchase:view", "inventory:view")
 MAX_EXPORT_ROWS = 10000
 
 # 模型里没有来源的字段：如实返回原因，界面按需隐藏，不编造
@@ -345,6 +360,7 @@ def inventory_lines(
     page: int = 1,
     page_size: int = 20,
     role: str = "admin",
+    permissions: Optional[Iterable[str]] = None,
 ) -> dict:
     """库存行级明细：服务端分页/排序/筛选 + 合计，成本按字段权限脱敏。"""
     page, page_size = _page_args(page, page_size)
@@ -401,7 +417,7 @@ def inventory_lines(
         .offset(_offset(page, page_size))
         .limit(page_size)
     ).all()
-    can_view = can_view_cost(role)
+    can_view = _can_view_cost(role, permissions)
     actual_total = int(agg[0] or 0)
     frozen_total = int(agg[1] or 0)
     return {
@@ -437,6 +453,7 @@ def inventory_export_rows(
     sort_by: str = "",
     order: str = "asc",
     role: str = "admin",
+    permissions: Optional[Iterable[str]] = None,
     limit: int = MAX_EXPORT_ROWS,
 ) -> List[dict]:
     """导出用：与列表同一套筛选与排序，超过上限截断并保留真实顺序。"""
@@ -448,7 +465,7 @@ def inventory_export_rows(
         .order_by(*_inventory_order(sort_by, order))
         .limit(min(int(limit or MAX_EXPORT_ROWS), MAX_EXPORT_ROWS))
     ).all()
-    return _inventory_payload(db, rows, can_view_cost(role))
+    return _inventory_payload(db, rows, _can_view_cost(role, permissions))
 
 
 # ---------------- 采购入库及结算明细 ----------------
@@ -612,6 +629,7 @@ def purchase_settlement(
     page: int = 1,
     page_size: int = 20,
     role: str = "admin",
+    permissions: Optional[Iterable[str]] = None,
 ) -> dict:
     """采购入库行 + 订单级发票/应付/已付/未付，金额全部来自真实单据与核销。"""
     page, page_size = _page_args(page, page_size)
@@ -664,9 +682,9 @@ def purchase_settlement(
         ).all()
     order_ids = sorted({int(row[4].id) for row in rows if row[4] is not None})
     maps = _order_maps(db, order_ids)
-    can_view_amount = has_permission(role, "inventory:view") or has_permission(role, "purchase:view") or has_permission(role, "finance:view")
-    can_view_payment = has_permission(role, "payable:view") or has_permission(role, "finance:view")
-    can_view_invoice = has_permission(role, "invoice:view") or has_permission(role, "finance:view")
+    can_view_amount = _has_any_perm(role, permissions, "inventory:view", "purchase:view", "finance:view")
+    can_view_payment = _has_any_perm(role, permissions, "payable:view", "finance:view")
+    can_view_invoice = _has_any_perm(role, permissions, "invoice:view", "finance:view")
 
     def payment_or_none(value: float):
         return _money(value) if can_view_payment else None
@@ -829,11 +847,17 @@ def purchase_settlement(
 
 
 def purchase_settlement_export_rows(
-    db: Session, *, role: str = "admin", limit: int = MAX_EXPORT_ROWS, **filters
+    db: Session,
+    *,
+    role: str = "admin",
+    permissions: Optional[Iterable[str]] = None,
+    limit: int = MAX_EXPORT_ROWS,
+    **filters
 ) -> List[dict]:
     payload = purchase_settlement(
         db,
         role=role,
+        permissions=permissions,
         page=1,
         page_size=MAX_PAGE_SIZE,
         **{key: value for key, value in filters.items() if key in {
@@ -848,6 +872,7 @@ def purchase_settlement_export_rows(
         payload = purchase_settlement(
             db,
             role=role,
+            permissions=permissions,
             page=page,
             page_size=MAX_PAGE_SIZE,
             **{key: value for key, value in filters.items() if key in {
@@ -1251,6 +1276,7 @@ def bom_master_list(
     page: int = 1,
     page_size: int = 20,
     role: str = "admin",
+    permissions: Optional[Iterable[str]] = None,
 ) -> dict:
     """BOM 主表列表：成品、型号、类型、版本、生效区间、审核状态与材料成本。"""
     from ..routers.bom import serialize_bom
@@ -1312,7 +1338,7 @@ def bom_master_list(
         .limit(page_size)
     ).all()
     stock_map = _stock_map(db, [item.product_id for row in rows for item in row.items])
-    can_view = can_view_cost(role)
+    can_view = _can_view_cost(role, permissions)
     items: List[dict] = []
     for bom in rows:
         payload = serialize_bom(bom, stock_map)
@@ -1351,7 +1377,13 @@ def _stock_map(db: Session, product_ids: List[int]) -> Dict[int, int]:
     }
 
 
-def bom_master_detail(db: Session, bom_id: int, role: str = "admin") -> dict:
+def bom_master_detail(
+    db: Session,
+    bom_id: int,
+    role: str = "admin",
+    *,
+    permissions: Optional[Iterable[str]] = None,
+) -> dict:
     """BOM 主从详情：子件（含默认仓库/库位、库存、成本）、成本汇总、工艺与引用影响。"""
     from ..routers.bom import serialize_bom
 
@@ -1450,14 +1482,21 @@ def bom_master_detail(db: Session, bom_id: int, role: str = "admin") -> dict:
         "production_count": len(production_usage),
     }
     payload["unsupported_fields"] = dict(BOM_UNSUPPORTED_FIELDS)
-    if not can_view_cost(role):
+    if not _can_view_cost(role, permissions):
         payload = _mask_bom_cost(payload)
         payload["cost_summary"] = {key: None for key in payload["cost_summary"]}
         payload["cost_summary"]["cost_masked"] = True
     return payload
 
 
-def bom_master_compare(db: Session, left_id: int, right_id: int, role: str = "admin") -> dict:
+def bom_master_compare(
+    db: Session,
+    left_id: int,
+    right_id: int,
+    role: str = "admin",
+    *,
+    permissions: Optional[Iterable[str]] = None,
+) -> dict:
     """两个 BOM 版本的差异：子件新增/删除/变更与表头关键字段。"""
     left = db.scalar(
         select(BillOfMaterials)
@@ -1471,7 +1510,7 @@ def bom_master_compare(db: Session, left_id: int, right_id: int, role: str = "ad
     )
     if left is None or right is None:
         raise LookupError("对比的 BOM 不存在")
-    can_view = can_view_cost(role)
+    can_view = _can_view_cost(role, permissions)
 
     def item_map(bom: BillOfMaterials) -> Dict[int, dict]:
         result: Dict[int, dict] = {}
@@ -1707,6 +1746,7 @@ def master_data_items(
     page: int = 1,
     page_size: int = 20,
     role: str = "admin",
+    permissions: Optional[Iterable[str]] = None,
 ) -> dict:
     """右侧主数据列表：按分类过滤 + 服务端分页，编码用内部 ID 关联业务数据。"""
     if kind not in MASTER_KINDS:
@@ -1714,7 +1754,7 @@ def master_data_items(
     page, page_size = _page_args(page, page_size)
     keyword = (keyword or "").strip()
     like = _like(keyword)
-    can_view = can_view_cost(role)
+    can_view = _can_view_cost(role, permissions)
     items: List[dict] = []
     total = 0
     if kind == "product":
@@ -1922,14 +1962,20 @@ def master_data_items(
     }
 
 
-def product_360(db: Session, product_id: int, role: str = "admin") -> dict:
+def product_360(
+    db: Session,
+    product_id: int,
+    role: str = "admin",
+    *,
+    permissions: Optional[Iterable[str]] = None,
+) -> dict:
     """商品 360：基础资料 + 采购/销售/库存/生产属性 + BOM、供应商、客户料号、历史交易。"""
     from . import inventory_center, transfer
 
     product = db.get(Product, product_id)
     if product is None:
         raise LookupError("商品不存在")
-    can_view = can_view_cost(role)
+    can_view = _can_view_cost(role, permissions)
     balances = db.execute(
         select(StockBalance, Warehouse, StorageLocation)
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)

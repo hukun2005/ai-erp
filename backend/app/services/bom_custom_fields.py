@@ -138,9 +138,7 @@ def _encode_json(value: Any) -> str:
 
 
 def is_bom_admin(db: Session, user: User) -> bool:
-    """管理员（或拥有字段/视图配置管理权限的角色）可维护字段与公共视图。"""
-    if getattr(user, "role", "") == "admin":
-        return True
+    """拥有字段/视图配置管理权限的账号（含管理员通配权限）可维护字段与公共视图。"""
     return access_control.has_permission(db, user, "field:permission:manage") or access_control.has_permission(
         db, user, "view:config:manage"
     )

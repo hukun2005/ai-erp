@@ -12,7 +12,6 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrderItem, SalesOrderItem, StockBalance, User
-from ..permissions import can_view_cost  # noqa: F401  (兼容旧调用)
 from ..services import field_guard
 from ..schemas import ProductCreate, ProductOut, ProductQuickCreate, ProductUpdate
 from ..services import units as unit_service

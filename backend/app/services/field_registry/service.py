@@ -22,10 +22,7 @@ from ...models import (
     User,
 )
 from ...permissions import (
-    can_manage_view_config,
     effective_role_keys,
-    has_permission,
-    sensitive_baseline_ok,
     sensitive_baseline_ok_for_user,
     user_has_permission,
 )

@@ -114,6 +114,34 @@ def test_inventory_lines_permissions(api):
     )
 
 
+def test_inventory_lines_cost_visibility_uses_effective_permissions(api):
+    """敏感金额列按最终有效权限计算：销售账号被单独授予 inventory:view 后应可查看成本。"""
+    from app.models import User
+
+    client = api.client
+    db = api.session()
+    try:
+        sales_id = db.query(User).filter_by(username="sales").one().id
+    finally:
+        db.close()
+
+    granted = client.put(
+        f"/api/access/users/{sales_id}/grants",
+        json={"grants": [{"permission": "inventory:view", "effect": "allow", "reason": "临时协作"}]},
+    )
+    assert granted.status_code == 200, granted.text
+    try:
+        response = client.get("/api/pro-data/inventory-lines", headers=_auth(api.sales_token))
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        # 不再是只按主角色（sales）模板脱敏：有效权限包含 inventory:view 即展示金额
+        assert payload["summary"]["amount_masked"] is False
+        assert all(item["cost_masked"] is False for item in payload["items"])
+    finally:
+        cleared = client.put(f"/api/access/users/{sales_id}/grants", json={"grants": []})
+        assert cleared.status_code == 200
+
+
 def test_purchase_settlement_uses_real_allocation(api):
     client = api.client
     order = _create_po(client, api.supplier_id, api.material_id, 10, 38.5)

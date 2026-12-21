@@ -49,15 +49,16 @@ class CancelIn(BaseModel):
     reason: str = ""
 
 
-def _is_admin(user: User) -> bool:
-    return user.role == "admin"
+def _can_manage_all_tasks(db: Session, user: User) -> bool:
+    """是否可查看/管理全部账号的导入任务：由 document:manage 有效权限决定（管理员通配权限自动满足）。"""
+    return access_control.has_permission(db, user, "document:manage")
 
 
 def _task_or_404(db: Session, task_id: int, user: User) -> DocumentImportTask:
     task = db.get(DocumentImportTask, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="导入任务不存在")
-    if not _is_admin(user) and task.username != user.username:
+    if not _can_manage_all_tasks(db, user) and task.username != user.username:
         raise HTTPException(status_code=403, detail="无权访问其他用户的导入任务")
     return task
 
@@ -223,7 +224,8 @@ def list_tasks(
     user: User = Depends(get_current_user),
 ):
     stmt = select(DocumentImportTask)
-    if not _is_admin(user):
+    manage_all = _can_manage_all_tasks(db, user)
+    if not manage_all:
         stmt = stmt.where(DocumentImportTask.username == user.username)
     if status:
         stmt = stmt.where(DocumentImportTask.status == status)
@@ -251,7 +253,7 @@ def list_tasks(
             .where(DocumentImportTask.username == user.username)
             .group_by(DocumentImportTask.status)
         ).all()
-    } if not _is_admin(user) else {
+    } if not manage_all else {
         status_name: count
         for status_name, count in db.execute(
             select(DocumentImportTask.status, func.count()).group_by(DocumentImportTask.status)

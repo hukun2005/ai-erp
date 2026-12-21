@@ -477,15 +477,7 @@ def sensitive_baseline_ok_for_user(user, group: str) -> bool:
     return "*" in perms or any(permission in perms for permission in required)
 
 
-def can_view_cost(role: str) -> bool:
-    """字段级权限：成本价/毛利属敏感字段，仅财务/采购/库存相关角色可见。
-
-    销售角色即便能看商品与订单，也不应看到成本价；采购、仓管、财务、管理、超管可见。
-    """
-    return any(has_permission(role, p) for p in ("finance:view", "purchase:view", "inventory:view"))
-
-
-# 敏感字段的系统基线：无论企业怎么配置字段权限，都必须先满足这里的角色权限。
+# 敏感字段的系统基线：无论企业怎么配置字段权限，都必须先满足这里的权限。
 # 这是安全底线，字段权限表只能在基线之上收紧，不能放开。
 SENSITIVE_BASELINE: Dict[str, tuple] = {
     "cost": ("finance:view", "purchase:view", "inventory:view"),
@@ -494,23 +486,6 @@ SENSITIVE_BASELINE: Dict[str, tuple] = {
     "bank": ("bank:view",),
     "hr": ("user:manage",),
 }
-
-
-def sensitive_baseline_ok(role: str, group: str) -> bool:
-    """敏感字段基线校验：未声明分组的按「无限制」处理（字段本身已标记 sensitive）。"""
-    required = SENSITIVE_BASELINE.get(group or "", ())
-    if not required:
-        return True
-    return any(has_permission(role, permission) for permission in required)
-
-
-def can_manage_field_permissions(role: str) -> bool:
-    return has_permission(role, "field:permission:manage")
-
-
-def can_manage_view_config(role: str) -> bool:
-    return has_permission(role, "view:config:manage")
-
 
 
 def insight_types_for(role: str) -> Set[str]:
@@ -530,10 +505,6 @@ def data_scope(role: str) -> str:
     if role in _ROLE_SCOPE_OVERRIDES:
         return _ROLE_SCOPE_OVERRIDES[role]
     return ROLE_DEFINITIONS.get(role, {}).get("data_scope", "own")
-
-
-def owns_own_scope(role: str) -> bool:
-    return data_scope(role) == "own"
 
 
 def role_meta(role: str) -> dict:
