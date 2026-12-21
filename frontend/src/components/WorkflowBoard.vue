@@ -130,11 +130,11 @@ onMounted(load)
 .badge b {
   font-weight: 600;
 }
-.badge-warning { background: #fef3c7; color: #92400e; }
-.badge-danger { background: #fee2e2; color: #b91c1c; }
+.badge-warning { background: var(--erp-warning-soft); color: var(--erp-warning); }
+.badge-danger { background: var(--erp-danger-soft); color: var(--erp-danger); }
 .badge-primary { background: #dbeafe; color: #1d4ed8; }
 .badge-success { background: #dcfce7; color: #15803d; }
-.badge-info { background: #f1f5f9; color: #475569; }
+.badge-info { background: var(--erp-neutral-soft); color: var(--erp-text-secondary); }
 .node-exceptions {
   margin-top: 2px;
 }

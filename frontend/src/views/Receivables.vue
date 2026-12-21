@@ -602,7 +602,7 @@ onMounted(load)
 .share-box {
   margin-top: 12px;
   padding: 12px;
-  background: #f8fbff;
+  background: var(--erp-bg-subtle);
   border: 1px solid #dbeafe;
   border-radius: 8px;
 }

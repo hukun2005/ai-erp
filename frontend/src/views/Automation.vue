@@ -494,7 +494,7 @@ onMounted(async () => {
 .hit {
   font-size: 13px;
   padding: 6px 10px;
-  background: #f8fafc;
+  background: var(--erp-bg-subtle);
   border-radius: 6px;
 }
 

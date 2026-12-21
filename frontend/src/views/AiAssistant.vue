@@ -573,7 +573,7 @@ const levelMap = {
   padding: 9px 18px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--erp-surface-card);
   color: var(--text-secondary);
   font-size: 13px;
   cursor: pointer;
@@ -606,7 +606,7 @@ const levelMap = {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
-  background: #fbfcfe;
+  background: var(--erp-bg-subtle);
 }
 
 .message {
@@ -623,7 +623,7 @@ const levelMap = {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: #eef2ff;
+  background: var(--erp-primary-soft);
   color: #6366f1;
   display: flex;
   align-items: center;
@@ -632,8 +632,8 @@ const levelMap = {
 }
 
 .message.user .avatar {
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--erp-neutral-soft);
+  color: var(--erp-text-secondary);
 }
 
 .bubble-wrap {
@@ -641,14 +641,14 @@ const levelMap = {
 }
 
 .bubble {
-  background: #fff;
+  background: var(--erp-surface-card);
   border: 1px solid var(--border);
   padding: 10px 14px;
   border-radius: 12px;
   white-space: pre-line;
   line-height: 1.7;
   font-size: 13px;
-  color: #374151;
+  color: var(--erp-text-primary);
 }
 
 .message.user .bubble {
@@ -678,8 +678,8 @@ const levelMap = {
 .draft-card {
   margin-top: 10px;
   padding: 12px;
-  border: 1px solid #dbeafe;
-  background: #f8fbff;
+  border: 1px solid var(--erp-primary-border);
+  background: var(--erp-primary-soft);
   border-radius: 8px;
 }
 
@@ -700,7 +700,7 @@ const levelMap = {
 .draft-warn {
   margin-top: 8px;
   font-size: 12px;
-  color: #b45309;
+  color: var(--erp-warning);
 }
 
 .draft-warn p {
@@ -725,7 +725,7 @@ const levelMap = {
   flex-wrap: wrap;
   gap: 8px;
   border-top: 1px solid var(--border);
-  background: #fff;
+  background: var(--erp-surface-card);
 }
 
 .prompt-tag {
@@ -736,7 +736,7 @@ const levelMap = {
   display: flex;
   gap: 10px;
   padding: 12px 20px 18px;
-  background: #fff;
+  background: var(--erp-surface-card);
   align-items: flex-end;
 }
 
@@ -816,7 +816,7 @@ const levelMap = {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px;
-  background: #fbfcfe;
+  background: var(--erp-bg-subtle);
 }
 
 .insight-top {
@@ -864,7 +864,7 @@ const levelMap = {
 }
 
 .fs-item {
-  background: #f8fafc;
+  background: var(--erp-bg-subtle);
   border-radius: 10px;
   padding: 12px 14px;
   display: flex;

@@ -131,7 +131,7 @@ onMounted(load)
 }
 
 .msg.unread {
-  background: #f8faff;
+  background: var(--erp-bg-subtle);
 }
 
 .msg-main {

@@ -757,7 +757,7 @@ onBeforeUnmount(stopPolling)
 }
 
 .metric-card {
-  background: #fff;
+  background: var(--erp-surface-card);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px 18px;
@@ -861,7 +861,7 @@ onBeforeUnmount(stopPolling)
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fafbfc;
+  background: var(--erp-bg-subtle);
 }
 
 .run-panel-head {

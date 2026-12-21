@@ -649,7 +649,7 @@ onMounted(load)
   min-width: 172px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: #f5f7fa;
+  background: var(--erp-bg-subtle);
   color: #1f6feb;
   font-family: Consolas, monospace;
 }

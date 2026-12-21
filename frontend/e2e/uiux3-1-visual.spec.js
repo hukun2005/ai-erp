@@ -296,6 +296,26 @@ test('3.1 深色主题：关键页面可读、无硬编码白底与整体溢出'
     await shot(page, `dark-${viewport.key}-creation-center`)
     await closeCenter(page)
   }
+
+  // 历史页面/组件中写死的浅色卡片背景应已收敛到主题令牌：深色模式下不得出现亮白面板
+  await page.setViewportSize({ width: 1440, height: 900 })
+  for (const path of ['/finance-center?tab=finance', '/users', '/quality', '/ai']) {
+    await page.goto(`/#${path}`)
+    await page.waitForLoadState('networkidle').catch(() => {})
+    await page.waitForTimeout(250)
+    const brightSurfaces = await page.evaluate(() => {
+      const parse = (value) => (value.match(/[\d.]+/g) || []).map(Number)
+      const lum = (rgb) => (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
+      return [...document.querySelectorAll('.metric-card, .role-card, .chat-body, .bubble, .summary-card')]
+        .filter((el) => {
+          const rect = el.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0
+        })
+        .map((el) => ({ cls: String(el.className || ''), lum: lum(parse(getComputedStyle(el).backgroundColor)) }))
+        .filter((row) => row.lum > 0.7)
+    })
+    expect(brightSurfaces, `${path} 深色模式存在硬编码亮色面板`).toEqual([])
+  }
   await page.evaluate(() => localStorage.setItem('erp.ui.theme', 'light'))
 })
 

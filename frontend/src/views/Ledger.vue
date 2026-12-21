@@ -532,7 +532,7 @@ onMounted(refresh)
 }
 
 .report-table th {
-  background: #f8fafc;
+  background: var(--erp-bg-subtle);
   color: var(--text-secondary);
 }
 
