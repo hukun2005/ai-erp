@@ -3,6 +3,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { proDataApi } from '../api'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const router = useRouter()
 const loading = ref(false)
@@ -40,15 +41,20 @@ const statusLabels = {
   check: '盘点',
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   error.value = ''
   try {
-    data.value = await proDataApi.workflowOverview()
+    const payload = await proDataApi.workflowOverview()
+    if (!latest.isCurrent(token)) return
+    data.value = payload
   } catch (err) {
-    error.value = err?.response?.data?.detail || '流程总览加载失败，请稍后重试'
+    if (latest.isCurrent(token)) error.value = err?.response?.data?.detail || '流程总览加载失败，请稍后重试'
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

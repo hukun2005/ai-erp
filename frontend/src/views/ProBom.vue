@@ -11,6 +11,7 @@ import ProTable from '../components/ProTable.vue'
 import BomTreeExplorer from '../components/bom/BomTreeExplorer.vue'
 import BomImpactPanel from '../components/bom/BomImpactPanel.vue'
 import BomMaterialDrawer from '../components/bom/BomMaterialDrawer.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const loading = ref(false)
 const error = ref('')
@@ -177,37 +178,47 @@ function safeError(err, fallback) {
   return fallback
 }
 
+const latest = useLatestRequest()
+const detailLatest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   error.value = ''
   try {
-    master.value = await proDataApi.bomMaster({
+    const payload = await proDataApi.bomMaster({
       ...query,
       page: page.value,
       page_size: pageSize.value,
       sort_by: sortBy.value || undefined,
     })
+    if (!latest.isCurrent(token)) return
+    master.value = payload
     if (!master.value.items.find((item) => item.id === selectedId.value)) {
       selectedId.value = master.value.items[0]?.id || null
     }
     if (selectedId.value) await loadDetail(selectedId.value)
     else detail.value = null
   } catch (err) {
-    error.value = safeError(err, 'BOM 主表加载失败，请稍后重试')
+    if (latest.isCurrent(token)) error.value = safeError(err, 'BOM 主表加载失败，请稍后重试')
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 
 async function loadDetail(id) {
+  const token = detailLatest.begin()
   detailLoading.value = true
   try {
-    detail.value = await proDataApi.bomMasterDetail(id)
+    const payload = await proDataApi.bomMasterDetail(id)
+    if (!detailLatest.isCurrent(token)) return
+    detail.value = payload
   } catch (err) {
+    if (!detailLatest.isCurrent(token)) return
     detail.value = null
     ElMessage.error(safeError(err, 'BOM 明细加载失败，请稍后重试'))
   } finally {
-    detailLoading.value = false
+    if (detailLatest.isCurrent(token)) detailLoading.value = false
   }
 }
 

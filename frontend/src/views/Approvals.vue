@@ -14,6 +14,7 @@ import {
 } from '../api'
 import { useUserStore } from '../stores/user'
 import PageTabs from '../components/PageTabs.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 import { APPROVAL_DOC_TYPE, getDocDetail } from '../utils/docDetailRegistry'
 
@@ -66,15 +67,21 @@ const ORDER_APIS = {
   stocktake: { changeStatus: (id, action, comment) => stocktakeApi.changeStatus(id, action, comment) },
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const data = await approvalApi.pending({ type: query.type, page: page.value, page_size: pageSize.value })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
     stats.value = data.stats
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 
