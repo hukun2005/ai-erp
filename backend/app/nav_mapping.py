@@ -565,7 +565,34 @@ def centers_catalog() -> List[dict]:
     return result
 
 
-def center_visibility(has_perm: Callable[[str], bool]) -> List[dict]:
+def _tab_visible(
+    tab_perms: List[str],
+    has_perm: Callable[[str], bool],
+    has_deny: Callable[[str], bool],
+) -> bool:
+    """内部标签是否可访问：与后端只读接口校验（deps._has_perm_with_read_extension）同口径。
+
+    - 有查看权限直接可访问；
+    - 查看权限未授予但未被显式收回时，同页面其它业务操作权限可只读访问（支持部分权限场景）；
+    - 查看权限被用户级显式 deny 收回时，即使仍持有同页面其它操作权限也隐藏标签，
+      避免展示一个所有读取接口都会 403 的空标签。
+    """
+    if not tab_perms:
+        return True
+    view_perms = [perm for perm in tab_perms if perm.endswith(":view")]
+    if not view_perms:
+        return any(has_perm(perm) for perm in tab_perms)
+    if any(has_perm(perm) for perm in view_perms):
+        return True
+    if all(has_deny(perm) for perm in view_perms):
+        return False
+    return any(has_perm(perm) for perm in tab_perms if not perm.endswith(":view"))
+
+
+def center_visibility(
+    has_perm: Callable[[str], bool],
+    has_deny: Callable[[str], bool] = lambda _perm: False,
+) -> List[dict]:
     """按最终有效权限计算每个业务中心 / 导航单元的可见性与触发权限。
 
     规则：中心存在至少一项有效授权权限（含查看与业务操作）即显示；
@@ -591,7 +618,7 @@ def center_visibility(has_perm: Callable[[str], bool]) -> List[dict]:
                     "tab_key": tab["tab_key"],
                     "title": tab["title"],
                     "route_key": tab["route_key"],
-                    "visible": (not tab_perms) or bool(tab_granted),
+                    "visible": _tab_visible(tab_perms, has_perm, has_deny),
                     "granted_permissions": tab_granted,
                     "permissions": list(tab_perms),
                 }

@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 import { inventoryApi, productApi, proDataApi, warehouseApi } from '../api'
 import ProTable from '../components/ProTable.vue'
 import StockDetailPanel from '../components/StockDetailPanel.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const router = useRouter()
 const loading = ref(false)
@@ -116,21 +117,26 @@ function fmtMoney(value) {
   return Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   error.value = ''
   try {
-    payload.value = await proDataApi.inventoryLines({
+    const data = await proDataApi.inventoryLines({
       ...query,
       warehouse_id: query.warehouse_id || undefined,
       page: page.value,
       page_size: pageSize.value,
       sort_by: sortBy.value || undefined,
     })
+    if (!latest.isCurrent(token)) return
+    payload.value = data
   } catch (err) {
-    error.value = err?.response?.data?.detail || '库存明细加载失败'
+    if (latest.isCurrent(token)) error.value = err?.response?.data?.detail || '库存明细加载失败'
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

@@ -573,7 +573,7 @@ onMounted(() => {
 
 .result {
   margin-top: 10px;
-  background: #fafbff;
+  background: var(--erp-bg-subtle);
   border: 1px solid var(--border-light);
   border-radius: 8px;
   padding: 8px 10px;
@@ -617,7 +617,7 @@ onMounted(() => {
 .sheet-chip {
   font-size: 11px;
   color: var(--text-secondary);
-  background: #f4f5fa;
+  background: var(--erp-bg-subtle);
   border: 1px solid var(--border-light);
   border-radius: 999px;
   padding: 3px 9px;

@@ -7,6 +7,7 @@ import { printDocument } from '../utils/print'
 import { useUserStore } from '../stores/user'
 import { useQuickCreate } from '../utils/quickCreate'
 import ReturnEntryWorkspace from './warehouse/ReturnEntryWorkspace.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -50,15 +51,21 @@ function datetime(value) {
   return String(value || '').replace('T', ' ').slice(0, 16)
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const api = kind.value === 'sales' ? returnsApi.salesList : returnsApi.purchaseList
     const data = await api({ ...query, page: page.value, page_size: 20 })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

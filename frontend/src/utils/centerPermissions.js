@@ -157,19 +157,38 @@ export function hasExplicitPermission(item) {
 }
 
 /**
+ * 后端按最终有效权限计算出的业务中心内部标签可见性（含用户级显式 deny 的只读扩展口径）。
+ * 未加载 centers 快照、找不到中心/标签时返回 null，由调用方回退本地 perm/permsAny 判断。
+ */
+export function backendCenterTabVisible(userStore, centerKey, tabName) {
+  if (!centerKey || !tabName) return null
+  const centers = userStore?.centers
+  if (!Array.isArray(centers) || !centers.length) return null
+  const unit = centers.find((item) => item?.center_key === centerKey)
+  const tab = (unit?.tabs || []).find((item) => item?.tab_key === tabName)
+  return typeof tab?.visible === 'boolean' ? tab.visible : null
+}
+
+/**
  * 业务中心内部标签、页头动作、工作台条目统一判定。
  * 没有显式声明 perm / permsAny 的条目按无权处理（fail-closed）。
+ * 传入 centerKey 时优先采用后端 /auth/menus 下发的 centers 标签可见性（唯一权威口径），
+ * 后端快照不可用时才回退本地声明。
  */
-export function canAccessCenterTab(item, userStore) {
+export function canAccessCenterTab(item, userStore, centerKey) {
   if (!item || !hasExplicitPermission(item)) return false
+  if (centerKey) {
+    const backendVisible = backendCenterTabVisible(userStore, centerKey, item.name)
+    if (backendVisible !== null) return backendVisible
+  }
   if (item.perm && !userStore?.hasPerm?.(item.perm)) return false
   if (Array.isArray(item.permsAny) && item.permsAny.length && !userStore?.hasAnyPerm?.(item.permsAny)) return false
   return true
 }
 
 /** 内部标签过滤（保持原顺序）。 */
-export function filterTabsByPermissions(tabs, userStore) {
-  return (Array.isArray(tabs) ? tabs : []).filter((tab) => canAccessCenterTab(tab, userStore))
+export function filterTabsByPermissions(tabs, userStore, centerKey) {
+  return (Array.isArray(tabs) ? tabs : []).filter((tab) => canAccessCenterTab(tab, userStore, centerKey))
 }
 
 /** 工作台条目 / 页头动作过滤（与内部标签同一口径）。 */

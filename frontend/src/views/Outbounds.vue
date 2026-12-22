@@ -6,6 +6,7 @@ import { outboundApi } from '../api'
 import PrintDialog from '../components/PrintDialog.vue'
 import ScanInput from '../components/ScanInput.vue'
 import { useUserStore } from '../stores/user'
+import { useLatestRequest } from '../composables/useLatestRequest'
 import { useQuickCreate } from '../utils/quickCreate'
 import OutboundEntryWorkspace from './warehouse/OutboundEntryWorkspace.vue'
 
@@ -85,7 +86,10 @@ function formatTime(value) {
   return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const data = await outboundApi.list({
@@ -97,11 +101,14 @@ async function load() {
       page: page.value,
       page_size: pageSize.value,
     })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
     amountSum.value = data.amount_sum || 0
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 
@@ -437,7 +444,7 @@ onMounted(load)
 }
 
 :deep(.row-scan) {
-  background: #eff6ff;
+  background: var(--erp-primary-soft);
   outline: 1px solid #93c5fd;
 }
 

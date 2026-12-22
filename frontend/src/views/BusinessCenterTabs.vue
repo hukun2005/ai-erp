@@ -24,7 +24,7 @@ const userStore = useUserStore()
 const docContext = computed(() => centerDocImportContext(props.workbenchKey))
 
 // 每个内部标签独立声明 perm / permsAny；统一口径过滤，空组/空中心不占位。
-const availableTabs = computed(() => filterTabsByPermissions(props.tabs, userStore))
+const availableTabs = computed(() => filterTabsByPermissions(props.tabs, userStore, props.workbenchKey))
 
 function resolveTab(value) {
   const name = String(value || '')

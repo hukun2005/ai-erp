@@ -1957,7 +1957,7 @@ onBeforeUnmount(() => {
 .chip {
   font-size: 12px;
   color: var(--text-secondary);
-  background: #f5f7fb;
+  background: var(--erp-bg-subtle);
   border: 1px solid var(--border-light);
   border-radius: 999px;
   padding: 4px 10px;
@@ -2049,7 +2049,7 @@ onBeforeUnmount(() => {
 .warn-box {
   margin: 10px 0;
   padding: 10px 12px;
-  background: #fffaf0;
+  background: var(--erp-warning-soft);
   border: 1px solid #fde68a;
   border-radius: 8px;
 }

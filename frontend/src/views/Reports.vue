@@ -210,7 +210,7 @@ onMounted(() => {
 <style scoped>
 .header-filter { display: flex; gap: 10px; align-items: center; }
 .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
-.summary-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.summary-card { background: var(--erp-surface-card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
 .summary-card .label { font-size: 13px; color: var(--text-secondary); }
 .summary-card .value { font-size: 22px; }
 .summary-card .extra { font-size: 12px; color: var(--text-secondary); }

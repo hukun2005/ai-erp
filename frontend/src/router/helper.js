@@ -1,8 +1,7 @@
 import { can } from '../utils/auth'
-import { canSeeRoute } from '../utils/nav'
+import { visibleRoutes } from '../utils/nav'
 import { firstAccessibleRoute, isMenuUsable } from '../utils/centerPermissions'
 import { useUserStore } from '../stores/user'
-import { workspaceRoutes } from './routes'
 
 /** 当前账号可进入的路由（仅按权限）；传入 perms 时按该权限列表判断（用户信息刷新前使用） */
 export function accessibleRoutes(perms) {
@@ -10,7 +9,7 @@ export function accessibleRoutes(perms) {
   const hasAnyPerm = perms
     ? (list) => (list || []).some((perm) => perms.includes('*') || perms.includes(perm))
     : (list) => (list || []).some((perm) => can(perm))
-  return workspaceRoutes.filter((route) => canSeeRoute(route, hasPerm, hasAnyPerm))
+  return visibleRoutes(hasPerm, hasAnyPerm)
 }
 
 export function firstAccessiblePath(perms) {

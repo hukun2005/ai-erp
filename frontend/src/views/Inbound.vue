@@ -6,6 +6,7 @@ import PrintDialog from '../components/PrintDialog.vue'
 import { saveBlob } from '../utils/download'
 import { useQuickCreate } from '../utils/quickCreate'
 import InboundEntryWorkspace from './warehouse/InboundEntryWorkspace.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const loading = ref(false)
 const list = ref([])
@@ -33,14 +34,20 @@ function datetime(value) {
   return String(value || '').replace('T', ' ').slice(0, 16)
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const data = await inboundApi.list({ ...query, page: page.value, page_size: 20 })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

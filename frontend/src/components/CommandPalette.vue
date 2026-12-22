@@ -355,7 +355,8 @@ onBeforeUnmount(() => {
 .cmd-panel {
   width: 640px;
   max-width: calc(100vw - 32px);
-  background: #fff;
+  background: var(--erp-surface-popover);
+  border: 1px solid var(--erp-border-card);
   border-radius: 14px;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
   overflow: hidden;
@@ -414,7 +415,7 @@ onBeforeUnmount(() => {
 }
 
 .cmd-item.active {
-  background: #eef2ff;
+  background: var(--erp-primary-soft);
 }
 
 .cmd-item-icon {
@@ -448,7 +449,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   font-size: 11px;
   color: var(--brand-dark);
-  background: #eef2ff;
+  background: var(--erp-primary-soft);
   border-radius: 999px;
   padding: 1px 8px;
 }
@@ -482,7 +483,7 @@ onBeforeUnmount(() => {
   gap: 16px;
   padding: 10px 18px;
   border-top: 1px solid var(--border);
-  background: #fafbfc;
+  background: var(--erp-bg-subtle);
   font-size: 12px;
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -494,7 +495,7 @@ onBeforeUnmount(() => {
   padding: 0 4px;
   margin-right: 2px;
   font-family: inherit;
-  background: #fff;
+  background: var(--erp-surface-card);
 }
 
 .cmd-fade-enter-active,

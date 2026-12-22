@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import require_perm
 from ..models import User
+from ..permissions import user_permissions
 from ..services import pro_data
 
 router = APIRouter(prefix="/api/pro-data", tags=["专业数据展示"])
@@ -95,6 +96,7 @@ def inventory_lines(
         page=page,
         page_size=page_size,
         role=user.role,
+        permissions=user_permissions(user),
     )
 
 
@@ -122,6 +124,7 @@ def inventory_lines_export(
         sort_by=sort_by,
         order=order,
         role=user.role,
+        permissions=user_permissions(user),
     )
     headers = [
         "仓库编码", "仓库名称", "库位", "物料组别", "物料代码", "物料名称", "规格型号",
@@ -175,6 +178,7 @@ def purchase_settlement(
         page=page,
         page_size=page_size,
         role=user.role,
+        permissions=user_permissions(user),
     )
 
 
@@ -194,6 +198,7 @@ def purchase_settlement_export(
     rows = pro_data.purchase_settlement_export_rows(
         db,
         role=user.role,
+        permissions=user_permissions(user),
         keyword=keyword,
         supplier_id=supplier_id,
         inbound_status=inbound_status,
@@ -260,6 +265,7 @@ def bom_master(
         page=page,
         page_size=page_size,
         role=user.role,
+        permissions=user_permissions(user),
     )
 
 
@@ -271,7 +277,9 @@ def bom_master_compare(
     user: User = Depends(require_perm("bom:view")),
 ):
     try:
-        return pro_data.bom_master_compare(db, left_id, right_id, user.role)
+        return pro_data.bom_master_compare(
+            db, left_id, right_id, user.role, permissions=user_permissions(user)
+        )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -283,7 +291,9 @@ def bom_master_detail(
     user: User = Depends(require_perm("bom:view")),
 ):
     try:
-        return pro_data.bom_master_detail(db, bom_id, user.role)
+        return pro_data.bom_master_detail(
+            db, bom_id, user.role, permissions=user_permissions(user)
+        )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -316,6 +326,7 @@ def master_data_items(
             page=page,
             page_size=page_size,
             role=user.role,
+            permissions=user_permissions(user),
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -328,6 +339,8 @@ def product_360(
     user: User = Depends(require_perm("product:view")),
 ):
     try:
-        return pro_data.product_360(db, product_id, user.role)
+        return pro_data.product_360(
+            db, product_id, user.role, permissions=user_permissions(user)
+        )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error

@@ -851,3 +851,43 @@ html[data-density] .el-table .el-table__row {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ── 深色主题兼容：历史录入工作区局部样式（各 EntryWorkspace 共用类名）────────
+ * 这些类名在多个 SFC 的 scoped style 中重复出现且早期写死了浅色值；
+ * 此处统一收敛到主题令牌，保证深色模式下不出现亮白条块与低对比文字。
+ * 选择器优先级高于 scoped 规则（不依赖 !important）。 */
+html[data-theme='dark'] .error-list button {
+  background: var(--erp-danger-soft);
+  border-color: var(--erp-danger-border);
+  color: var(--erp-text-secondary);
+}
+html[data-theme='dark'] .restore-banner {
+  background: var(--erp-primary-soft);
+  border-color: var(--erp-primary-border);
+  color: var(--erp-primary);
+}
+html[data-theme='dark'] .workspace-hint {
+  background: var(--erp-warning-soft);
+  border-color: var(--erp-warning-border);
+  color: var(--erp-warning);
+}
+html[data-theme='dark'] .scan-batch,
+html[data-theme='dark'] .scan-summary {
+  background: var(--erp-primary-soft);
+  border-color: var(--erp-primary-border);
+}
+html[data-theme='dark'] .adjust-list {
+  background: var(--erp-success-soft);
+  border-color: var(--erp-success-border);
+}
+html[data-theme='dark'] .period-box,
+html[data-theme='dark'] .process-dot {
+  background: var(--erp-bg-subtle);
+  border-color: var(--erp-border-base);
+  color: var(--erp-text-secondary);
+}
+html[data-theme='dark'] kbd {
+  background: var(--erp-bg-subtle);
+  border-color: var(--erp-border-base);
+  color: var(--erp-text-primary);
+}

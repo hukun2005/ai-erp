@@ -181,7 +181,7 @@ onBeforeUnmount(() => clearInterval(timer))
 
 .register-card {
   width: 440px;
-  background: #fff;
+  background: var(--erp-surface-card);
   border-radius: 16px;
   padding: 28px 32px 24px;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);

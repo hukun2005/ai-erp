@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import DynamicTableView from '../components/DynamicTableView.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
 const dynMode = ref(localStorage.getItem('dyn-mode:supplier') === '1')
@@ -30,14 +31,20 @@ const blank = { name: '', contact: '', phone: '', email: '', address: '', supply
 const form = reactive({ ...blank })
 const rules = { name: [{ required: true, message: '请输入供应商名称', trigger: 'blur' }] }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const data = await supplierApi.list({ ...query, page: page.value, page_size: 20 })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

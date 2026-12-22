@@ -499,7 +499,7 @@ onBeforeUnmount(() => clearInterval(staffTimer))
 }
 
 .role-card {
-  background: #fff;
+  background: var(--erp-surface-card);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px 18px;

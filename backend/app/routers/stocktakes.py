@@ -11,6 +11,7 @@ from ..audit import record
 from ..config import settings
 from ..database import get_db
 from ..deps import require_perm
+from ..permissions import user_has_permission
 from ..models import (
     Product,
     StockBalance,
@@ -491,7 +492,11 @@ def change_status(
                 data = serialize_stocktake(stocktake, with_items=True)
                 data["pending_next_level"] = result["level_complete"]
                 return data
-        elif stocktake.submitted_by and stocktake.submitted_by == user.username and user.role != "admin":
+        elif (
+            stocktake.submitted_by
+            and stocktake.submitted_by == user.username
+            and not user_has_permission(user, "user:manage")
+        ):
             raise HTTPException(status_code=400, detail="盘点差异需要由其他人复核")
         adjusted = _apply_diffs(db, stocktake, user)
         stocktake.status = "completed"

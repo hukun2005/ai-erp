@@ -1947,19 +1947,19 @@ defineExpose({
 .column-settings-hint { color: #909399; font-size: 12px; line-height: 1.5; }
 .column-group { margin-bottom: 10px; }
 .column-group-title { font-weight: 600; font-size: 12px; color: #4b5563; margin: 8px 0 4px; }
-.column-setting-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 5px 6px; border: 1px solid #ebeef5; border-radius: 5px; margin-bottom: 5px; background: #fafafa; cursor: grab; }
-.column-setting-row.is-hidden-column { opacity: 0.65; background: #f5f7fa; }
-.column-setting-row.is-fixed-column { border-color: #b3e19d; background: #f0f9eb; }
+.column-setting-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 5px 6px; border: 1px solid var(--erp-border-base); border-radius: 5px; margin-bottom: 5px; background: var(--erp-bg-subtle); cursor: grab; }
+.column-setting-row.is-hidden-column { opacity: 0.65; background: var(--erp-bg-hover); }
+.column-setting-row.is-fixed-column { border-color: var(--erp-success-border); background: var(--erp-success-soft); }
 .column-key { color: #909399; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .column-width { color: #606266; font-size: 11px; min-width: 44px; text-align: right; margin-left: auto; }
 .column-row-actions { display: inline-flex; align-items: center; gap: 0; }
 .column-row-actions .el-button + .el-button { margin-left: 4px; }
 .column-empty { color: #909399; font-size: 12px; padding: 6px 0; }
-.view-save-card { border: 1px dashed #dcdfe6; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; background: #fafcff; }
+.view-save-card { border: 1px dashed var(--erp-border-base); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; background: var(--erp-bg-subtle); }
 .view-save-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }
 .view-list { display: flex; flex-direction: column; gap: 6px; }
 .view-row { border: 1px solid #ebeef5; border-radius: 6px; padding: 6px 8px; }
-.view-row.is-active-view { border-color: var(--el-color-primary, #409eff); background: #ecf5ff; }
+.view-row.is-active-view { border-color: var(--erp-primary); background: var(--erp-primary-soft); }
 .view-row-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .view-current { color: var(--el-color-primary, #409eff); font-size: 11px; }
 .view-row-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }

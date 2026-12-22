@@ -310,8 +310,10 @@ watch(
   },
 )
 
+// 仅当有效权限集合或权限版本真正变化时刷新动作清单：
+// 每次导航 /auth/menus 都会替换 user 对象引用，直接 watch 数组会导致重复请求。
 watch(
-  () => [userStore.user?.permissions?.join(','), userStore.permVersion],
+  () => `${userStore.user?.permissions?.join(',') || ''}|${userStore.permVersion}`,
   () => {
     if (userStore.token) loadActions({ silent: true })
   },

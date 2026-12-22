@@ -473,7 +473,7 @@ onMounted(loadStatus)
 .masked {
   font-size: 12px;
   color: #6b7280;
-  background: #f3f4f6;
+  background: var(--erp-bg-subtle);
   padding: 4px 10px;
   border-radius: 6px;
   max-width: 100%;
@@ -484,7 +484,7 @@ onMounted(loadStatus)
 
 .masked.warn {
   color: #b45309;
-  background: #fef3c7;
+  background: var(--erp-warning-soft);
 }
 
 .config-tip {
@@ -493,7 +493,7 @@ onMounted(loadStatus)
   gap: 8px;
   padding: 12px;
   border-radius: 8px;
-  background: #fffbeb;
+  background: var(--erp-warning-soft);
   border: 1px solid #fde68a;
   color: #92400e;
   font-size: 12px;
@@ -550,7 +550,7 @@ onMounted(loadStatus)
 
 .preview-tag {
   display: inline-block;
-  background: #eef2ff;
+  background: var(--erp-primary-soft);
   color: #4338ca;
   font-weight: 600;
   font-size: 13px;
@@ -565,7 +565,7 @@ onMounted(loadStatus)
 }
 
 .preview-body {
-  background: #f9fafb;
+  background: var(--erp-bg-subtle);
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   padding: 12px 14px;

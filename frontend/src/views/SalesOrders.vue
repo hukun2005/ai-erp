@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import DynamicTableView from '../components/DynamicTableView.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
 const dynMode = ref(localStorage.getItem('dyn-mode:sales_order') === '1')
@@ -332,7 +333,10 @@ function isShort(item) {
   return stock !== null && item.quantity > stock
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const data = await salesApi.list({
@@ -345,14 +349,19 @@ async function load() {
       page: page.value,
       page_size: pageSize.value,
     })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
     // 台账口径：当前筛选条件下的总额由后端算，不受分页影响
     amountSum.value = data.amount_sum || 0
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
-    selection.value = []
-    tableRef.value?.clearSelection()
+    if (latest.isCurrent(token)) {
+      loading.value = false
+      selection.value = []
+      tableRef.value?.clearSelection()
+    }
   }
 }
 

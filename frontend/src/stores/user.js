@@ -88,10 +88,6 @@ export const useUserStore = defineStore('user', {
     dataScopeName: (state) => state.user?.data_scope_name || '全部数据',
     permissions: (state) => state.user?.permissions || [],
     aiPrompts: (state) => state.user?.ai_prompts || [],
-    menuPageNames: (state) =>
-      (state.menu || []).flatMap((group) => (group.pages || []).map((page) => page.name)),
-    menuPageOrder: (state) =>
-      (state.menu || []).flatMap((group) => (group.pages || []).map((page) => page.name)),
   },
   actions: {
     hasPerm(perm) {

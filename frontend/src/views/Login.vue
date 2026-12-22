@@ -218,7 +218,7 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f8fafc;
+  background: var(--erp-bg-subtle);
 }
 
 .login-card {
@@ -249,7 +249,7 @@ async function submit() {
   margin-top: 22px;
   padding: 14px;
   border-radius: 10px;
-  background: #f8fafc;
+  background: var(--erp-bg-subtle);
   border: 1px solid var(--border);
 }
 
@@ -291,7 +291,7 @@ async function submit() {
   padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid currentColor;
-  background: #fff;
+  background: var(--erp-surface-card);
   cursor: pointer;
   font-size: 12px;
   line-height: 1.3;
@@ -299,7 +299,7 @@ async function submit() {
 }
 
 .demo-item:hover {
-  background: #f1f5f9;
+  background: var(--erp-neutral-soft);
 }
 
 .demo-item strong {

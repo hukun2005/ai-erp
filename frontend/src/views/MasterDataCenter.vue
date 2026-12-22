@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { proDataApi } from '../api'
 import ProTable from '../components/ProTable.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const route = useRoute()
 const tree = ref({ groups: [], summary: {} })
@@ -128,21 +129,26 @@ async function loadTree() {
   }
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   error.value = ''
   try {
-    payload.value = await proDataApi.masterDataItems({
+    const data = await proDataApi.masterDataItems({
       kind: activeKind.value,
       keyword: keyword.value,
       category: activeCategory.value,
       page: page.value,
       page_size: pageSize.value,
     })
+    if (!latest.isCurrent(token)) return
+    payload.value = data
   } catch (err) {
-    error.value = err?.response?.data?.detail || '主数据加载失败'
+    if (latest.isCurrent(token)) error.value = err?.response?.data?.detail || '主数据加载失败'
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

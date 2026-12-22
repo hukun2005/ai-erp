@@ -4,6 +4,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { invoiceApi, payablesApi, proDataApi, supplierApi } from '../api'
 import ProTable from '../components/ProTable.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const loading = ref(false)
 const error = ref('')
@@ -127,11 +128,14 @@ function fmtMoney(value) {
   return Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   error.value = ''
   try {
-    payload.value = await proDataApi.purchaseSettlement({
+    const data = await proDataApi.purchaseSettlement({
       ...query,
       supplier_id: query.supplier_id || undefined,
       start_date: dateRange.value?.[0] || undefined,
@@ -140,10 +144,12 @@ async function load() {
       page_size: pageSize.value,
       sort_by: sortBy.value || undefined,
     })
+    if (!latest.isCurrent(token)) return
+    payload.value = data
   } catch (err) {
-    error.value = err?.response?.data?.detail || '采购结算明细加载失败'
+    if (latest.isCurrent(token)) error.value = err?.response?.data?.detail || '采购结算明细加载失败'
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

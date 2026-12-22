@@ -6,6 +6,7 @@ import { productApi } from '../api'
 import { saveBlob } from '../utils/download'
 import { useQuickCreate } from '../utils/quickCreate'
 import StockDetailPanel from '../components/StockDetailPanel.vue'
+import { useLatestRequest } from '../composables/useLatestRequest'
 
 const loading = ref(false)
 const list = ref([])
@@ -47,14 +48,20 @@ const rules = {
   name: [{ required: true, message: '请输入商品名称', trigger: 'blur' }],
 }
 
+const latest = useLatestRequest()
+
 async function load() {
+  const token = latest.begin()
   loading.value = true
   try {
     const data = await productApi.list({ ...query, page: page.value, page_size: pageSize.value })
+    if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
+  } catch (error) {
+    if (latest.isCurrent(token)) throw error
   } finally {
-    loading.value = false
+    if (latest.isCurrent(token)) loading.value = false
   }
 }
 

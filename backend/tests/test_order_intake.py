@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from sqlalchemy import func, select
 
 from app.models import (
@@ -16,11 +18,17 @@ from app.models import (
     User,
 )
 
+# 订单日期 / 交货日期使用相对当前日期的未来日期：历史固定日期过期后会触发
+# 「交期已过期」高风险审批分支，导致本文件断言普通确认路径的用例随日历失效。
+_TODAY = datetime.now()
+_ORDER_DATE = _TODAY.strftime("%Y-%m-%d")
+_DELIVERY_DATE = (_TODAY + timedelta(days=7)).strftime("%Y-%m-%d")
+
 CSV_ORDER = (
     "客户名称:杭州远航机电有限公司\n"
     "客户订单号:PO-2026-001\n"
-    "订单日期:2026-12-01\n"
-    "交货日期:2026-12-20\n"
+    f"订单日期:{_ORDER_DATE}\n"
+    f"交货日期:{_DELIVERY_DATE}\n"
     "商品名称,数量,单价,金额,单位\n"
     "冲击钻,3,150,450,台\n"
 )

@@ -121,7 +121,7 @@ def update_settings(
     db: Session = Depends(get_db),
     user: User = Depends(require_perm("production:manage")),
 ):
-    if user.role != "admin":
+    if not user_has_permission(user, "user:manage"):
         raise HTTPException(status_code=403, detail="只有管理员可以修改生产协同参数")
     row = get_settings(db)
     for field in ("low_risk_qty", "medium_risk_ratio", "high_risk_amount", "shift_hours", "loss_rate_default"):
