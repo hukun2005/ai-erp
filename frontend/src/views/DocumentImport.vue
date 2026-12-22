@@ -177,6 +177,22 @@ const commitOptions = reactive({
 const reclassifyModule = ref('')
 const remapDraft = reactive({})
 const remapping = ref(false)
+const metadataDraft = reactive({})
+const metadataSaving = ref(false)
+
+const documentMetadata = computed(
+  () => current.value?.document_metadata || preview.value.mapping?.document_metadata || {},
+)
+const metadataFields = computed(() => documentMetadata.value.fields || [])
+const metadataWarnings = computed(() => documentMetadata.value.warnings || [])
+const metadataUnrecognized = computed(() => documentMetadata.value.unrecognized || [])
+
+function metadataState(field) {
+  if (field.status === 'invalid') return { text: '格式错误', type: 'danger' }
+  if (field.source_type === 'user') return { text: '已人工修正', type: 'primary' }
+  if (field.value) return { text: '已识别', type: 'success' }
+  return { text: '未识别', type: 'info' }
+}
 
 const statusMeta = (status) => STATUS_META[status] || { text: status || '-', type: 'info' }
 const isActive = (task) => ACTIVE_STATUSES.includes(task?.status)
@@ -603,6 +619,28 @@ function syncDrafts(task) {
     for (const column of snapshot.columns || []) {
       remapDraft[source][column.source] = column.target || ''
     }
+  }
+  for (const key of Object.keys(metadataDraft)) delete metadataDraft[key]
+  const fields = task.document_metadata?.fields || []
+  for (const field of fields) metadataDraft[field.key] = field.value || ''
+}
+
+async function saveMetadata() {
+  if (!current.value || !metadataFields.value.length) return
+  const values = {}
+  for (const field of metadataFields.value) {
+    values[field.key] = metadataDraft[field.key] ?? ''
+  }
+  metadataSaving.value = true
+  try {
+    await documentImportApi.updateMetadata(current.value.id, values)
+    ElMessage.success('单据元数据已保存，提交时将按此写入')
+    await loadDetail(current.value.id)
+    loadTasks(true)
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    metadataSaving.value = false
   }
 }
 
@@ -1349,6 +1387,55 @@ onBeforeUnmount(() => {
 
         <el-tabs v-model="activeTab" @tab-change="onTabChange">
           <el-tab-pane label="预览数据" name="preview">
+            <div v-if="metadataFields.length" class="metadata-card" data-testid="document-import-metadata">
+              <div class="metadata-head">
+                <div>
+                  <b>单据元数据</b>
+                  <span class="muted">识别自文件表头/表尾，提交前可人工修正；历史审核信息不会触发审核流程</span>
+                </div>
+                <el-button
+                  v-perm="'document:import'"
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="metadataSaving"
+                  @click="saveMetadata"
+                >保存元数据</el-button>
+              </div>
+              <div class="metadata-grid">
+                <div v-for="field in metadataFields" :key="field.key" class="metadata-item">
+                  <label>{{ field.label }}</label>
+                  <el-date-picker
+                    v-if="field.type === 'datetime'"
+                    v-model="metadataDraft[field.key]"
+                    type="datetime"
+                    value-format="YYYY-MM-DD HH:mm:ss"
+                    placeholder="未识别，可人工填写"
+                    size="small"
+                    class="full"
+                  />
+                  <el-input
+                    v-else
+                    v-model="metadataDraft[field.key]"
+                    size="small"
+                    placeholder="未识别，可人工填写"
+                  />
+                  <el-tag size="small" :type="metadataState(field).type" effect="plain">
+                    {{ metadataState(field).text }}
+                  </el-tag>
+                </div>
+              </div>
+              <div v-if="metadataUnrecognized.length || metadataWarnings.length" class="metadata-warnings">
+                <div v-if="metadataUnrecognized.length" class="mapping-warning">
+                  <el-icon><Warning /></el-icon>&nbsp;未识别字段（保留原始值，不写入业务字段）：
+                  {{ metadataUnrecognized.map((item) => `${item.label}：${item.value}`).join('；') }}
+                </div>
+                <div v-for="(warning, index) in metadataWarnings" :key="index" class="mapping-warning">
+                  <el-icon><Warning /></el-icon>&nbsp;{{ warning }}
+                </div>
+              </div>
+            </div>
+
             <div class="counts">
               <span class="chip">共 <b>{{ preview.counts.total || 0 }}</b> 行</span>
               <span class="chip ok">可导入 <b>{{ (preview.counts.ready || 0) + (preview.counts.warning || 0) }}</b></span>
@@ -1748,6 +1835,17 @@ onBeforeUnmount(() => {
         title="只创建入库单草稿，不确认、不入库、不改库存"
         description="提交后在入库单页面核对草稿，再人工确认入库；确认前库存数量保持不变。"
       />
+      <div v-if="metadataFields.length" class="commit-metadata" data-testid="document-import-commit-metadata">
+        <div class="warn-title">将写入的单据元数据</div>
+        <el-descriptions :column="2" size="small" border>
+          <el-descriptions-item v-for="field in metadataFields" :key="field.key" :label="field.label">
+            {{ field.value || '未识别' }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <div class="muted commit-metadata-tip">
+          历史审核信息仅作为单据元数据保存，不会触发审核流程；实际导入人记录为当前账号。
+        </div>
+      </div>
       <el-form label-width="150px">
         <el-form-item v-if="['customer', 'supplier', 'product'].includes(current?.module)" label="已存在记录">
           <el-radio-group v-model="commitOptions.on_existing">
@@ -2044,6 +2142,66 @@ onBeforeUnmount(() => {
 .mapping-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+.metadata-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+}
+
+.metadata-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.metadata-head .muted {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.metadata-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+
+.metadata-item {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.metadata-item label {
+  color: var(--text-secondary);
+}
+
+.metadata-item .el-tag {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.metadata-warnings {
+  margin-top: 8px;
+}
+
+.commit-metadata {
+  margin-bottom: 12px;
+}
+
+.commit-metadata-tip {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .warn-box {

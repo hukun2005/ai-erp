@@ -103,6 +103,7 @@ const columns = [
   { key: 'material_cost', label: '材料成本', width: 110, type: 'money', align: 'right', sortable: true },
   { key: 'created_by', label: '创建人', width: 100 },
   { key: 'auditor', label: '审核人', width: 100 },
+  { key: 'updated_by', label: '最后更新人', width: 110 },
 ]
 
 const itemColumns = [

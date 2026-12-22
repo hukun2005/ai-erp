@@ -78,6 +78,127 @@ LABEL_RE = re.compile(r"^([^：:]{1,24})[：:]\s*(.*)$")
 LABEL_CELL_RE = re.compile(r"^([^：:]{1,24})[：:]\s*$")
 PLACEHOLDER_HEADER_RE = re.compile(r"^(?:col|column|列|字段|field)\s*\d+$", re.IGNORECASE)
 
+# 表尾单据元数据常见标签：用于把「建立人员/审核日期/最后更新人员」等信息
+# 从 BOM 明细中分离出来，同时兼容没有冒号的相邻单元格写法。
+METADATA_LABEL_HINTS = {
+    "建立人员", "创建人员", "制单人", "制单人员", "创建人",
+    "建立日期", "创建日期", "制单日期",
+    "审核人员", "审核人", "审核员",
+    "审核日期", "审核时间",
+    "最后更新人员", "最后修改人员", "最后更新人", "最后修改人", "更新人员",
+    "最后更新日期", "最后修改日期", "更新日期", "最后更新时间",
+    "制表人", "制表日期", "打印人", "打印日期",
+}
+TOTAL_ROW_LABELS = ("合计", "小计", "总计", "总额", "total", "subtotal")
+
+
+def _metadata_label_key(text: str) -> str:
+    return re.sub(r"\s+", "", str(text or "")).strip("：:").lower()
+
+
+def _label_key_valid(key: str) -> bool:
+    key = str(key or "").strip()
+    if not key or len(key) > 24:
+        return False
+    # 排除「10:30」「2024-01-01 10」这类时间/日期被误识别成标签
+    return bool(re.search(r"[A-Za-z\u4e00-\u9fff]", key))
+
+
+def _split_label_cell(cell) -> Tuple[Optional[str], Optional[str]]:
+    """把单元格拆成 (标签, 同一单元格内的值)；不是标签时返回 (None, None)。"""
+    text = str(cell or "").strip()
+    if not text:
+        return None, None
+    match = LABEL_RE.match(text)
+    if match and _label_key_valid(match.group(1)):
+        return match.group(1).strip(), match.group(2).strip()
+    if _metadata_label_key(text) in METADATA_LABEL_HINTS:
+        return text.rstrip("：:").strip(), ""
+    return None, None
+
+
+def _is_total_like_row(row: List[str]) -> bool:
+    cells = [str(cell or "").strip() for cell in row if str(cell or "").strip()]
+    if not cells:
+        return False
+    first = cells[0].lower()
+    return first in TOTAL_ROW_LABELS or first.startswith(("合计", "总计", "小计"))
+
+
+def looks_like_metadata_row(row: List[str]) -> bool:
+    """判断一行是否是表尾元数据（标签/值组合），而不是 BOM 明细或合计行。"""
+    cells = [str(cell or "").strip() for cell in row if str(cell or "").strip()]
+    if not cells or len(cells) > 8 or _is_total_like_row(cells):
+        return False
+    first_label, _ = _split_label_cell(cells[0])
+    if first_label is None:
+        return False
+    label_cells = 0
+    known_cells = 0
+    for cell in cells:
+        label, _inline = _split_label_cell(cell)
+        if label is not None:
+            label_cells += 1
+            if _metadata_label_key(label) in METADATA_LABEL_HINTS:
+                known_cells += 1
+    if known_cells:
+        return label_cells >= max(1, int(len(cells) * 0.25))
+    # 未知标签：至少一半单元格是「标签: 值」或「标签:」形式，避免把带冒号的备注列当元数据
+    return label_cells >= max(1, int(len(cells) * 0.5))
+
+
+def _extract_metadata_pairs(rows: List[List[str]]) -> Dict[str, str]:
+    """从表头/表尾单元格提取「标签：值」，支持相邻单元格、同格、横向多组、纵向排列与合并单元格。"""
+    pairs: Dict[str, str] = {}
+    for row in rows:
+        cells = [str(cell or "").strip() for cell in row]
+        index = 0
+        while index < len(cells):
+            cell = cells[index]
+            if not cell:
+                index += 1
+                continue
+            label, inline = _split_label_cell(cell)
+            if label is None:
+                index += 1
+                continue
+            if inline:
+                pairs.setdefault(label, inline)
+                index += 1
+                continue
+            cursor = index + 1
+            while cursor < len(cells) and not cells[cursor]:
+                cursor += 1
+            if cursor < len(cells):
+                next_label, _next_inline = _split_label_cell(cells[cursor])
+                if next_label is None:
+                    pairs.setdefault(label, cells[cursor])
+                    index = cursor + 1
+                    continue
+            index += 1
+    return pairs
+
+
+def _extract_trailing_metadata(rows: List[List[str]]) -> Tuple[List[List[str]], Dict[str, str]]:
+    """从明细表尾部剥离元数据行；合计行保留给任务层统一排除，真实明细不受影响。"""
+    footer_rows: List[List[str]] = []
+    cut = len(rows)
+    while cut > 0:
+        row = rows[cut - 1]
+        if looks_like_metadata_row(row):
+            footer_rows.insert(0, row)
+            cut -= 1
+        elif _is_total_like_row(row):
+            cut -= 1  # 合计行上方仍可能是元数据，继续向上扫描但保留合计行
+        else:
+            break
+    if not footer_rows:
+        return rows, {}
+    kept_tail = [
+        row for index, row in enumerate(rows[cut:], start=cut) if not looks_like_metadata_row(row)
+    ]
+    return rows[:cut] + kept_tail, _extract_metadata_pairs(footer_rows)
+
 
 def extract_context(lines: List[str]) -> Dict[str, str]:
     """从正文/说明文字里提取「标签：值」，用于单据表头。"""
@@ -101,33 +222,7 @@ def context_from_cells(rows: List[List[str]]) -> Dict[str, str]:
     单据模板常把标签和取值放在相邻两个单元格（「BOM单编号:」+「BOM000285」），
     按整行拼接会把后面的标签一起吃进值里，所以这里按单元格配对读取。
     """
-    context: Dict[str, str] = {}
-    for row in rows:
-        cells = [str(cell or "").strip() for cell in row]
-        for index, cell in enumerate(cells):
-            if not cell:
-                continue
-            label = LABEL_CELL_RE.match(cell)
-            if label:
-                key = label.group(1).strip()
-                value = ""
-                for later in cells[index + 1 :]:
-                    if not later:
-                        continue
-                    if LABEL_CELL_RE.match(later):
-                        break  # 右边又是标签，说明这个标签没有取值
-                    value = later
-                    break
-                if key and value:
-                    context.setdefault(key, value)
-                continue
-            match = LABEL_RE.match(cell)
-            if match:
-                key = match.group(1).strip()
-                value = match.group(2).strip()
-                if key and value:
-                    context.setdefault(key, value)
-    return context
+    return _extract_metadata_pairs(rows)
 
 
 # ---------------- Word ----------------
@@ -566,7 +661,7 @@ def parse_xlsx(content: bytes) -> dict:
         header_index, headers, header_warnings = _detect_header(matrix, header_merge=header_merge)
         width = max(len(headers), max((len(row) for row in matrix), default=0))
         headers = (headers + ["列%d" % i for i in range(len(headers) + 1, width + 1)])[:width]
-        data_rows = matrix[header_index + 1 :]
+        data_rows, metadata_context = _extract_trailing_metadata(matrix[header_index + 1 :])
         # 去掉表头之前可能存在的标题行，但保留为上下文
         context = context_from_cells(matrix[:header_index]) or extract_context(
             [" ".join(c for c in row if c) for row in matrix[:header_index]]
@@ -594,6 +689,7 @@ def parse_xlsx(content: bytes) -> dict:
                 "rows": data_rows,
                 "lines": [],
                 "context": context,
+                "metadata_context": metadata_context,
                 "warnings": header_warnings,
                 "column_types": _infer_column_types(data_rows, width),
                 "header_row": header_index + 1,
@@ -643,7 +739,7 @@ def parse_xls(content: bytes) -> dict:
         header_index, headers, header_warnings = _detect_header(matrix)
         width = max(len(headers), max((len(row) for row in matrix), default=0))
         headers = (headers + ["列%d" % i for i in range(len(headers) + 1, width + 1)])[:width]
-        rows = matrix[header_index + 1 :]
+        rows, metadata_context = _extract_trailing_metadata(matrix[header_index + 1 :])
         if len(rows) > MAX_ROWS():
             rows = rows[: MAX_ROWS()]
             warnings.append("工作表「%s」超过 %d 行，仅读取前 %d 行" % (sheet.name, MAX_ROWS(), MAX_ROWS()))
@@ -655,6 +751,7 @@ def parse_xls(content: bytes) -> dict:
                 "rows": rows,
                 "lines": [],
                 "context": extract_context([" ".join(c for c in row if c) for row in matrix[:header_index]]),
+                "metadata_context": metadata_context,
                 "warnings": header_warnings,
             }
         )

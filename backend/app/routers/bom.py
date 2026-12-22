@@ -179,6 +179,7 @@ _BOM_TOP_FIELDS = {
     "remark",
     "created_by",
     "created_at",
+    "updated_by",
     "updated_at",
 }
 
@@ -567,6 +568,8 @@ def serialize_bom(bom: BillOfMaterials, stock_map: Optional[Dict[int, int]] = No
         "remark": bom.remark,
         "created_by": bom.created_by,
         "created_at": bom.created_at,
+        "updated_by": bom.updated_by or "",
+        "updated_at": bom.updated_at,
         "bom_type": bom.bom_type,
         "bom_type_label": BOM_TYPE_LABELS.get(bom.bom_type, bom.bom_type),
         "bom_group": bom.bom_group,
@@ -854,6 +857,7 @@ def _new_bom_from(
         status="inactive",
         remark=bom.remark,
         created_by=user.username,
+        updated_by=user.username,
         bom_type=bom.bom_type,
         bom_group=bom.bom_group,
         customer_id=bom.customer_id,
@@ -1112,7 +1116,12 @@ def bom_versions(
                 "version": cursor.version,
                 "audit_status": cursor.audit_status,
                 "status": cursor.status,
+                "created_by": cursor.created_by,
                 "created_at": cursor.created_at,
+                "auditor": cursor.auditor,
+                "audited_at": cursor.audited_at,
+                "updated_by": cursor.updated_by or "",
+                "updated_at": cursor.updated_at,
                 "change_reason": cursor.change_reason,
             }
         )
@@ -1843,6 +1852,7 @@ def create_bom(
         base_qty=payload.base_qty,
         status="inactive",
         created_by=user.username,
+        updated_by=user.username,
         audit_status="draft",
     )
     db.add(bom)
@@ -1899,6 +1909,7 @@ def update_bom(
     else:
         product = _apply_payload(db, bom, payload)
         result_bom = bom
+    result_bom.updated_by = user.username
     db.commit()
     db.refresh(result_bom)
     record(
@@ -2042,6 +2053,7 @@ def audit_bom(
         raise HTTPException(status_code=400, detail="不支持的审核操作")
     if payload.comment:
         bom.remark = (bom.remark + f"；审核意见：{payload.comment}")[:2000]
+    bom.updated_by = user.username
     db.commit()
     db.refresh(bom)
     record(

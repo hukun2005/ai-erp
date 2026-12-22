@@ -385,6 +385,11 @@ function money(value) {
   return '¥' + Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
 }
 
+function fmtTime(value) {
+  if (!value) return '—'
+  return String(value).replace('T', ' ').slice(0, 19)
+}
+
 onMounted(async () => {
   load()
   const [finished, raw, wh] = await Promise.all([
@@ -457,7 +462,21 @@ onMounted(async () => {
               <el-tag :type="statusMap[row.audit_status]?.type" size="small">{{ statusMap[row.audit_status]?.text || row.audit_status }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="created_by" label="创建人" width="90" />
+          <el-table-column prop="created_by" label="建立人员" width="96" show-overflow-tooltip />
+          <el-table-column label="建立日期" width="112">
+            <template #default="{ row }">{{ fmtTime(row.created_at).slice(0, 10) }}</template>
+          </el-table-column>
+          <el-table-column label="审核人员" width="96" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.auditor || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="审核日期" width="112">
+            <template #default="{ row }">{{ row.audited_at ? fmtTime(row.audited_at).slice(0, 10) : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="最后更新" width="170" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.updated_by || '—' }} · {{ fmtTime(row.updated_at) }}
+            </template>
+          </el-table-column>
           <el-table-column label="操作" width="300" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
@@ -664,6 +683,8 @@ onMounted(async () => {
           <div><label>生效 / 失效</label><span>{{ current.effective_date || '未设置' }} / {{ current.expiry_date || '未设置' }}</span></div>
           <div><label>共计层级</label><span>{{ current.level_count }} 层</span></div>
           <div><label>审核人 / 时间</label><span>{{ current.auditor || '未审核' }} {{ current.audited_at || '' }}</span></div>
+          <div><label>建立人员 / 日期</label><span>{{ current.created_by || '—' }} / {{ fmtTime(current.created_at) }}</span></div>
+          <div><label>最后更新人员 / 日期</label><span>{{ current.updated_by || '—' }} / {{ fmtTime(current.updated_at) }}</span></div>
           <div><label>成本来源</label><span>{{ costSourceMap[current.cost_source] || current.cost_source }}</span></div>
           <div><label>成本计算时间</label><span>{{ current.cost_calculated_at || '未计算' }}</span></div>
           <div><label>材料 / 人工 / 能源 / 制造</label>
@@ -941,26 +962,47 @@ onMounted(async () => {
 
     <BomMaterialDrawer v-model="materialDrawerVisible" :product="selectedMaterial" />
 
-    <el-dialog v-model="versionsVisible" title="BOM 版本历史" width="720px">
+    <el-dialog v-model="versionsVisible" title="BOM 版本历史" width="960px">
       <div v-if="versionsData">
         <h4 class="section-title">版本链（当前 → 历史）</h4>
         <el-table :data="versionsData.chain" size="small">
-          <el-table-column prop="bom_no" label="BOM 编号" width="170" />
-          <el-table-column prop="version" label="版本" width="90" />
-          <el-table-column prop="audit_status" label="审核状态" width="100" />
-          <el-table-column prop="change_reason" label="变更原因" min-width="180" show-overflow-tooltip />
-        </el-table>
-        <h4 class="section-title">同产品全部版本</h4>
-        <el-table :data="versionsData.history" size="small" max-height="260">
-          <el-table-column prop="bom_no" label="BOM 编号" width="170" />
-          <el-table-column prop="version" label="版本" width="90" />
-          <el-table-column label="审核状态" width="100">
+          <el-table-column prop="bom_no" label="BOM 编号" width="150" />
+          <el-table-column prop="version" label="版本" width="70" />
+          <el-table-column label="审核状态" width="90">
             <template #default="{ row }">{{ statusMap[row.audit_status]?.text || row.audit_status }}</template>
           </el-table-column>
-          <el-table-column label="总成本" width="110" align="right">
+          <el-table-column prop="created_by" label="建立人员" width="90" />
+          <el-table-column label="建立日期" width="150">
+            <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column prop="auditor" label="审核人员" width="90" />
+          <el-table-column label="审核日期" width="150">
+            <template #default="{ row }">{{ row.audited_at ? fmtTime(row.audited_at) : '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="change_reason" label="变更原因" min-width="140" show-overflow-tooltip />
+        </el-table>
+        <h4 class="section-title">同产品全部版本</h4>
+        <el-table :data="versionsData.history" size="small" max-height="280">
+          <el-table-column prop="bom_no" label="BOM 编号" width="150" />
+          <el-table-column prop="version" label="版本" width="70" />
+          <el-table-column label="审核状态" width="90">
+            <template #default="{ row }">{{ statusMap[row.audit_status]?.text || row.audit_status }}</template>
+          </el-table-column>
+          <el-table-column label="总成本" width="100" align="right">
             <template #default="{ row }">{{ row.cost_source === 'none' ? '未计算' : money(row.total_cost) }}</template>
           </el-table-column>
-          <el-table-column prop="created_by" label="创建人" width="100" />
+          <el-table-column prop="created_by" label="建立人员" width="90" />
+          <el-table-column label="建立日期" width="150">
+            <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column prop="auditor" label="审核人员" width="90" />
+          <el-table-column label="审核日期" width="150">
+            <template #default="{ row }">{{ row.audited_at ? fmtTime(row.audited_at) : '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="updated_by" label="最后更新人员" width="110" />
+          <el-table-column label="最后更新日期" width="150">
+            <template #default="{ row }">{{ fmtTime(row.updated_at) }}</template>
+          </el-table-column>
         </el-table>
       </div>
     </el-dialog>

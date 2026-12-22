@@ -49,6 +49,10 @@ class CancelIn(BaseModel):
     reason: str = ""
 
 
+class MetadataUpdateIn(BaseModel):
+    values: Dict[str, Any] = Field(default_factory=dict)
+
+
 def _can_manage_all_tasks(db: Session, user: User) -> bool:
     """是否可查看/管理全部账号的导入任务：由 document:manage 有效权限决定（管理员通配权限自动满足）。"""
     return access_control.has_permission(db, user, "document:manage")
@@ -394,6 +398,36 @@ def update_row(
     except Exception as exc:  # noqa: BLE001
         _fail(db, exc)
     return result
+
+
+@router.post(
+    "/tasks/{task_id}/metadata",
+    summary="修改单据级历史元数据",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def update_metadata(
+    task_id: int,
+    payload: MetadataUpdateIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    try:
+        result = tasks.update_document_metadata(db, task, payload.values, user)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="文档导入修改单据元数据",
+        resource="智能文档导入",
+        detail="任务 %s 修改单据元数据：%s"
+        % (task.task_no, "、".join(sorted(payload.values.keys())) or "无"),
+        request=request,
+    )
+    return {"task": tasks.serialize_task(task), **result}
 
 
 @router.post(

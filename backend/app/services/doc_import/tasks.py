@@ -8,7 +8,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-import re
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -143,11 +142,32 @@ def _is_total_row(values: List[str]) -> bool:
 
 def _is_footer_row(values: List[str]) -> bool:
     """表尾的「建立人员: 田冲 / 审核日期: ...」是单据信息，不是数据行。"""
-    cells = [str(value or "").strip() for value in values if str(value or "").strip()]
-    if len(cells) < 2:
-        return False
-    labels = sum(1 for cell in cells if re.search(r"[：:]\s*$", cell))
-    return labels >= max(2, int(len(cells) * 0.5))
+    return parsers.looks_like_metadata_row(values)
+
+
+def _document_metadata(module: str, pairs: List[Tuple[dict, dict]]) -> dict:
+    contexts = [
+        (str(segment.get("source") or ""), segment.get("metadata_context") or {})
+        for segment, _classification in pairs
+        if segment.get("metadata_context")
+    ]
+    return mapping.map_document_metadata(module, contexts)
+
+
+def _merge_user_metadata(new_meta: dict, old_meta: dict) -> dict:
+    """保留用户在预览页人工修正过的元数据值。"""
+    old_fields = {
+        str(item.get("key")): item for item in (old_meta or {}).get("fields") or [] if item.get("key")
+    }
+    for entry in new_meta.get("fields") or []:
+        previous = old_fields.get(entry.get("key"))
+        if previous and previous.get("source_type") == "user":
+            entry["value"] = previous.get("value", "")
+            entry["raw_value"] = previous.get("raw_value", entry["value"])
+            entry["source_type"] = "user"
+            entry["status"] = "recognized" if entry["value"] else "empty"
+            entry["warning"] = ""
+    return new_meta
 
 
 def _build_rows(
@@ -208,6 +228,7 @@ def _build_rows(
                         "index": index,
                         "headers": headers,
                         "context": segment.get("context") or {},
+                        "metadata_context": segment.get("metadata_context") or {},
                     }
                 )
                 continue
@@ -237,6 +258,7 @@ def _build_rows(
                     "index": index,
                     "headers": headers,
                     "context": segment.get("context") or {},
+                    "metadata_context": segment.get("metadata_context") or {},
                 }
             )
 
@@ -284,6 +306,7 @@ def _build_rows(
                         "headers": draft["headers"],
                         "values": draft["raw"],
                         "context": draft["context"],
+                        "metadata_context": draft.get("metadata_context") or {},
                         "source": draft["source"],
                         "index": draft["index"],
                     }
@@ -326,6 +349,7 @@ def _build_rows(
                     "headers": draft["headers"],
                     "values": draft["raw"],
                     "context": draft["context"],
+                    "metadata_context": draft.get("metadata_context") or {},
                     "source": draft["source"],
                     "index": draft["index"],
                 }
@@ -440,6 +464,7 @@ def process_uploaded_task(db: Session, task: DocumentImportTask) -> List[Documen
             {
                 "segments": snapshot,
                 "module": module,
+                "document_metadata": _document_metadata(module, grouped[module]),
             }
         )
         target.row_total = _count_rows(db, target.id)
@@ -497,6 +522,7 @@ def _pairs_from_raw(raw_rows: List[dict], task: DocumentImportTask) -> List[Tupl
                 "rows": [],
                 "lines": [],
                 "context": item.get("context") or {},
+                "metadata_context": item.get("metadata_context") or {},
                 "warnings": [],
             }
             segments[source] = segment
@@ -569,7 +595,21 @@ def _rebuild_from_rows(db: Session, task: DocumentImportTask, snapshot_override:
     db.flush()
     pairs = _pairs_from_raw(raw_rows, task)
     snapshot = _build_rows(db, task, pairs, snapshot_override=snapshot_override)
-    task.mapping_json = _dumps({"segments": snapshot, "module": task.module})
+    previous_mapping = _loads(task.mapping_json, {})
+    if not isinstance(previous_mapping, dict):
+        previous_mapping = {}
+    document_metadata = _document_metadata(task.module, pairs)
+    if previous_mapping.get("module") == task.module and previous_mapping.get("document_metadata"):
+        document_metadata = _merge_user_metadata(
+            document_metadata, previous_mapping.get("document_metadata")
+        )
+    task.mapping_json = _dumps(
+        {
+            "segments": snapshot,
+            "module": task.module,
+            "document_metadata": document_metadata,
+        }
+    )
     task.row_total = _count_rows(db, task.id)
     task.status = "PREVIEW_READY" if task.row_total else "FAILED"
     task.error_message = "" if task.row_total else "没有可预览的数据行"
@@ -669,6 +709,94 @@ def update_row(
     return _serialize_row(row)
 
 
+def update_document_metadata(
+    db: Session, task: DocumentImportTask, values: Dict[str, object], user: User
+) -> dict:
+    """人工修正单据级元数据：只允许修改当前模块声明的元数据字段。"""
+    if task.status in ("IMPORTING", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED"):
+        raise ValueError("当前任务状态不允许修改单据元数据")
+    definitions = registry.metadata_fields(task.module)
+    if not definitions:
+        raise ValueError("当前业务类型没有可维护的单据元数据")
+    mapping_snapshot = _loads(task.mapping_json, {})
+    if not isinstance(mapping_snapshot, dict):
+        mapping_snapshot = {}
+    doc_meta = mapping_snapshot.get("document_metadata") or {}
+    existing = {
+        str(item.get("key")): dict(item)
+        for item in doc_meta.get("fields") or []
+        if item.get("key")
+    }
+    for field, raw in (values or {}).items():
+        if field not in definitions:
+            raise ValueError("字段「%s」不属于单据元数据" % field)
+        meta = definitions[field]
+        text = "" if raw is None else str(raw).strip()
+        normalized = ""
+        if text:
+            try:
+                normalized, _note = normalize.normalize_field(task.module, field, text)
+            except ValueError as exc:
+                raise ValueError("%s：%s" % (meta.get("label", field), exc)) from exc
+            normalized = str(normalized or "")
+        entry = existing.get(field) or {
+            "key": field,
+            "label": meta.get("label", field),
+            "type": meta.get("type", "text"),
+            "raw_label": "",
+            "source": "",
+        }
+        entry.update(
+            {
+                "label": meta.get("label", field),
+                "type": meta.get("type", "text"),
+                "value": normalized,
+                "raw_value": text,
+                "source_type": "user",
+                "status": "recognized" if normalized else "empty",
+                "warning": "",
+            }
+        )
+        existing[field] = entry
+
+    unrecognized = doc_meta.get("unrecognized") or []
+    warnings = [
+        "未识别的单据元数据「%s：%s」，已保留原始值但不会写入业务字段"
+        % (item.get("label", ""), item.get("value", ""))
+        for item in unrecognized
+    ]
+    fields: List[dict] = []
+    for field, meta in definitions.items():
+        entry = existing.get(field)
+        if entry is None:
+            entry = {
+                "key": field,
+                "label": meta.get("label", field),
+                "type": meta.get("type", "text"),
+                "value": "",
+                "raw_value": "",
+                "raw_label": "",
+                "source": "",
+                "source_type": "unmapped",
+                "status": "empty",
+                "warning": "",
+            }
+        if entry.get("status") == "invalid" and entry.get("warning"):
+            warnings.append(entry["warning"])
+        fields.append(entry)
+    doc_meta = {
+        **doc_meta,
+        "fields": fields,
+        "unrecognized": unrecognized,
+        "warnings": warnings,
+    }
+    mapping_snapshot["document_metadata"] = doc_meta
+    task.mapping_json = _dumps(mapping_snapshot)
+    db.add(task)
+    db.flush()
+    return {"document_metadata": doc_meta}
+
+
 def cancel_task(db: Session, task: DocumentImportTask, reason: str = "") -> dict:
     if task.status in ("COMPLETED", "PARTIALLY_COMPLETED"):
         raise ValueError("已导入完成的任务不能取消，请使用撤销")
@@ -704,7 +832,11 @@ def _serialize_row(row: DocumentImportRow) -> dict:
 
 def serialize_task(task: DocumentImportTask, include_rows: bool = False) -> dict:
     mapping_snapshot = _loads(task.mapping_json, {})
+    if not isinstance(mapping_snapshot, dict):
+        mapping_snapshot = {}
     result = _loads(task.result_json, {})
+    if not isinstance(result, dict):
+        result = {}
     data = {
         "id": task.id,
         "task_no": task.task_no,
@@ -731,6 +863,7 @@ def serialize_task(task: DocumentImportTask, include_rows: bool = False) -> dict
         "started_at": task.started_at,
         "finished_at": task.finished_at,
         "mapping": mapping_snapshot,
+        "document_metadata": mapping_snapshot.get("document_metadata") or {},
         "parse": result.get("parse") or {},
         "result": {key: result.get(key) for key in ("failures", "undo", "options", "finished_at") if key in result},
         "supported": registry.is_supported(task.module),
@@ -748,13 +881,17 @@ def preview(db: Session, task: DocumentImportTask, page: int = 1, page_size: int
     start = max(page - 1, 0) * page_size
     items = [_serialize_row(row) for row in rows[start : start + page_size]]
     counts = validation.summarize(_serialize_row(row) for row in task.rows)
+    mapping_snapshot = _loads(task.mapping_json, {})
+    if not isinstance(mapping_snapshot, dict):
+        mapping_snapshot = {}
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
         "items": items,
         "counts": counts,
-        "mapping": _loads(task.mapping_json, {}),
+        "mapping": mapping_snapshot,
+        "document_metadata": mapping_snapshot.get("document_metadata") or {},
     }
 
 
