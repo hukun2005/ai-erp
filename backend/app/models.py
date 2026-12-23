@@ -1352,6 +1352,7 @@ class BillOfMaterials(Base):
     remark: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     # ---- 2.2 BOM 单据主表字段：老库由 ensure_schema 增量补列 ----
     bom_type: Mapped[str] = mapped_column(String(20), default="standard", index=True)  # standard/assembly/customer

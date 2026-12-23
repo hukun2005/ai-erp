@@ -816,6 +816,7 @@ export const documentImportApi = {
   remap: (id, overrides) => http.post(`/document-import/tasks/${id}/remap`, { overrides }),
   validate: (id, options = {}) => http.post(`/document-import/tasks/${id}/validate`, { options }),
   updateRow: (id, rowId, payload) => http.post(`/document-import/tasks/${id}/rows/${rowId}`, payload),
+  updateMetadata: (id, values) => http.post(`/document-import/tasks/${id}/metadata`, { values }),
   commit: (id, options = {}) => http.post(`/document-import/tasks/${id}/commit`, { options }),
   cancel: (id, reason = '') => http.post(`/document-import/tasks/${id}/cancel`, { reason }),
   retry: (id, options = {}) => http.post(`/document-import/tasks/${id}/retry`, { options }),

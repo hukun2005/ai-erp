@@ -385,12 +385,40 @@ def _group_bom_rows(task: DocumentImportTask) -> List[Tuple[Tuple[str, str], Lis
     return list(groups.items())
 
 
+def _document_metadata_values(task: DocumentImportTask) -> Dict[str, str]:
+    """读取任务映射快照里的单据级历史元数据（只取已成功规范化的值）。"""
+    mapping_snapshot = _loads(task.mapping_json, {})
+    if not isinstance(mapping_snapshot, dict):
+        mapping_snapshot = {}
+    document_metadata = mapping_snapshot.get("document_metadata") or {}
+    values: Dict[str, str] = {}
+    for item in document_metadata.get("fields") or []:
+        key = str(item.get("key") or "").strip()
+        value = str(item.get("value") or "").strip()
+        if key and value:
+            values[key] = value
+    return values
+
+
+def _metadata_datetime(value, label: str) -> Optional[dt.datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for pattern in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return dt.datetime.strptime(text, pattern)
+        except ValueError:
+            continue
+    raise DispatchError("%s格式不合法：%s" % (label, text))
+
+
 def _commit_bom_group(
     db: Session, task: DocumentImportTask, group_key: Tuple[str, str], rows: List
 ) -> Tuple[str, dict]:
     """建立一张 BOM 草稿：成品缺失时自动建成品，子件缺失时自动建原料。"""
     _parent_key, bom_no = group_key
     first = _loads(rows[0].normalized_json, {})
+    metadata = _document_metadata_values(task)
     parent_sku = str(first.get("parent_sku") or "").strip()
     parent_name = str(first.get("parent_name") or "").strip()
     if not parent_sku and not parent_name:
@@ -413,6 +441,12 @@ def _commit_bom_group(
     if bom_no and db.scalar(select(BillOfMaterials.id).where(BillOfMaterials.bom_no == bom_no)):
         raise DispatchError("BOM 编号 %s 已存在，不能重复导入" % bom_no)
 
+    created_by = str(metadata.get("created_by") or task.username)[:50]
+    auditor = str(metadata.get("auditor") or "")[:50]
+    updated_by = str(metadata.get("updated_by") or "")[:50]
+    created_at = _metadata_datetime(metadata.get("created_at"), "建立日期")
+    audited_at = _metadata_datetime(metadata.get("audited_at"), "审核日期")
+    updated_at = _metadata_datetime(metadata.get("updated_at"), "最后更新日期")
     bom = BillOfMaterials(
         bom_no=(bom_no or gen_order_no(db, BillOfMaterials, "BOM", field="bom_no"))[:40],
         product_id=parent.id,
@@ -423,8 +457,18 @@ def _commit_bom_group(
         audit_status="draft",
         bom_group=str(first.get("bom_group") or "")[:50],
         remark=str(first.get("bom_remark") or "")[:500],
-        created_by=task.username,
+        # 文件里的历史建立/审核/更新信息只作为单据元数据保存，不触发真实审核流程；
+        # 实际执行导入的当前用户与时间仍由审计日志记录。
+        created_by=created_by,
+        auditor=auditor,
+        updated_by=updated_by,
     )
+    if created_at is not None:
+        bom.created_at = created_at
+    if audited_at is not None:
+        bom.audited_at = audited_at
+    if updated_at is not None:
+        bom.updated_at = updated_at
     db.add(bom)
     db.flush()
 

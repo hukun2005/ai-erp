@@ -20,7 +20,7 @@ from ...ai_models import legacy as ai_legacy
 from ...ai_models import router as ai_task_router
 from ...config import settings
 from ...models import DocumentImportMappingRule
-from . import registry
+from . import normalize, registry
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +63,109 @@ def map_context(module: str, context: Dict[str, str]) -> Dict[str, str]:
         if not text:
             continue
         matched = _match_header(str(label), aliases)
+        if matched and registry.is_metadata_field(module, matched[0]):
+            continue  # 单据级历史元数据单独保存与展示，不混入明细行
         if matched and matched[0] not in mapped:
             mapped[matched[0]] = text
     return mapped
+
+
+def _metadata_key(text: str) -> str:
+    return re.sub(r"[\s：:]+", "", str(text or "")).lower()
+
+
+def map_document_metadata(
+    module: str, contexts: List[Tuple[str, Dict[str, str]]]
+) -> dict:
+    """映射单据级历史元数据（建立/审核/最后更新）。
+
+    只在元数据信息区内按标签精确匹配，避免历史字段被误映射到其他业务字段；
+    未识别标签、日期格式错误都明确返回 warnings，不静默丢弃。
+    """
+    definitions = registry.metadata_fields(module)
+    if not definitions:
+        return {"fields": [], "unrecognized": [], "warnings": []}
+    aliases = registry.CONTEXT_ALIASES.get(module) or {}
+    alias_lookup: Dict[str, str] = {}
+    for field in definitions:
+        for alias in aliases.get(field, []) or [registry.field_label(module, field)]:
+            key = _metadata_key(alias)
+            if key and key not in alias_lookup:
+                alias_lookup[key] = field
+
+    found: Dict[str, dict] = {}
+    unrecognized: List[dict] = []
+    warnings: List[str] = []
+    for source, context in contexts or []:
+        for label, raw_value in (context or {}).items():
+            label_text = str(label or "").strip()
+            value_text = str(raw_value or "").strip()
+            if not label_text:
+                continue
+            target = alias_lookup.get(_metadata_key(label_text))
+            if not target:
+                if value_text:
+                    unrecognized.append(
+                        {"label": label_text, "value": value_text, "source": source}
+                    )
+                    warnings.append(
+                        "未识别的单据元数据「%s：%s」，已保留原始值但不会写入业务字段"
+                        % (label_text, value_text)
+                    )
+                continue
+            if target in found:
+                if value_text and found[target]["raw_value"] and value_text != found[target]["raw_value"]:
+                    warnings.append(
+                        "单据元数据「%s」出现多次，已采用首次识别的值「%s」"
+                        % (registry.field_label(module, target), found[target]["raw_value"])
+                    )
+                continue
+            if not value_text:
+                continue
+            meta = definitions[target]
+            entry = {
+                "key": target,
+                "label": meta.get("label", target),
+                "type": meta.get("type", "text"),
+                "value": "",
+                "raw_value": value_text,
+                "raw_label": label_text,
+                "source": source,
+                "source_type": "rule",
+                "status": "recognized",
+                "warning": "",
+            }
+            try:
+                normalized, _note = normalize.normalize_field(module, target, value_text)
+                entry["value"] = str(normalized or "")
+            except ValueError as exc:
+                entry["status"] = "invalid"
+                entry["warning"] = "%s的值「%s」格式无法识别：%s" % (
+                    meta.get("label", target),
+                    value_text,
+                    exc,
+                )
+                warnings.append(entry["warning"])
+            found[target] = entry
+
+    fields: List[dict] = []
+    for field, meta in definitions.items():
+        entry = found.get(field)
+        if entry is None:
+            entry = {
+                "key": field,
+                "label": meta.get("label", field),
+                "type": meta.get("type", "text"),
+                "value": "",
+                "raw_value": "",
+                "raw_label": "",
+                "source": "",
+                "source_type": "unmapped",
+                "status": "empty",
+                "warning": "",
+            }
+        fields.append(entry)
+    return {"fields": fields, "unrecognized": unrecognized, "warnings": warnings}
 
 
 def _learned_rules(db: Session, module: str, signature: str) -> Dict[str, Tuple[str, float]]:

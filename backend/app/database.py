@@ -220,6 +220,7 @@ def _ensure_bom_columns(conn, tables: Set[str]) -> None:
         ("audited_at", "DATETIME"),
         ("previous_bom_id", "INTEGER"),
         ("change_reason", "VARCHAR(300) DEFAULT ''"),
+        ("updated_by", "VARCHAR(50) DEFAULT ''"),
     ):
         if name not in bom_columns:
             conn.execute(text(f"ALTER TABLE boms ADD COLUMN {name} {ddl}"))

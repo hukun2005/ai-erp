@@ -737,6 +737,8 @@ FIELDS: List[dict] = [
        source="boms.created_by → users.username", width=110),
     _f("bom", "created_at", "创建时间", "datetime", group="time", source="boms.created_at",
        sortable=True, width=160, fmt="datetime"),
+    _f("bom", "updated_by", "最后更新人", "user", group="people",
+       source="boms.updated_by", width=110),
     _f("bom", "updated_at", "修改时间", "datetime", group="time", source="boms.updated_at",
        sortable=True, width=160, fmt="datetime"),
 
@@ -1251,6 +1253,8 @@ FIELDS: List[dict] = [
        source="boms.created_by", width=110),
     _f("bom_workspace", "auditor", "审核人", group="people",
        source="boms.auditor", width=110),
+    _f("bom_workspace", "updated_by", "最后更新人", group="people",
+       source="boms.updated_by", width=110),
     _f("bom_workspace", "seq", "行号", "number", group="basic",
        scope="item", source="bom_items.seq", width=70, align="right", fmt="number"),
     _f("bom_workspace", "quantity", "单位用量", "number", group="quantity",

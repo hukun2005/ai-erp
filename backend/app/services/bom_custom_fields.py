@@ -60,7 +60,8 @@ CORE_BOM_HEADER_KEYS: Set[str] = {
     "level_count", "material_cost", "labor_cost", "energy_cost", "manufacturing_cost",
     "total_cost", "cost_source", "cost_source_label", "cost_calculated_at", "cost_complete",
     "audit_status", "audit_status_label", "auditor", "audited_at", "previous_bom_id",
-    "change_reason", "item_count", "items", "created_by", "created_at", "versioned",
+    "change_reason", "item_count", "items", "created_by", "created_at", "updated_by",
+    "updated_at", "versioned",
 }
 RESERVED_FIELD_CODES: Set[str] = CORE_BOM_ITEM_KEYS | CORE_BOM_HEADER_KEYS | {
     "key", "_key", "row", "index", "custom", "custom_values", "field", "fields", "values",

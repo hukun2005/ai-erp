@@ -115,6 +115,58 @@ def normalize_date(value) -> str:
     raise ValueError("日期格式无法识别：%s" % text)
 
 
+def normalize_datetime(value) -> str:
+    """统一日期时间：只有日期返回 yyyy-mm-dd，带时间返回 yyyy-mm-dd HH:MM:SS。"""
+    text = _text(value)
+    if not text:
+        return ""
+    if re.fullmatch(r"\d{5}(\.\d+)?", text):
+        try:
+            serial = float(text)
+            if 20000 <= serial <= 80000:
+                moment = dt.datetime(1899, 12, 30) + dt.timedelta(days=serial)
+                if moment.hour == 0 and moment.minute == 0 and moment.second == 0:
+                    return moment.strftime("%Y-%m-%d")
+                return moment.strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            pass
+    for pattern in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%Y.%m.%d %H:%M:%S",
+        "%Y.%m.%d %H:%M",
+        "%Y年%m月%d日 %H:%M:%S",
+        "%Y年%m月%d日 %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+    ):
+        try:
+            moment = dt.datetime.strptime(text, pattern)
+            if moment.hour == 0 and moment.minute == 0 and moment.second == 0:
+                return moment.strftime("%Y-%m-%d")
+            return moment.strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    match = re.match(
+        r"^(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})日?[ T]+(\d{1,2})[:：](\d{1,2})(?:[:：](\d{1,2}))?$",
+        text,
+    )
+    if match:
+        year, month, day, hour, minute, second = match.groups()
+        try:
+            moment = dt.datetime(
+                int(year), int(month), int(day), int(hour), int(minute), int(second or 0)
+            )
+        except ValueError as exc:
+            raise ValueError("日期时间不合法：%s" % text) from exc
+        if moment.hour == 0 and moment.minute == 0 and moment.second == 0:
+            return moment.strftime("%Y-%m-%d")
+        return moment.strftime("%Y-%m-%d %H:%M:%S")
+    return normalize_date(text)
+
+
 def normalize_phone(value) -> str:
     """保留前导零与区号，只去掉分隔符，绝不转成科学计数法。"""
     text = _text(value)
@@ -166,6 +218,9 @@ def normalize_field(module: str, field: str, value) -> Tuple[object, str]:
         return (number, "" if original == str(number) else "%s → %s" % (original, number))
     if field_type == "date":
         text = normalize_date(value)
+        return (text, "" if original == text else "%s → %s" % (original, text))
+    if field_type == "datetime":
+        text = normalize_datetime(value)
         return (text, "" if original == text else "%s → %s" % (original, text))
     if field == "phone" or field.endswith(".phone"):
         text = normalize_phone(value)

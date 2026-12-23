@@ -217,6 +217,13 @@ MODULES: Dict[str, dict] = {
             "base_qty": {"label": "标准产出数量", "type": "number", "context_only": True},
             "version": {"label": "版本", "type": "text", "context_only": True},
             "bom_remark": {"label": "BOM 备注", "type": "text", "context_only": True},
+            # ---- 单据级历史元数据：来自表头/表尾信息区，单独展示与提交 ----
+            "created_by": {"label": "建立人员", "type": "text", "context_only": True, "metadata": True},
+            "created_at": {"label": "建立日期", "type": "datetime", "context_only": True, "metadata": True},
+            "auditor": {"label": "审核人员", "type": "text", "context_only": True, "metadata": True},
+            "audited_at": {"label": "审核日期", "type": "datetime", "context_only": True, "metadata": True},
+            "updated_by": {"label": "最后更新人员", "type": "text", "context_only": True, "metadata": True},
+            "updated_at": {"label": "最后更新日期", "type": "datetime", "context_only": True, "metadata": True},
             # ---- 明细列：一行一个子件 ----
             "seq": {"label": "顺序号", "type": "int", "item": True},
             "sku": {"label": "子件物料编码", "type": "text", "item": True},
@@ -338,6 +345,13 @@ CONTEXT_ALIASES: Dict[str, Dict[str, List[str]]] = {
         "base_qty": ["数量", "产出数量", "标准产出", "成品数量"],
         "version": ["版本", "版本号"],
         "bom_remark": ["备注", "说明"],
+        # 历史管理信息：只在表尾/表头信息区按标签精确匹配，不参与明细列映射
+        "created_by": ["建立人员", "创建人员", "制单人", "制单人员", "创建人"],
+        "created_at": ["建立日期", "创建日期", "制单日期"],
+        "auditor": ["审核人员", "审核人", "审核员"],
+        "audited_at": ["审核日期", "审核时间"],
+        "updated_by": ["最后更新人员", "最后修改人员", "最后更新人", "最后修改人", "更新人员"],
+        "updated_at": ["最后更新日期", "最后修改日期", "更新日期", "最后更新时间"],
     },
 }
 
@@ -445,3 +459,13 @@ def allowed_fields(module: str) -> List[str]:
 def is_context_only(module: str, field: str) -> bool:
     """表头区字段（如 BOM 成品编码）只从信息块读取，不参与明细列匹配。"""
     return bool(MODULES.get(module, {}).get("fields", {}).get(field, {}).get("context_only"))
+
+
+def metadata_fields(module: str) -> Dict[str, dict]:
+    """单据级历史元数据字段定义（按声明顺序）。"""
+    fields = MODULES.get(module, {}).get("fields", {})
+    return {name: meta for name, meta in fields.items() if meta.get("metadata")}
+
+
+def is_metadata_field(module: str, field: str) -> bool:
+    return bool(metadata_fields(module).get(field))
