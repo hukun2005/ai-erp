@@ -317,6 +317,7 @@ class SystemSettingOut(BaseModel):
 # ---------- 客户 ----------
 class CustomerBase(BaseModel):
     name: str
+    credit_code: str = ""
     contact: str = ""
     phone: str = ""
     email: str = ""
@@ -332,6 +333,7 @@ class CustomerCreate(CustomerBase):
 
 class CustomerUpdate(BaseModel):
     name: Optional[str] = None
+    credit_code: Optional[str] = None
     contact: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -344,6 +346,7 @@ class CustomerUpdate(BaseModel):
 class CustomerOut(ORMBase):
     id: int
     name: str
+    credit_code: str = ""
     contact: str
     phone: str
     email: str
@@ -358,6 +361,7 @@ class CustomerOut(ORMBase):
 # ---------- 供应商 ----------
 class SupplierBase(BaseModel):
     name: str
+    credit_code: str = ""
     contact: str = ""
     phone: str = ""
     email: str = ""
@@ -372,6 +376,7 @@ class SupplierCreate(SupplierBase):
 
 class SupplierUpdate(BaseModel):
     name: Optional[str] = None
+    credit_code: Optional[str] = None
     contact: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -383,6 +388,7 @@ class SupplierUpdate(BaseModel):
 class SupplierOut(ORMBase):
     id: int
     name: str
+    credit_code: str = ""
     contact: str
     phone: str
     email: str

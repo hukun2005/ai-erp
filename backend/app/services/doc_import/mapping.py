@@ -81,10 +81,12 @@ def map_document_metadata(
 
     只在元数据信息区内按标签精确匹配，避免历史字段被误映射到其他业务字段；
     未识别标签、日期格式错误都明确返回 warnings，不静默丢弃。
+    contexts 条目可为 (source, dict) 或 (source, dict, strict)；
+    strict=False 时只接受已声明的元数据标签，避免把普通表头字段误报为未识别元数据。
     """
     definitions = registry.metadata_fields(module)
     if not definitions:
-        return {"fields": [], "unrecognized": [], "warnings": []}
+        return {"fields": [], "unrecognized": [], "warnings": [], "missing": []}
     aliases = registry.CONTEXT_ALIASES.get(module) or {}
     alias_lookup: Dict[str, str] = {}
     for field in definitions:
@@ -96,7 +98,11 @@ def map_document_metadata(
     found: Dict[str, dict] = {}
     unrecognized: List[dict] = []
     warnings: List[str] = []
-    for source, context in contexts or []:
+    for entry in contexts or []:
+        if len(entry) >= 3:
+            source, context, strict = entry[0], entry[1], bool(entry[2])
+        else:
+            source, context, strict = entry[0], entry[1], True
         for label, raw_value in (context or {}).items():
             label_text = str(label or "").strip()
             value_text = str(raw_value or "").strip()
@@ -104,7 +110,7 @@ def map_document_metadata(
                 continue
             target = alias_lookup.get(_metadata_key(label_text))
             if not target:
-                if value_text:
+                if strict and value_text:
                     unrecognized.append(
                         {"label": label_text, "value": value_text, "source": source}
                     )
@@ -149,6 +155,7 @@ def map_document_metadata(
             found[target] = entry
 
     fields: List[dict] = []
+    missing: List[str] = []
     for field, meta in definitions.items():
         entry = found.get(field)
         if entry is None:
@@ -164,8 +171,18 @@ def map_document_metadata(
                 "status": "empty",
                 "warning": "",
             }
+            missing.append(meta.get("label", field))
         fields.append(entry)
-    return {"fields": fields, "unrecognized": unrecognized, "warnings": warnings}
+    if missing:
+        warnings.append(
+            "历史元数据缺失：%s（如原文件未提供可留空，不参与审核流程）" % "、".join(missing)
+        )
+    return {
+        "fields": fields,
+        "unrecognized": unrecognized,
+        "warnings": warnings,
+        "missing": missing,
+    }
 
 
 def _learned_rules(db: Session, module: str, signature: str) -> Dict[str, Tuple[str, float]]:

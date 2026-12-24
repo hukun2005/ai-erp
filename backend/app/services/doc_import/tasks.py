@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ...config import settings
 from ...database import SessionLocal
 from ...models import DocumentImportRow, DocumentImportTask, User
-from . import classifier, dispatcher, mapping, matching, normalize, parsers, registry, security, validation
+from . import classifier, dispatcher, mapping, matching, normalize, parsers, registry, security, templates, validation
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,26 @@ def _loads(text: str, default):
 
 def _dumps(value) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _append_audit(task: DocumentImportTask, action: str, detail: str, username: str) -> None:
+    """记录人工修改/匹配/映射变更，供导入历史追溯。"""
+    snapshot = _loads(task.mapping_json, {})
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    log = snapshot.get("audit_log")
+    if not isinstance(log, list):
+        log = []
+    log.append(
+        {
+            "action": action,
+            "detail": detail,
+            "username": username,
+            "at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+    )
+    snapshot["audit_log"] = log[-200:]
+    task.mapping_json = _dumps(snapshot)
 
 
 def gen_task_no() -> str:
@@ -146,11 +166,13 @@ def _is_footer_row(values: List[str]) -> bool:
 
 
 def _document_metadata(module: str, pairs: List[Tuple[dict, dict]]) -> dict:
-    contexts = [
-        (str(segment.get("source") or ""), segment.get("metadata_context") or {})
-        for segment, _classification in pairs
-        if segment.get("metadata_context")
-    ]
+    contexts = []
+    for segment, _classification in pairs:
+        source = str(segment.get("source") or "")
+        if segment.get("metadata_context"):
+            contexts.append((source, segment.get("metadata_context") or {}, True))
+        if segment.get("context"):
+            contexts.append((source, segment.get("context") or {}, False))
     return mapping.map_document_metadata(module, contexts)
 
 
@@ -187,10 +209,14 @@ def _build_rows(
         headers = [str(h) for h in segment.get("headers") or []]
         if not headers:
             continue
+        template_info = {}
         if snapshot_override and source in snapshot_override:
-            result = snapshot_override[source]
+            result = dict(snapshot_override[source])
+            template_info = result.get("template") or {}
         elif module and registry.module_meta(module).get("supported"):
-            result = mapping.map_headers(db, module, headers, use_llm=allow_llm)
+            result, template_info = templates.resolve_segment(
+                db, module, task.file_type, segment, use_llm=allow_llm
+            )
         else:
             result = {
                 "module": module,
@@ -203,6 +229,10 @@ def _build_rows(
                 "low_confidence": [],
                 "warnings": [],
             }
+        partner = templates.partner_info(module, segment)
+        result["layout"] = templates.layout_of(segment)
+        result["partner"] = partner
+        result["template"] = template_info
         snapshot[source] = result
         context_mapped = _map_context(db, module, segment.get("context") or {})
 
@@ -229,6 +259,7 @@ def _build_rows(
                         "headers": headers,
                         "context": segment.get("context") or {},
                         "metadata_context": segment.get("metadata_context") or {},
+                        "layout": segment.get("layout") or {},
                     }
                 )
                 continue
@@ -238,7 +269,12 @@ def _build_rows(
                 mapped.setdefault(field, value)
             normalized, notes = normalize.normalize_row(module, mapped) if module else (dict(mapped), [])
             normalize_errors = [
-                {"level": "error", "field": note.get("field", ""), "message": note.get("detail", "")}
+                {
+                    "level": "error",
+                    "field": note.get("field", ""),
+                    "message": note.get("detail", ""),
+                    "suggestion": "请检查该字段格式（日期建议 YYYY-MM-DD，数量/金额使用数字），在预览中仅修正错误字段即可",
+                }
                 for note in notes
                 if note.get("error")
             ]
@@ -259,6 +295,7 @@ def _build_rows(
                     "headers": headers,
                     "context": segment.get("context") or {},
                     "metadata_context": segment.get("metadata_context") or {},
+                    "layout": segment.get("layout") or {},
                 }
             )
 
@@ -307,6 +344,7 @@ def _build_rows(
                         "values": draft["raw"],
                         "context": draft["context"],
                         "metadata_context": draft.get("metadata_context") or {},
+                        "layout": draft.get("layout") or {},
                         "source": draft["source"],
                         "index": draft["index"],
                     }
@@ -350,6 +388,7 @@ def _build_rows(
                     "values": draft["raw"],
                     "context": draft["context"],
                     "metadata_context": draft.get("metadata_context") or {},
+                    "layout": draft.get("layout") or {},
                     "source": draft["source"],
                     "index": draft["index"],
                 }
@@ -523,6 +562,7 @@ def _pairs_from_raw(raw_rows: List[dict], task: DocumentImportTask) -> List[Tupl
                 "lines": [],
                 "context": item.get("context") or {},
                 "metadata_context": item.get("metadata_context") or {},
+                "layout": item.get("layout") or {},
                 "warnings": [],
             }
             segments[source] = segment
@@ -568,6 +608,22 @@ def remap_task(db: Session, task: DocumentImportTask, overrides: Dict[str, Dict[
     db.add(task)
     db.flush()
     _rebuild_from_rows(db, task, segments)
+    _append_audit(
+        task,
+        "remap",
+        "人工修正字段映射 %d 列：%s"
+        % (
+            changed,
+            "；".join(
+                "%s→%s" % (source, header_map)
+                for source, header_map in (overrides or {}).items()
+            )[:500],
+        ),
+        user.username,
+    )
+    templates.learn_from_task(db, task, user.username, source="user")
+    db.add(task)
+    db.flush()
     return {"changed": changed, "status": task.status, "row_total": task.row_total}
 
 
@@ -590,26 +646,27 @@ def _rebuild_from_rows(db: Session, task: DocumentImportTask, snapshot_override:
     raw_rows = snapshot_raw_rows(task)
     if not raw_rows:
         raise ValueError("任务缺少原始数据，无法重新映射")
+    previous_mapping = _loads(task.mapping_json, {})
+    if not isinstance(previous_mapping, dict):
+        previous_mapping = {}
     db.execute(sa_delete(DocumentImportRow).where(DocumentImportRow.task_id == task.id))
     db.expire(task, ["rows"])
     db.flush()
     pairs = _pairs_from_raw(raw_rows, task)
     snapshot = _build_rows(db, task, pairs, snapshot_override=snapshot_override)
-    previous_mapping = _loads(task.mapping_json, {})
-    if not isinstance(previous_mapping, dict):
-        previous_mapping = {}
     document_metadata = _document_metadata(task.module, pairs)
     if previous_mapping.get("module") == task.module and previous_mapping.get("document_metadata"):
         document_metadata = _merge_user_metadata(
             document_metadata, previous_mapping.get("document_metadata")
         )
-    task.mapping_json = _dumps(
-        {
-            "segments": snapshot,
-            "module": task.module,
-            "document_metadata": document_metadata,
-        }
-    )
+    merged_snapshot = {
+        "segments": snapshot,
+        "module": task.module,
+        "document_metadata": document_metadata,
+    }
+    if previous_mapping.get("audit_log"):
+        merged_snapshot["audit_log"] = previous_mapping.get("audit_log")
+    task.mapping_json = _dumps(merged_snapshot)
     task.row_total = _count_rows(db, task.id)
     task.status = "PREVIEW_READY" if task.row_total else "FAILED"
     task.error_message = "" if task.row_total else "没有可预览的数据行"
@@ -660,6 +717,7 @@ def update_row(
     row: DocumentImportRow,
     values: Optional[Dict[str, object]] = None,
     excluded: Optional[bool] = None,
+    username: str = "user",
 ) -> dict:
     """用户修改单行数据或排除该行。"""
     if task.status in ("IMPORTING", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED"):
@@ -677,6 +735,7 @@ def update_row(
             db.flush()
             return _serialize_row(row)
 
+    changed_fields: List[str] = []
     if values:
         normalized = _loads(row.normalized_json, {})
         mapped = _loads(row.mapped_json, {})
@@ -689,6 +748,7 @@ def update_row(
                 raise ValueError("%s：%s" % (registry.field_label(task.module, field), exc)) from exc
             normalized[field] = result
             mapped[field] = str(value)
+            changed_fields.append(field)
         row.normalized_json = _dumps(normalized)
         row.mapped_json = _dumps(mapped)
     normalized = _loads(row.normalized_json, {})
@@ -705,6 +765,159 @@ def update_row(
     row.issues_json = _dumps(outcome["issues"])
     row.status = outcome["status"]
     db.add(row)
+    if changed_fields:
+        _append_audit(
+            task,
+            "update_row",
+            "第 %d 行修改字段：%s" % (row.row_no, "、".join(changed_fields)),
+            username,
+        )
+        db.add(task)
+    db.flush()
+    return _serialize_row(row)
+
+
+def update_row_match(
+    db: Session,
+    task: DocumentImportTask,
+    row: DocumentImportRow,
+    target: str,
+    entity_id: int,
+    username: str,
+    learn_alias: bool = True,
+    supplier_name: str = "",
+) -> dict:
+    """人工纠正单行匹配结果（商品/往来单位/仓库），并沉淀已确认别名。"""
+    if task.status in ("IMPORTING", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED"):
+        raise ValueError("当前任务状态不允许修改匹配")
+    if row.status in ("imported", "skipped"):
+        raise ValueError("已导入或已跳过的行不能修改匹配")
+    from ...models import Customer, Supplier, Warehouse
+    from . import aliases as alias_service
+
+    normalized = _loads(row.normalized_json, {})
+    match = _loads(row.match_json, {})
+    target = str(target or "").strip()
+    entity_id = int(entity_id or 0)
+    if entity_id <= 0:
+        raise ValueError("请选择要匹配的系统记录")
+
+    if target == "product":
+        product = db.get(matching.Product, entity_id)
+        if product is None:
+            raise ValueError("商品不存在")
+        match["product"] = matching._result(
+            "matched",
+            entity_id=product.id,
+            name=product.name,
+            method="人工确认",
+            confidence=1.0,
+        )
+        if learn_alias:
+            raw_name = str(
+                normalized.get("item.product_name")
+                or normalized.get("product_name")
+                or normalized.get("name")
+                or ""
+            ).strip()
+            raw_code = str(
+                normalized.get("item.supplier_code")
+                or normalized.get("supplier_code")
+                or ""
+            ).strip()
+            supplier = supplier_name or str(normalized.get("supplier_name") or "").strip()
+            alias_service.confirm_alias(
+                db,
+                product_id=product.id,
+                alias=raw_name,
+                alias_type="name",
+                supplier_name=supplier,
+                username=username,
+                source="manual",
+            )
+            if raw_code and raw_code != product.sku:
+                alias_service.confirm_alias(
+                    db,
+                    product_id=product.id,
+                    alias=raw_code,
+                    alias_type="supplier_code",
+                    supplier_name=supplier,
+                    username=username,
+                    source="manual",
+                )
+        alias_detail = "商品→%s(%s)" % (product.name, product.sku)
+    elif target == "parent":
+        product = db.get(matching.Product, entity_id)
+        if product is None:
+            raise ValueError("成品不存在")
+        match["parent"] = matching._result(
+            "matched",
+            entity_id=product.id,
+            name=product.name,
+            method="人工确认",
+            confidence=1.0,
+        )
+        alias_detail = "成品→%s(%s)" % (product.name, product.sku)
+    elif target == "partner":
+        if task.module in ("purchase_order", "inbound", "supplier"):
+            partner = db.get(Supplier, entity_id)
+            if partner is None:
+                raise ValueError("供应商不存在")
+        else:
+            partner = db.get(Customer, entity_id)
+            if partner is None:
+                raise ValueError("客户不存在")
+        match["partner"] = matching._result(
+            "matched",
+            entity_id=partner.id,
+            name=partner.name,
+            method="人工确认",
+            confidence=1.0,
+        )
+        if learn_alias:
+            raw_name = str(
+                normalized.get("supplier_name")
+                or normalized.get("customer_name")
+                or ""
+            ).strip()
+            if raw_name:
+                alias_service.confirm_partner_alias(
+                    db,
+                    kind="supplier" if isinstance(partner, Supplier) else "customer",
+                    entity_id=partner.id,
+                    alias=raw_name,
+                    username=username,
+                )
+        alias_detail = "往来单位→%s" % partner.name
+    elif target == "warehouse":
+        warehouse = db.get(Warehouse, entity_id)
+        if warehouse is None:
+            raise ValueError("仓库不存在")
+        match["warehouse"] = {
+            "status": "matched",
+            "entity_id": warehouse.id,
+            "name": warehouse.name,
+            "code": warehouse.code,
+            "is_active": bool(warehouse.is_active),
+        }
+        alias_detail = "仓库→%s" % warehouse.name
+    else:
+        raise ValueError("不支持的人工匹配目标：%s" % target)
+
+    outcome = validation.validate_row(
+        db,
+        task.module,
+        normalized,
+        match,
+        float(row.confidence or 0),
+        allow_low_confidence=bool(_loads(task.options_json, {}).get("allow_low_confidence")),
+    )
+    row.match_json = _dumps(match)
+    row.issues_json = _dumps(outcome["issues"])
+    row.status = outcome["status"]
+    db.add(row)
+    _append_audit(task, "manual_match", "第 %d 行人工匹配：%s" % (row.row_no, alias_detail), username)
+    db.add(task)
     db.flush()
     return _serialize_row(row)
 
@@ -792,6 +1005,12 @@ def update_document_metadata(
     }
     mapping_snapshot["document_metadata"] = doc_meta
     task.mapping_json = _dumps(mapping_snapshot)
+    _append_audit(
+        task,
+        "update_metadata",
+        "人工修正历史元数据：%s" % "、".join(sorted(values.keys()))[:500],
+        user.username,
+    )
     db.add(task)
     db.flush()
     return {"document_metadata": doc_meta}
@@ -864,6 +1083,7 @@ def serialize_task(task: DocumentImportTask, include_rows: bool = False) -> dict
         "finished_at": task.finished_at,
         "mapping": mapping_snapshot,
         "document_metadata": mapping_snapshot.get("document_metadata") or {},
+        "audit_log": mapping_snapshot.get("audit_log") or [],
         "parse": result.get("parse") or {},
         "result": {key: result.get(key) for key in ("failures", "undo", "options", "finished_at") if key in result},
         "supported": registry.is_supported(task.module),

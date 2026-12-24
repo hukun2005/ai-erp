@@ -334,6 +334,7 @@ class Customer(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), index=True)
+    credit_code: Mapped[str] = mapped_column(String(30), default="", index=True)  # 统一社会信用代码
     contact: Mapped[str] = mapped_column(String(50), default="")
     phone: Mapped[str] = mapped_column(String(30), default="")
     email: Mapped[str] = mapped_column(String(100), default="")
@@ -350,6 +351,7 @@ class Supplier(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), index=True)
+    credit_code: Mapped[str] = mapped_column(String(30), default="", index=True)  # 统一社会信用代码
     contact: Mapped[str] = mapped_column(String(50), default="")
     phone: Mapped[str] = mapped_column(String(30), default="")
     email: Mapped[str] = mapped_column(String(100), default="")
@@ -3183,6 +3185,73 @@ class DocumentImportMappingRule(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     verified_by: Mapped[str] = mapped_column(String(50), default="")
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class DocumentImportTemplate(Base):
+    """智能单据导入模板记忆：同一往来单位 + 文件格式 + 表格结构复用已确认的识别方案。
+
+    模板保存列映射、表头行、明细起止位置、表尾元数据位置与转换规则；
+    结构变化时不会强行套用，交由人工确认后升级版本。
+    """
+
+    __tablename__ = "document_import_templates"
+    __table_args__ = (
+        UniqueConstraint(
+            "module", "file_type", "partner_key", "structure_key", name="uq_doc_import_template"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    module: Mapped[str] = mapped_column(String(30), index=True)
+    file_type: Mapped[str] = mapped_column(String(10), default="")
+    partner_key: Mapped[str] = mapped_column(String(120), default="", index=True)
+    partner_name: Mapped[str] = mapped_column(String(120), default="")
+    structure_key: Mapped[str] = mapped_column(String(64), default="", index=True)
+    template_signature: Mapped[str] = mapped_column(String(64), default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    columns_json: Mapped[str] = mapped_column(Text, default="[]")
+    layout_json: Mapped[str] = mapped_column(Text, default="{}")
+    conversions_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/disabled
+    source: Mapped[str] = mapped_column(String(20), default="user")
+    use_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class DocumentProductAlias(Base):
+    """外部商品叫法/编码与 ERP 商品的确认对应关系。
+
+    支持供应商独立别名（supplier_id 非 0）、多个外部名称指向同一商品、
+    人工纠正、停用规则与冲突检测；只有人工确认或导入成功后才写入，
+    不凭名称相似度自动合并商品。
+    """
+
+    __tablename__ = "document_product_aliases"
+    __table_args__ = (
+        UniqueConstraint(
+            "supplier_key", "alias_type", "alias_key", name="uq_doc_product_alias"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    supplier_id: Mapped[int] = mapped_column(Integer, default=0, index=True)  # 0=全局
+    supplier_key: Mapped[str] = mapped_column(String(120), default="global", index=True)
+    supplier_name: Mapped[str] = mapped_column(String(120), default="", index=True)
+    alias_type: Mapped[str] = mapped_column(String(20), default="name")  # name / supplier_code / barcode
+    alias: Mapped[str] = mapped_column(String(200), default="")
+    alias_key: Mapped[str] = mapped_column(String(200), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active/disabled
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual/import
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
     last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     created_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

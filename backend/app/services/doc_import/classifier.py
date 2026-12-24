@@ -90,6 +90,9 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
             score += 0.12
         if "商品" in text or "产品" in text or "物料" in text:
             score += 0.12
+        # 同时具备数量/单价/金额等交易明细列时，更可能是业务单据而不是商品档案
+        if item_columns >= 3 and has_price:
+            score = max(0.0, score - 0.3)
     elif module == "inventory":
         if "盘点" in text:
             score += 0.34
@@ -123,6 +126,8 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
             score += 0.06
         if "盘点" in text or "销售订单" in text:
             score -= 0.2
+        if "其他入库" in text or "生产领料" in text or "生产退料" in text:
+            score -= 0.25
     elif module == "bom":
         bom_columns = ("物料代码", "物料名称", "用量", "损耗率", "发料仓库", "顺序号", "组成结构")
         hits = sum(1 for word in bom_columns if _norm(word) in joined)
@@ -135,8 +140,12 @@ def _structure_score(module: str, segment: dict, text: str) -> float:
         if "bom" in source:
             score += 0.12
     else:
-        if _keyword_score(module, text) > 0:
-            score += 0.1
+        # 系统内存在但暂不开放直接导入的单据：明确识别出来并给出原因，避免误落到其他模块
+        keyword_hits = _keyword_score(module, text)
+        if keyword_hits >= 0.2:
+            score += 0.38
+        elif keyword_hits > 0:
+            score += 0.18
 
     if module == "inventory" and ("盘点" in source or "库存" in source):
         score += 0.16

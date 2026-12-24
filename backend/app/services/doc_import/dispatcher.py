@@ -353,6 +353,10 @@ def _commit_order_group(
         order.total_amount = round(total, 2)
     else:
         order.total_amount = max(round(total - float(first.get("discount_amount") or 0), 2), 0.0)
+    if hasattr(order, "ocr_raw"):
+        external = _external_metadata_text(task)
+        if external:
+            order.ocr_raw = external[:2000]
     db.add(order)
     db.flush()
     return "imported", {
@@ -398,6 +402,27 @@ def _document_metadata_values(task: DocumentImportTask) -> Dict[str, str]:
         if key and value:
             values[key] = value
     return values
+
+
+def _external_metadata_text(task: DocumentImportTask) -> str:
+    """历史人员/日期仅作为外部单据来源信息写入备注字段，不参与当前审核流程。"""
+    metadata = _document_metadata_values(task)
+    labels = {
+        "created_by": "原单据建立人员",
+        "created_at": "原单据建立日期",
+        "auditor": "原单据审核人员",
+        "audited_at": "原单据审核日期",
+        "updated_by": "原单据最后更新人员",
+        "updated_at": "原单据最后更新日期",
+    }
+    lines = [
+        "%s：%s" % (labels.get(key, key), value)
+        for key, value in metadata.items()
+        if key in labels and value
+    ]
+    if not lines:
+        return ""
+    return "历史单据元数据（外部来源）：" + "；".join(lines)
 
 
 def _metadata_datetime(value, label: str) -> Optional[dt.datetime]:
@@ -611,6 +636,9 @@ def _commit_inbound_group(
         meta_lines.append("入库类型：%s" % inbound_type)
     if handler:
         meta_lines.append("经办人：%s" % handler)
+    external_metadata = _external_metadata_text(task)
+    if external_metadata:
+        meta_lines.append(external_metadata)
 
     inbound = InboundOrder(
         inbound_no=inbound_no,
@@ -751,6 +779,62 @@ def _commit_inventory(
         "entity_no": "%s %+d" % (product.sku, int(result.get("change_qty") or quantity)),
         "action": mode,
     }
+
+
+def _learn_aliases_from_imported_rows(db: Session, task: DocumentImportTask, alias_service) -> None:
+    """导入成功后才沉淀外部叫法/供应商编码，冲突时只保留原规则不覆盖。"""
+    for row in task.rows:
+        if row.status != "imported":
+            continue
+        values = _loads(row.normalized_json, {})
+        match = _loads(row.match_json, {})
+        supplier_name = str(values.get("supplier_name") or "").strip()
+        product_id = _extract_entity_id(match, "product")
+        if product_id:
+            product = db.get(Product, int(product_id))
+            raw_name = str(
+                values.get("item.product_name") or values.get("product_name") or values.get("name") or ""
+            ).strip()
+            if product is not None and raw_name:
+                alias_service.confirm_alias(
+                    db,
+                    product.id,
+                    raw_name,
+                    "name",
+                    supplier_name=supplier_name,
+                    username=task.username,
+                    source="import",
+                    overwrite=False,
+                )
+            supplier_code = str(values.get("item.supplier_code") or "").strip()
+            if product is not None and supplier_code and supplier_code != product.sku:
+                alias_service.confirm_alias(
+                    db,
+                    product.id,
+                    supplier_code,
+                    "supplier_code",
+                    supplier_name=supplier_name,
+                    username=task.username,
+                    source="import",
+                    overwrite=False,
+                )
+        partner = match.get("partner") if isinstance(match.get("partner"), dict) else match
+        if isinstance(partner, dict) and partner.get("status") == "matched" and partner.get("entity_id"):
+            raw_partner = str(
+                values.get("supplier_name") or values.get("customer_name") or values.get("name") or ""
+            ).strip()
+            kind = (
+                "supplier"
+                if task.module in ("supplier", "purchase_order", "inbound")
+                else "customer"
+            )
+            if raw_partner:
+                try:
+                    alias_service.confirm_partner_alias(
+                        db, kind, int(partner["entity_id"]), raw_partner, task.username
+                    )
+                except Exception:  # noqa: BLE001 别名沉淀失败不影响导入结果
+                    pass
 
 
 def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[dict] = None) -> dict:
@@ -952,12 +1036,16 @@ def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[d
     task.error_message = "" if failed == 0 else "%d 行导入失败，可在预览中查看原因" % failed
     db.add(task)
 
-    # 真实成功的映射才沉淀为学习规则
+    # 真实成功的映射才沉淀为学习规则与模板版本
     if imported and task.mapping_json:
         snapshot = _loads(task.mapping_json, {})
         for source_map in (snapshot.get("segments") or {}).values():
             columns = (source_map or {}).get("columns") or []
             mapping.learn_mapping(db, module, source_map.get("template_signature", ""), columns, user.username)
+        from . import aliases as alias_service, templates as template_service
+
+        template_service.learn_from_task(db, task, user.username, source="import")
+        _learn_aliases_from_imported_rows(db, task, alias_service)
 
     db.flush()
     return {
