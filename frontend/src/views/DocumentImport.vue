@@ -2060,7 +2060,7 @@ onBeforeUnmount(() => {
               </el-table-column>
             </el-table>
 
-            <el-divider content-position="left">已学习的字段映射规则（公共模板）</el-divider>
+            <el-divider content-position="left">服务端已学习的字段映射规则（公共模板）</el-divider>
             <div class="report-actions">
               <el-button :loading="templateLoading" data-testid="document-import-refresh-templates" @click="loadTemplateRules(true)">
                 刷新字段规则
