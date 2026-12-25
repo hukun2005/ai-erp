@@ -25,6 +25,7 @@ from ..services.docx_render import build_docx_download, build_purchase_document,
 from ..services.product_type import ensure_product_type
 from ..services.stock import apply_stock_change, deduct_stock
 from ..utils import gen_order_no, serialize_purchase_order
+from ..versioning import claim_status
 
 router = APIRouter(prefix="/api/purchase-orders", tags=["采购订单"])
 
@@ -456,6 +457,8 @@ def change_status(
     elif action == "receive":
         if order.status != "ordered":
             raise HTTPException(status_code=400, detail="只有已下单采购单可以入库")
+        if not claim_status(db, order, ("ordered",), "received"):
+            raise HTTPException(status_code=400, detail="采购单状态已被其他请求变更，请刷新后重试")
         for item in order.items:
             ensure_product_type(item.product, "raw_material", "采购入库")
             # 采购入库默认进入默认仓库的第一个库位
@@ -470,12 +473,16 @@ def change_status(
                 username=user.username,
                 unit_cost=item.unit_price,
             )
-        order.status = "received"
 
     elif action == "cancel":
         if order.status == "cancelled":
             raise HTTPException(status_code=400, detail="采购单已取消")
-        if order.status == "received":
+        was_received = order.status == "received"
+        if not claim_status(
+            db, order, ("draft", "pending", "ordered", "received"), "cancelled"
+        ):
+            raise HTTPException(status_code=400, detail="采购单状态已被其他请求变更，请刷新后重试")
+        if was_received:
             shortages = [
                 item.product.name
                 for item in order.items
@@ -496,7 +503,6 @@ def change_status(
                     ref_no=order.order_no,
                     username=user.username,
                 )
-        order.status = "cancelled"
 
     else:
         raise HTTPException(status_code=400, detail=f"不支持的操作：{action}")

@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..versioning import claim_status
 from ..models import (
     Customer,
     OutboundItem,
@@ -24,7 +25,7 @@ from ..models import (
     SalesOrder,
     SalesOrderItem,
 )
-from . import document_link, finance_calc, reservation, settings_service
+from . import document_link, finance_calc, quality as quality_service, reservation, settings_service
 from .stock import apply_stock_change, compute_cogs, deduct_stock, resolve_target
 
 STATUS_TEXT = {
@@ -276,6 +277,23 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     """确认发货：逐行扣库存并写流水。库存不足时整单失败，不会出现半单。"""
     if outbound.status != "draft":
         raise HTTPException(status_code=400, detail=f"当前状态为「{STATUS_TEXT.get(outbound.status, outbound.status)}」，不能重复发货")
+
+    mode = settings_service.effective_oqc_mode(db)
+    if mode != "off":
+        # OQC 任务需要在拦截发货时仍被保留，因此沿用原有“先落检验任务再判断”的
+        # 流程；已经有任务的后续重试不会产生写操作，会紧接着在下方原子声明状态。
+        created = quality_service.auto_oqc_for_outbound(db, outbound, user)
+        if created:
+            db.commit()
+        block_reason = _oqc_block_reason(db, outbound, mode)
+        if block_reason:
+            raise HTTPException(status_code=409, detail=block_reason)
+
+    # 状态声明必须是发货链路的第一次写入：条件 UPDATE 同时取得单据写锁，
+    # 两个并发请求只有一个能继续扣库存、写流水和生成检验任务；失败则随事务回滚。
+    if not claim_status(db, outbound, ("draft",), "shipped"):
+        raise HTTPException(status_code=400, detail="出库单状态已被其他请求变更，请刷新后重试")
+
     ids = [item.product_id for item in outbound.items]
     products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(ids))).all()}
     shortages = []
@@ -288,20 +306,10 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     if shortages:
         raise HTTPException(status_code=400, detail="库存不足：" + "；".join(shortages))
 
-    # 出库前自动生成 OQC 出货检验任务（幂等；检验结论不阻断发货，异常由 NCR 闭环）
-    from . import quality as quality_service
-
-    created = quality_service.auto_oqc_for_outbound(db, outbound, user)
-
-    # 企业可开启 OQC 强制出库控制：未检验/不合格禁止出库；默认 off 保持旧行为
-    mode = settings_service.effective_oqc_mode(db)
-    if mode != "off":
-        if created:
-            # 先把刚创建的检验任务落库，质检完成后再重试发货，避免任务随拦截回滚丢失
-            db.commit()
-        block_reason = _oqc_block_reason(db, outbound, mode)
-        if block_reason:
-            raise HTTPException(status_code=409, detail=block_reason)
+    # 出库前自动生成 OQC 出货检验任务（幂等；检验结论不阻断发货，异常由 NCR 闭环）。
+    # 强制 OQC 模式已在取得状态写锁前生成并提交了任务。
+    if mode == "off":
+        quality_service.auto_oqc_for_outbound(db, outbound, user)
 
     for item in outbound.items:
         product = products[item.product_id]
@@ -323,7 +331,6 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     for item in outbound.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + int(item.quantity)
     reservation.consume_for_order(db, outbound.sales_order, quantities)
-    outbound.status = "shipped"
     outbound.shipped_at = datetime.now()
     outbound.ship_date = outbound.ship_date or outbound.shipped_at
     # 发货即建立「销售订单 → 出库单」追溯关系（部分发货按行累计）
@@ -336,7 +343,8 @@ def sign(db: Session, outbound: OutboundOrder, signed_by: str = "") -> OutboundO
     """签收登记：只留交付凭证，不重复动库存。"""
     if outbound.status != "shipped":
         raise HTTPException(status_code=400, detail="只有已出库的单据可以登记签收")
-    outbound.status = "signed"
+    if not claim_status(db, outbound, ("shipped",), "signed"):
+        raise HTTPException(status_code=400, detail="出库单状态已被其他请求变更，请刷新后重试")
     outbound.signed_at = datetime.now()
     outbound.signed_by = (signed_by or "").strip()[:50]
     db.flush()
@@ -347,7 +355,10 @@ def cancel(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     """取消出库单：已发货的把货退回默认库位；草稿直接作废。"""
     if outbound.status == "cancelled":
         raise HTTPException(status_code=400, detail="出库单已取消")
-    if outbound.status in ("shipped", "signed"):
+    was_shipped = outbound.status in ("shipped", "signed")
+    if not claim_status(db, outbound, ("draft", "shipped", "signed"), "cancelled"):
+        raise HTTPException(status_code=400, detail="出库单状态已被其他请求变更，请刷新后重试")
+    if was_shipped:
         for item in outbound.items:
             product = db.get(Product, item.product_id)
             if product is None:
@@ -372,7 +383,6 @@ def cancel(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
             reservation.reserve_quantities(
                 db, outbound.sales_order, quantities, user, check_available=False
             )
-    outbound.status = "cancelled"
     outbound.cancelled_at = datetime.now()
     document_link.reverse_links_for(
         db,

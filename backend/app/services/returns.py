@@ -24,7 +24,8 @@ from ..models import (
     SalesReturnItem,
     Warehouse,
 )
-from .stock import apply_stock_change, deduct_stock, resolve_target
+from ..versioning import claim_status
+from .stock import apply_stock_change, deduct_stock, lock_product_rows, resolve_target
 
 # 会占用「可退数量」的退货状态：草稿已占用额度，避免同一订单重复建单后才在确认时报错
 RESERVED_STATUS = ("draft", "confirmed")
@@ -283,6 +284,11 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
     order = db.get(SalesOrder, ret.order_id)
     if not order or order.status not in ("confirmed", "completed"):
         raise HTTPException(status_code=400, detail="原销售订单状态不支持退货")
+    if not claim_status(db, ret, ("draft",), "confirmed"):
+        raise HTTPException(status_code=400, detail="销售退货单状态已被其他请求变更，请刷新后重试")
+    # 同一商品的多张退货单并发确认时，在计算已退数量前锁定商品行，防止都按旧
+    # 已退数量通过校验而超额退货。SQLite 上上一条状态声明已经取得全局写锁。
+    lock_product_rows(db, [item.product_id for item in ret.items])
 
     confirmed_qty = sales_returned_qty(db, order.id, CONFIRMED_STATUS)
     order_qty = {item.product_id: item.quantity for item in order.items}
@@ -310,7 +316,6 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
             ref_no=ret.return_no,
             username=user.username,
         )
-    ret.status = "confirmed"
     ret.confirmed_at = datetime.now()
     # 确认后建立「原订单/原出库 → 销售退货单」追溯关联，数量金额按退货明细累计
     from . import document_link as link_service
@@ -321,7 +326,10 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
 def cancel_sales_return(db: Session, ret: SalesReturn, user) -> None:
     if ret.status == "cancelled":
         raise HTTPException(status_code=400, detail="退货单已取消")
-    if ret.status == "confirmed":
+    was_confirmed = ret.status == "confirmed"
+    if not claim_status(db, ret, ("draft", "pending", "confirmed"), "cancelled"):
+        raise HTTPException(status_code=400, detail="销售退货单状态已被其他请求变更，请刷新后重试")
+    if was_confirmed:
         order = db.get(SalesOrder, ret.order_id)
         for item in ret.items:
             deduct_stock(
@@ -334,7 +342,6 @@ def cancel_sales_return(db: Session, ret: SalesReturn, user) -> None:
                 username=user.username,
             )
         ret.cancelled_at = datetime.now()
-    ret.status = "cancelled"
     from . import document_link as link_service
 
     link_service.reverse_links_for(
@@ -350,6 +357,9 @@ def confirm_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
     order = db.get(PurchaseOrder, ret.order_id)
     if not order or order.status != "received":
         raise HTTPException(status_code=400, detail="原采购订单尚未入库，无法退货")
+    if not claim_status(db, ret, ("draft",), "confirmed"):
+        raise HTTPException(status_code=400, detail="采购退货单状态已被其他请求变更，请刷新后重试")
+    lock_product_rows(db, [item.product_id for item in ret.items])
 
     confirmed_qty = purchase_returned_qty(db, order.id, CONFIRMED_STATUS)
     order_qty = {item.product_id: item.quantity for item in order.items}
@@ -374,7 +384,6 @@ def confirm_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
             ref_no=ret.return_no,
             username=user.username,
         )
-    ret.status = "confirmed"
     ret.confirmed_at = datetime.now()
     # 确认后建立「原采购订单/原入库 → 采购退货单」追溯关联
     from . import document_link as link_service
@@ -385,7 +394,10 @@ def confirm_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
 def cancel_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
     if ret.status == "cancelled":
         raise HTTPException(status_code=400, detail="退货单已取消")
-    if ret.status == "confirmed":
+    was_confirmed = ret.status == "confirmed"
+    if not claim_status(db, ret, ("draft", "pending", "confirmed"), "cancelled"):
+        raise HTTPException(status_code=400, detail="采购退货单状态已被其他请求变更，请刷新后重试")
+    if was_confirmed:
         for item in ret.items:
             apply_stock_change(
                 db,
@@ -399,7 +411,6 @@ def cancel_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
                 username=user.username,
             )
         ret.cancelled_at = datetime.now()
-    ret.status = "cancelled"
     from . import document_link as link_service
 
     link_service.reverse_links_for(
