@@ -357,6 +357,19 @@ def _ensure_unit_columns(conn, tables: Set[str]) -> None:
                 conn.execute(text(f"ALTER TABLE inbound_items ADD COLUMN {name} {ddl}"))
 
 
+def _ensure_partner_columns(conn, tables: Set[str]) -> None:
+    """客户/供应商统一社会信用代码：老库升级补列，历史档案保持空值。"""
+    for table in ("customers", "suppliers"):
+        columns = _columns(conn, tables, table)
+        if not columns:
+            continue
+        if "credit_code" not in columns:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN credit_code VARCHAR(30) DEFAULT ''"))
+        conn.execute(
+            text(f"CREATE INDEX IF NOT EXISTS ix_{table}_credit_code ON {table} (credit_code)")
+        )
+
+
 def _ensure_consistency_columns(conn, tables: Set[str]) -> None:
     """一致性异步任务进度列：老库升级只补列，历史检测记录进度按 100 处理。"""
     columns = _columns(conn, tables, "consistency_checks")
@@ -555,6 +568,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_audit_columns(conn, tables)
         _ensure_audit_triggers(conn, tables, target.dialect.name)
         _ensure_unit_columns(conn, tables)
+        _ensure_partner_columns(conn, tables)
         _ensure_consistency_columns(conn, tables)
         _ensure_quality_columns(conn, tables)
         _ensure_system_setting_columns(conn, tables)

@@ -17,8 +17,11 @@ from .. import units as unit_service
 from . import registry
 
 
-def _issue(level: str, message: str, field: str = "") -> dict:
-    return {"level": level, "field": field, "message": message}
+def _issue(level: str, message: str, field: str = "", suggestion: str = "") -> dict:
+    data = {"level": level, "field": field, "message": message}
+    if suggestion:
+        data["suggestion"] = suggestion
+    return data
 
 
 def _empty(value) -> bool:
@@ -54,7 +57,12 @@ def validate_row(
     for field in registry.required_fields(module):
         if _empty(normalized.get(field)):
             issues.append(
-                _issue("error", "缺少必填字段：%s" % registry.field_label(module, field), field)
+                _issue(
+                    "error",
+                    "缺少必填字段：%s" % registry.field_label(module, field),
+                    field,
+                    "请在预览中编辑该行补充，或在「字段映射」中把对应列映射到该字段",
+                )
             )
 
     if mapping_confidence and mapping_confidence < 0.6 and not allow_low_confidence:
@@ -63,6 +71,7 @@ def validate_row(
                 "error",
                 "字段映射置信度较低（%.0f%%），请人工确认映射后再提交" % (mapping_confidence * 100),
                 "",
+                "请在「字段映射」中确认或修正列映射后重新校验",
             )
         )
     elif mapping_confidence and mapping_confidence < 0.6:
@@ -85,7 +94,12 @@ def validate_row(
         key = duplicate_key(module, normalized)
         if key and key in duplicate_keys and duplicate_keys[key] != row_no:
             issues.append(
-                _issue("error", "与第 %d 行重复，已阻止重复导入" % duplicate_keys[key], "")
+                _issue(
+                    "error",
+                    "与第 %d 行重复，已阻止重复导入" % duplicate_keys[key],
+                    "",
+                    "请核对原始文件是否重复，排除重复行或合并数量后再提交",
+                )
             )
 
     has_error = any(item["level"] == "error" for item in issues)
@@ -145,19 +159,44 @@ def _validate_order(
     db: Session, module: str, normalized: Dict[str, object], match: dict, issues: List[dict]
 ) -> None:
     partner = match.get("partner") or {}
+    partner_field = "supplier_name" if module == "purchase_order" else "customer_name"
     if partner.get("status") == "conflict":
-        issues.append(_issue("error", "客户/供应商匹配存在冲突，请先处理主数据", "supplier_name"))
+        issues.append(
+            _issue(
+                "error",
+                "客户/供应商匹配存在冲突，请先处理主数据",
+                partner_field,
+                "请在预览行点击「人工匹配」选择正确的往来单位，或补充唯一编码/名称后重新校验",
+            )
+        )
     elif partner.get("status") != "matched":
         label = "供应商" if module == "purchase_order" else "客户"
         issues.append(
-            _issue("error", "%s在系统中不存在，请先导入%s资料或等待关联" % (label, label), "supplier_name")
+            _issue(
+                "error",
+                "%s在系统中不存在，请先导入%s资料或等待关联" % (label, label),
+                partner_field,
+                "请在预览行点击「人工匹配」选择已有档案，或快速新建后自动回填当前单据",
+            )
         )
     product = match.get("product") or {}
     if product.get("status") == "conflict":
-        issues.append(_issue("error", "商品匹配存在冲突，请补充商品编码或规格", "item.product_name"))
+        issues.append(
+            _issue(
+                "error",
+                "商品匹配存在冲突，请补充商品编码或规格",
+                "item.product_name",
+                "请补充商品编码/规格，或在预览行点击「人工匹配」确认对应商品并记住别名",
+            )
+        )
     elif product.get("status") != "matched":
         issues.append(
-            _issue("error", "商品在系统中不存在，请先导入商品资料", "item.product_name")
+            _issue(
+                "error",
+                "商品在系统中不存在，请先导入商品资料",
+                "item.product_name",
+                "请在预览行点击「人工匹配」选择已有商品或快速新建，确认后会自动记住该叫法",
+            )
         )
     for warning in match.get("warnings") or []:
         issues.append(_issue("warning", str(warning), ""))
@@ -184,6 +223,7 @@ def _validate_order(
                     "金额与「数量 × 单价」不一致（文件 %s，计算 %.2f），已保留原值未自动修改"
                     % (amount, expected),
                     "item.amount",
+                    "请核对数量与单价，必要时编辑该行金额；提交时按数量×单价重新计算",
                 )
             )
 

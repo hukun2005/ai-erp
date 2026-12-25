@@ -180,8 +180,12 @@ def _extract_metadata_pairs(rows: List[List[str]]) -> Dict[str, str]:
 
 
 def _extract_trailing_metadata(rows: List[List[str]]) -> Tuple[List[List[str]], Dict[str, str]]:
-    """从明细表尾部剥离元数据行；合计行保留给任务层统一排除，真实明细不受影响。"""
+    """从明细表尾部剥离元数据行，并提取标签/值对（含合计行里的合计数量/合计金额）。
+
+    合计行保留在 rows 中，由任务层统一排除并展示，避免改变解析层既有行数语义。
+    """
     footer_rows: List[List[str]] = []
+    total_rows: List[List[str]] = []
     cut = len(rows)
     while cut > 0:
         row = rows[cut - 1]
@@ -189,15 +193,17 @@ def _extract_trailing_metadata(rows: List[List[str]]) -> Tuple[List[List[str]], 
             footer_rows.insert(0, row)
             cut -= 1
         elif _is_total_like_row(row):
-            cut -= 1  # 合计行上方仍可能是元数据，继续向上扫描但保留合计行
+            total_rows.insert(0, row)
+            cut -= 1
         else:
             break
-    if not footer_rows:
+    if not footer_rows and not total_rows:
         return rows, {}
     kept_tail = [
-        row for index, row in enumerate(rows[cut:], start=cut) if not looks_like_metadata_row(row)
+        row for row in rows[cut:] if not looks_like_metadata_row(row)
     ]
-    return rows[:cut] + kept_tail, _extract_metadata_pairs(footer_rows)
+    pairs = _extract_metadata_pairs(footer_rows + total_rows)
+    return rows[:cut] + kept_tail, pairs
 
 
 def extract_context(lines: List[str]) -> Dict[str, str]:
@@ -214,6 +220,20 @@ def extract_context(lines: List[str]) -> Dict[str, str]:
             if key and value and key not in context:
                 context[key] = value
     return context
+
+
+def _context_with_title(lines: List[str]) -> Dict[str, str]:
+    """表头区上下文：保留标签/值对，同时把无冒号的标题行放进「标题」供分类识别。"""
+    pairs = extract_context(lines)
+    for line in lines:
+        text = str(line or "").strip()
+        if not text:
+            continue
+        if LABEL_RE.match(text):
+            continue
+        pairs.setdefault("标题", text[:120])
+        break
+    return pairs
 
 
 def context_from_cells(rows: List[List[str]]) -> Dict[str, str]:
@@ -373,6 +393,8 @@ def parse_docx(content: bytes) -> dict:
                 data_rows = rows
                 table_warnings.append("未识别到明确的表头，已按列序号生成字段名")
             headers = _dedupe_headers(header)
+            data_rows, metadata_context = _extract_trailing_metadata(data_rows)
+            footer_count = len(rows) - 1 - len(data_rows)
             segments.append(
                 {
                     "source": "表格%d" % table_index,
@@ -381,6 +403,14 @@ def parse_docx(content: bytes) -> dict:
                     "rows": data_rows,
                     "lines": [],
                     "context": local_context,
+                    "metadata_context": metadata_context,
+                    "layout": {
+                        "header_row": 1,
+                        "detail_start_row": 2,
+                        "detail_end_row": 1 + len(data_rows),
+                        "footer_start_row": 2 + len(data_rows) if footer_count > 0 else 0,
+                        "footer_rows": max(footer_count, 0),
+                    },
                     "warnings": table_warnings,
                 }
             )
@@ -629,6 +659,7 @@ def parse_xlsx(content: bytes) -> dict:
             )
 
         matrix: List[List[str]] = []
+        hidden_columns: List[str] = []
         for row_no in range(1, row_limit + 1):
             if getattr(sheet.row_dimensions[row_no], "hidden", False):
                 hidden_rows += 1
@@ -638,6 +669,7 @@ def parse_xlsx(content: bytes) -> dict:
                 if getattr(sheet.column_dimensions[get_column_letter(col_no)], "hidden", False):
                     if row_no == 1:
                         hidden_cols += 1
+                        hidden_columns.append(get_column_letter(col_no))
                     values.append("")
                     continue
                 if (row_no, col_no) in merges:
@@ -666,6 +698,12 @@ def parse_xlsx(content: bytes) -> dict:
         context = context_from_cells(matrix[:header_index]) or extract_context(
             [" ".join(c for c in row if c) for row in matrix[:header_index]]
         )
+        if "标题" not in context:
+            for pre_row in matrix[:header_index]:
+                pre_text = " ".join(str(cell) for cell in pre_row if str(cell).strip())
+                if pre_text and not LABEL_RE.match(pre_text):
+                    context["标题"] = pre_text[:120]
+                    break
         if not data_rows:
             warnings.append("工作表「%s」只有表头，没有数据行" % sheet.title)
         if len(data_rows) > MAX_ROWS():
@@ -681,6 +719,7 @@ def parse_xlsx(content: bytes) -> dict:
                 % (sheet.title, formula_missing)
             )
 
+        footer_rows = len(matrix[header_index + 1 :]) - len(data_rows)
         segments.append(
             {
                 "source": sheet.title,
@@ -693,6 +732,16 @@ def parse_xlsx(content: bytes) -> dict:
                 "warnings": header_warnings,
                 "column_types": _infer_column_types(data_rows, width),
                 "header_row": header_index + 1,
+                "layout": {
+                    "header_row": header_index + 1,
+                    "detail_start_row": header_index + 2,
+                    "detail_end_row": header_index + 1 + len(data_rows),
+                    "footer_start_row": header_index + 2 + len(data_rows) if footer_rows > 0 else 0,
+                    "footer_rows": max(footer_rows, 0),
+                    "merged_range_count": len(getattr(sheet, "merged_cells", []).ranges),
+                    "hidden_rows": hidden_rows,
+                    "hidden_columns": hidden_columns,
+                },
             }
         )
 
@@ -750,7 +799,9 @@ def parse_xls(content: bytes) -> dict:
                 "headers": headers,
                 "rows": rows,
                 "lines": [],
-                "context": extract_context([" ".join(c for c in row if c) for row in matrix[:header_index]]),
+                "context": _context_with_title(
+                    [" ".join(c for c in row if c) for row in matrix[:header_index]]
+                ),
                 "metadata_context": metadata_context,
                 "warnings": header_warnings,
             }
@@ -785,7 +836,8 @@ def parse_csv(content: bytes) -> dict:
     header_index, headers, header_warnings = _detect_header(matrix)
     width = max(len(headers), max((len(row) for row in matrix), default=0))
     headers = (headers + ["列%d" % i for i in range(len(headers) + 1, width + 1)])[:width]
-    rows = matrix[header_index + 1 :]
+    rows, metadata_context = _extract_trailing_metadata(matrix[header_index + 1 :])
+    footer_rows = len(matrix[header_index + 1 :]) - len(rows)
     if len(rows) > MAX_ROWS():
         rows = rows[: MAX_ROWS()]
         warnings.append("CSV 数据超过 %d 行，仅导入前 %d 行" % (MAX_ROWS(), MAX_ROWS()))
@@ -800,7 +852,17 @@ def parse_csv(content: bytes) -> dict:
                 "headers": headers,
                 "rows": rows,
                 "lines": [],
-                "context": extract_context([" ".join(c for c in row if c) for row in matrix[:header_index]]),
+                "context": _context_with_title(
+                    [" ".join(c for c in row if c) for row in matrix[:header_index]]
+                ),
+                "metadata_context": metadata_context,
+                "layout": {
+                    "header_row": header_index + 1,
+                    "detail_start_row": header_index + 2,
+                    "detail_end_row": header_index + 1 + len(rows),
+                    "footer_start_row": header_index + 2 + len(rows) if footer_rows > 0 else 0,
+                    "footer_rows": max(footer_rows, 0),
+                },
                 "warnings": header_warnings,
             }
         ],

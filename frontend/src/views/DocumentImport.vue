@@ -6,7 +6,9 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { documentImportApi } from '../api'
+import { customerApi, documentImportApi, productApi, supplierApi, warehouseApi } from '../api'
+import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
+import QuickProductDialog from '../components/QuickProductDialog.vue'
 import { saveBlob } from '../utils/download'
 import { useUserStore } from '../stores/user'
 import { fetchDocumentImportOriginalFile, uploadDocumentImportFiles } from '../utils/documentImportUpload'
@@ -179,6 +181,75 @@ const remapDraft = reactive({})
 const remapping = ref(false)
 const metadataDraft = reactive({})
 const metadataSaving = ref(false)
+
+const matchVisible = ref(false)
+const matchRow = ref(null)
+const matchTarget = ref('product')
+const matchKeyword = ref('')
+const matchOptions = ref([])
+const matchLoading = ref(false)
+const matchSaving = ref(false)
+const matchLearnAlias = ref(true)
+const matchEntityId = ref(null)
+const matchSupplierName = ref('')
+const quickPartnerVisible = ref(false)
+const quickProductVisible = ref(false)
+const savedTemplates = ref([])
+const savedTemplateLoading = ref(false)
+const productAliases = ref([])
+const aliasLoading = ref(false)
+const aliasKeyword = ref('')
+
+const matchTargets = computed(() => {
+  const module = current.value?.module
+  if (module === 'customer' || module === 'supplier') {
+    return [{ value: 'partner', label: module === 'supplier' ? '供应商' : '客户' }]
+  }
+  if (module === 'inventory') {
+    return [
+      { value: 'product', label: '商品' },
+      { value: 'warehouse', label: '仓库' },
+    ]
+  }
+  if (module === 'bom') {
+    return [
+      { value: 'product', label: '子件商品' },
+      { value: 'parent', label: '成品' },
+      { value: 'warehouse', label: '发料仓库' },
+    ]
+  }
+  if (['purchase_order', 'sales_order', 'quotation', 'inbound'].includes(module)) {
+    const partnerLabel = ['sales_order', 'quotation'].includes(module) ? '客户' : '供应商'
+    return [
+      { value: 'product', label: '商品' },
+      { value: 'partner', label: partnerLabel },
+      { value: 'warehouse', label: '仓库' },
+    ]
+  }
+  return [{ value: 'product', label: '商品' }]
+})
+const matchPartnerKind = computed(() => {
+  const module = current.value?.module
+  if (module === 'supplier' || module === 'purchase_order' || module === 'inbound') return 'supplier'
+  return 'customer'
+})
+const quickProductType = computed(() => {
+  const module = current.value?.module
+  if (module === 'bom' && matchTarget.value === 'parent') return 'finished_good'
+  return module === 'sales_order' || module === 'quotation' ? 'finished_good' : 'raw_material'
+})
+const quickProductPreset = computed(() => {
+  const values = matchRow.value?.normalized || {}
+  return {
+    name: values['item.product_name'] || values.product_name || values.name || '',
+    spec: values['item.spec'] || values.spec || '',
+    unit: values['item.unit'] || values.unit || '件',
+  }
+})
+const quickPartnerPreset = computed(() => {
+  const values = matchRow.value?.normalized || {}
+  return values.supplier_name || values.customer_name || values.name || ''
+})
 
 const documentMetadata = computed(
   () => current.value?.document_metadata || preview.value.mapping?.document_metadata || {},
@@ -604,7 +675,11 @@ async function loadDetail(id, silent = false) {
     if (!drawer.value) drawer.value = true
     if (activeTab.value === 'preview') await loadPreview()
     if (activeTab.value === 'problems') await loadProblems()
-    if (activeTab.value === 'templates') await loadTemplateRules()
+    if (activeTab.value === 'templates') {
+      await loadTemplateRules()
+      await loadSavedTemplates()
+      await loadProductAliases()
+    }
   } finally {
     if (!silent) detailLoading.value = false
   }
@@ -694,7 +769,11 @@ async function loadReport() {
 function onTabChange(name) {
   if (name === 'problems') loadProblems()
   if (name === 'report' && !reportData.value) loadReport()
-  if (name === 'templates') loadTemplateRules()
+  if (name === 'templates') {
+    loadTemplateRules()
+    loadSavedTemplates()
+    loadProductAliases()
+  }
 }
 
 function refreshAll() {
@@ -803,6 +882,150 @@ async function toggleRow(row) {
   } catch {
     /* 拦截器统一提示 */
   }
+}
+
+async function loadSavedTemplates() {
+  savedTemplateLoading.value = true
+  try {
+    const data = await documentImportApi.templates({ module: current.value?.module || '' })
+    savedTemplates.value = data.items || []
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    savedTemplateLoading.value = false
+  }
+}
+
+async function loadProductAliases() {
+  aliasLoading.value = true
+  try {
+    const data = await documentImportApi.aliases({ keyword: aliasKeyword.value })
+    productAliases.value = data.items || []
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    aliasLoading.value = false
+  }
+}
+
+async function toggleTemplateStatus(row) {
+  const next = row.status === 'active' ? 'disabled' : 'active'
+  try {
+    await documentImportApi.setTemplateStatus(row.id, next)
+    ElMessage.success(next === 'active' ? '模板已启用' : '模板已停用')
+    await loadSavedTemplates()
+  } catch {
+    /* 拦截器统一提示 */
+  }
+}
+
+async function toggleAliasStatus(row) {
+  const next = row.status === 'active' ? 'disabled' : 'active'
+  try {
+    await documentImportApi.setAliasStatus(row.id, next)
+    ElMessage.success(next === 'active' ? '别名规则已启用' : '别名规则已停用')
+    await loadProductAliases()
+  } catch {
+    /* 拦截器统一提示 */
+  }
+}
+
+async function searchMatchOptions() {
+  matchLoading.value = true
+  try {
+    if (matchTarget.value === 'warehouse') {
+      const data = await warehouseApi.options()
+      const list = Array.isArray(data) ? data : data.items || []
+      matchOptions.value = list.map((item) => ({
+        id: item.id,
+        label: `${item.name}${item.code ? `（${item.code}）` : ''}`,
+      }))
+    } else if (matchTarget.value === 'partner') {
+      const api = matchPartnerKind.value === 'supplier' ? supplierApi : customerApi
+      const data = await api.list({ keyword: matchKeyword.value, page: 1, page_size: 50 })
+      matchOptions.value = (data.items || []).map((item) => ({
+        id: item.id,
+        label: `${item.name}${item.credit_code ? ` · ${item.credit_code}` : ''}`,
+      }))
+    } else {
+      const data = await productApi.list({ keyword: matchKeyword.value, page: 1, page_size: 50 })
+      matchOptions.value = (data.items || []).map((item) => ({
+        id: item.id,
+        label: `${item.name}（${item.sku || '-'}）${item.spec ? ` / ${item.spec}` : ''}`,
+      }))
+    }
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    matchLoading.value = false
+  }
+}
+
+function openMatch(row) {
+  matchRow.value = row
+  const targets = matchTargets.value
+  const match = row.match || {}
+  const values = row.normalized || {}
+  if (
+    targets.some((item) => item.value === 'partner') &&
+    match.partner &&
+    match.partner.status !== 'matched'
+  ) {
+    matchTarget.value = 'partner'
+  } else if (
+    targets.some((item) => item.value === 'product') &&
+    match.product &&
+    match.product.status !== 'matched'
+  ) {
+    matchTarget.value = 'product'
+  } else {
+    matchTarget.value = targets[0]?.value || 'product'
+  }
+  matchKeyword.value = ''
+  matchEntityId.value = null
+  matchOptions.value = []
+  matchSupplierName.value = values.supplier_name || ''
+  matchLearnAlias.value = true
+  matchVisible.value = true
+  searchMatchOptions()
+}
+
+async function confirmMatch() {
+  if (!current.value || !matchRow.value) return
+  if (!matchEntityId.value) {
+    ElMessage.warning('请选择要匹配的系统记录')
+    return
+  }
+  matchSaving.value = true
+  try {
+    await documentImportApi.matchRow(current.value.id, matchRow.value.id, {
+      target: matchTarget.value,
+      entity_id: matchEntityId.value,
+      learn_alias: matchLearnAlias.value,
+      supplier_name: matchSupplierName.value,
+    })
+    ElMessage.success(matchLearnAlias.value ? '已匹配并记住对应关系' : '已匹配')
+    matchVisible.value = false
+    await loadDetail(current.value.id, true)
+    await loadPreview()
+    loadTasks(true)
+  } catch {
+    /* 拦截器统一提示 */
+  } finally {
+    matchSaving.value = false
+  }
+}
+
+async function onQuickPartnerCreated(created) {
+  await searchMatchOptions()
+  matchEntityId.value = created.id
+  await confirmMatch()
+}
+
+async function onQuickProductCreated(created) {
+  await searchMatchOptions()
+  matchEntityId.value = created.id
+  await confirmMatch()
 }
 
 function openCommit() {
@@ -1507,6 +1730,7 @@ onBeforeUnmount(() => {
                         {{ issue.level === 'error' ? '错误' : '提示' }}
                       </span>
                       {{ issue.message }}
+                      <div v-if="issue.suggestion" class="issue-suggestion">建议：{{ issue.suggestion }}</div>
                     </div>
                   </el-popover>
                   <el-tag v-else-if="row.status === 'imported'" size="small" type="success" effect="plain">已导入</el-tag>
@@ -1518,8 +1742,17 @@ onBeforeUnmount(() => {
               <el-table-column prop="confidence" label="置信度" width="82">
                 <template #default="{ row }">{{ Math.round((row.confidence || 0) * 100) }}%</template>
               </el-table-column>
-              <el-table-column label="操作" width="120" fixed="right">
+              <el-table-column label="操作" width="170" fixed="right">
                 <template #default="{ row }">
+                  <el-button
+                    v-if="!['imported', 'skipped'].includes(row.status)"
+                    v-perm="'document:import'"
+                    size="small"
+                    text
+                    type="primary"
+                    data-testid="document-import-match-row"
+                    @click="openMatch(row)"
+                  >匹配</el-button>
                   <el-button
                     v-if="!['imported', 'skipped', 'failed'].includes(row.status)"
                     v-perm="'document:import'"
@@ -1664,6 +1897,7 @@ onBeforeUnmount(() => {
                       {{ issue.level === 'error' ? '错误' : '提示' }}
                     </span>
                     {{ issue.message }}
+                    <div v-if="issue.suggestion" class="issue-suggestion">建议：{{ issue.suggestion }}</div>
                   </div>
                   <div v-if="row.error" class="err">{{ row.error }}</div>
                 </template>
@@ -1713,6 +1947,12 @@ onBeforeUnmount(() => {
                 第 {{ item.row }} 行：{{ item.reason }}
               </div>
             </div>
+            <div v-if="(current.audit_log || []).length" class="warn-box" data-testid="document-import-audit-log">
+              <div class="warn-title">人工修改与匹配记录</div>
+              <div v-for="(log, index) in current.audit_log" :key="index" class="warn-line">
+                <span class="muted">{{ log.at }} · {{ log.username }}</span> {{ log.detail }}
+              </div>
+            </div>
           </el-tab-pane>
 
           <el-tab-pane label="映射模板" name="templates">
@@ -1721,12 +1961,109 @@ onBeforeUnmount(() => {
               show-icon
               :closable="false"
               class="notice"
-              title="服务端已学习的字段映射规则（公共模板）"
-              description="后端在识别与导入时自动复用这些已确认规则；模板只提供列名映射，不会跳过校验、预览与人工确认。"
+              title="单据模板记忆（按往来单位 + 文件格式 + 表格结构）"
+              description="同一供应商/客户、同一文件格式且结构未变化时自动套用已确认的列映射；结构变化时提示人工确认，人工修正后升级模板版本。"
             />
             <div class="report-actions">
+              <el-button :loading="savedTemplateLoading" data-testid="document-import-refresh-saved-templates" @click="loadSavedTemplates">
+                刷新单据模板
+              </el-button>
+            </div>
+            <el-table
+              :data="savedTemplates"
+              v-loading="savedTemplateLoading"
+              size="small"
+              border
+              empty-text="还没有单据模板；首次确认导入或人工修正映射后会自动生成"
+              data-testid="document-import-saved-template-table"
+            >
+              <el-table-column prop="module_label" label="业务类型" width="110" />
+              <el-table-column label="往来单位" min-width="170" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.partner_name || '通用' }}</template>
+              </el-table-column>
+              <el-table-column prop="file_type" label="格式" width="70" />
+              <el-table-column label="版本" width="70">
+                <template #default="{ row }">v{{ row.version }}</template>
+              </el-table-column>
+              <el-table-column label="表头/明细位置" width="150">
+                <template #default="{ row }">
+                  <span class="muted">表头第 {{ row.layout?.header_row || 1 }} 行 · 明细 {{ row.layout?.detail_start_row || 2 }} 起</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="use_count" label="使用次数" width="86" align="right" />
+              <el-table-column label="状态" width="90">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.status === 'active' ? 'success' : 'info'" effect="plain">
+                    {{ row.status === 'active' ? '启用' : '停用' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ row }">
+                  <el-button v-perm="'document:import'" size="small" text @click="toggleTemplateStatus(row)">
+                    {{ row.status === 'active' ? '停用' : '启用' }}
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <el-divider content-position="left">已确认商品别名 / 供应商商品编码</el-divider>
+            <div class="report-actions">
+              <el-input
+                v-model="aliasKeyword"
+                placeholder="搜索外部叫法 / 商品 / 供应商"
+                clearable
+                style="width: 260px"
+                @keyup.enter="loadProductAliases"
+                @clear="loadProductAliases"
+              />
+              <el-button :loading="aliasLoading" data-testid="document-import-refresh-aliases" @click="loadProductAliases">
+                搜索别名
+              </el-button>
+            </div>
+            <el-table
+              :data="productAliases"
+              v-loading="aliasLoading"
+              size="small"
+              border
+              empty-text="还没有已确认的商品别名；在预览行人工匹配并勾选「记住叫法」后会生成"
+              data-testid="document-import-alias-table"
+            >
+              <el-table-column label="外部叫法 / 编码" min-width="170" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span>{{ row.alias }}</span>
+                  <el-tag size="small" type="info" effect="plain" style="margin-left: 6px">
+                    {{ row.alias_type === 'supplier_code' ? '供应商编码' : row.alias_type === 'barcode' ? '条码' : '名称别名' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="ERP 商品" min-width="180" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.product_name }}（{{ row.product_sku }}）</template>
+              </el-table-column>
+              <el-table-column label="供应商作用域" min-width="150" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.supplier_name || '全局' }}</template>
+              </el-table-column>
+              <el-table-column prop="hit_count" label="命中" width="70" align="right" />
+              <el-table-column label="状态" width="90">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.status === 'active' ? 'success' : 'info'" effect="plain">
+                    {{ row.status === 'active' ? '启用' : '停用' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ row }">
+                  <el-button v-perm="'document:import'" size="small" text @click="toggleAliasStatus(row)">
+                    {{ row.status === 'active' ? '停用' : '启用' }}
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <el-divider content-position="left">服务端已学习的字段映射规则（公共模板）</el-divider>
+            <div class="report-actions">
               <el-button :loading="templateLoading" data-testid="document-import-refresh-templates" @click="loadTemplateRules(true)">
-                刷新模板
+                刷新字段规则
               </el-button>
             </div>
             <el-table
@@ -1871,6 +2208,78 @@ onBeforeUnmount(() => {
         <el-button type="primary" :loading="committing" @click="submitCommit">确认导入</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="matchVisible" title="人工匹配" width="580px" data-testid="document-import-match-dialog">
+      <el-alert
+        v-if="matchRow"
+        type="info"
+        show-icon
+        :closable="false"
+        class="notice"
+        :title="`第 ${matchRow.row_no} 行：${matchRow.normalized?.['item.product_name'] || matchRow.normalized?.product_name || matchRow.normalized?.name || matchRow.normalized?.supplier_name || matchRow.normalized?.customer_name || ''}`"
+        description="人工确认后可记住外部叫法/供应商商品编码，下次自动匹配；不会凭名称相似度自动合并商品。"
+      />
+      <el-form label-width="110px">
+        <el-form-item label="匹配目标">
+          <el-select v-model="matchTarget" class="full" @change="matchEntityId = null; searchMatchOptions()">
+            <el-option v-for="item in matchTargets" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="matchTarget === 'warehouse' ? '仓库' : matchTarget === 'partner' ? (matchPartnerKind === 'supplier' ? '供应商' : '客户') : '商品'">
+          <div style="display: flex; gap: 8px; width: 100%">
+            <el-input
+              v-model="matchKeyword"
+              :placeholder="matchTarget === 'warehouse' ? '按名称/编码搜索' : '输入关键词搜索'"
+              clearable
+              @keyup.enter="searchMatchOptions"
+            />
+            <el-button :loading="matchLoading" @click="searchMatchOptions">搜索</el-button>
+          </div>
+          <el-select
+            v-model="matchEntityId"
+            filterable
+            class="full"
+            :loading="matchLoading"
+            placeholder="请选择系统记录"
+            style="margin-top: 8px"
+          >
+            <el-option v-for="item in matchOptions" :key="item.id" :label="item.label" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="matchTarget === 'product' || matchTarget === 'parent'" label="供应商作用域">
+          <el-input v-model="matchSupplierName" placeholder="可留空（全局别名）" />
+        </el-form-item>
+        <el-form-item v-if="matchTarget === 'product' || matchTarget === 'parent'" label="记住对应关系">
+          <el-checkbox v-model="matchLearnAlias">记住该叫法/供应商商品编码，后续自动匹配</el-checkbox>
+        </el-form-item>
+        <el-form-item v-if="matchTarget !== 'warehouse'" label="快速新建">
+          <el-button v-if="matchTarget === 'partner'" @click="quickPartnerVisible = true">
+            快速新建{{ matchPartnerKind === 'supplier' ? '供应商' : '客户' }}
+          </el-button>
+          <el-button v-else @click="quickProductVisible = true">快速新建商品</el-button>
+          <span class="muted" style="margin-left: 8px">保存后自动回填当前单据，无需重新上传</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="matchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="matchSaving" data-testid="document-import-match-confirm" @click="confirmMatch">
+          确认匹配
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <QuickPartnerDialog
+      v-model="quickPartnerVisible"
+      :kind="matchPartnerKind"
+      :preset-name="quickPartnerPreset"
+      @created="onQuickPartnerCreated"
+    />
+    <QuickProductDialog
+      v-model="quickProductVisible"
+      :preset="quickProductPreset"
+      :product-type="quickProductType"
+      @created="onQuickProductCreated"
+    />
   </div>
 </template>
 
@@ -2111,6 +2520,12 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   color: var(--text-secondary);
   margin-bottom: 2px;
+}
+
+.issue-suggestion {
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 12px;
+  opacity: 0.9;
 }
 
 .mapping-block {

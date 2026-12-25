@@ -16,6 +16,7 @@ MODULES: Dict[str, dict] = {
         "entity": "Customer",
         "fields": {
             "name": {"label": "客户名称", "type": "text", "required": True},
+            "credit_code": {"label": "统一社会信用代码", "type": "text"},
             "contact": {"label": "联系人", "type": "text"},
             "phone": {"label": "联系电话", "type": "text"},
             "email": {"label": "邮箱", "type": "text"},
@@ -32,6 +33,7 @@ MODULES: Dict[str, dict] = {
         "entity": "Supplier",
         "fields": {
             "name": {"label": "供应商名称", "type": "text", "required": True},
+            "credit_code": {"label": "统一社会信用代码", "type": "text"},
             "contact": {"label": "联系人", "type": "text"},
             "phone": {"label": "联系电话", "type": "text"},
             "email": {"label": "邮箱", "type": "text"},
@@ -246,6 +248,9 @@ ALIASES: Dict[str, List[str]] = {
         "客户名称", "客户", "公司名称", "公司", "单位名称", "单位", "客户全称", "客户姓名",
         "往来单位", "购货单位", "买方", "客户资料", "customer", "customer name", "company", "client",
     ],
+    "customer.credit_code": [
+        "统一社会信用代码", "信用代码", "社会信用代码", "税号", "纳税人识别号", "uscc", "credit code",
+    ],
     "customer.contact": ["联系人", "联系人员", "联系人姓名", "对接人", "contact", "contact person", "linkman"],
     "customer.phone": ["电话", "联系电话", "手机", "手机号", "电话号码", "联系方式", "tel", "phone", "mobile"],
     "customer.email": ["邮箱", "电子邮箱", "邮件", "email", "e-mail", "mail"],
@@ -256,6 +261,9 @@ ALIASES: Dict[str, List[str]] = {
     "supplier.name": [
         "供应商名称", "供应商", "供货单位", "供货商", "供应单位", "厂商", "厂家", "供应商全称",
         "supplier", "supplier name", "vendor",
+    ],
+    "supplier.credit_code": [
+        "统一社会信用代码", "信用代码", "社会信用代码", "税号", "纳税人识别号", "uscc", "credit code",
     ],
     "supplier.contact": ["联系人", "联系人员", "业务联系人", "contact", "contact person"],
     "supplier.phone": ["电话", "联系电话", "手机", "手机号", "联系方式", "tel", "phone", "mobile"],
@@ -437,6 +445,135 @@ CLASSIFY_KEYWORDS: Dict[str, List[str]] = {
 
 def module_meta(module: str) -> dict:
     return MODULES.get(module, {})
+
+
+# ---------------------------------------------------------------------------
+# 单据表头/表尾扩展：单据级历史元数据、合计行字段、明细扩展字段与更多单据类型。
+# 历史人员/日期只作为「外部单据元数据」保存，不触发当前 ERP 的审核流程。
+# ---------------------------------------------------------------------------
+METADATA_FIELD_DEFS: Dict[str, dict] = {
+    "created_by": {"label": "建立人员", "type": "text", "context_only": True, "metadata": True},
+    "created_at": {"label": "建立日期", "type": "datetime", "context_only": True, "metadata": True},
+    "auditor": {"label": "审核人员", "type": "text", "context_only": True, "metadata": True},
+    "audited_at": {"label": "审核日期", "type": "datetime", "context_only": True, "metadata": True},
+    "updated_by": {"label": "最后更新人员", "type": "text", "context_only": True, "metadata": True},
+    "updated_at": {"label": "最后更新日期", "type": "datetime", "context_only": True, "metadata": True},
+}
+TOTAL_FIELD_DEFS: Dict[str, dict] = {
+    "total_quantity": {"label": "合计数量", "type": "number", "context_only": True, "metadata": True},
+    "total_amount": {"label": "合计金额", "type": "float", "context_only": True, "metadata": True},
+    "tax_amount": {"label": "合计税额", "type": "float", "context_only": True, "metadata": True},
+}
+METADATA_ALIASES: Dict[str, List[str]] = {
+    "created_by": ["建立人员", "创建人员", "制单人", "制单人员", "创建人"],
+    "created_at": ["建立日期", "创建日期", "制单日期"],
+    "auditor": ["审核人员", "审核人", "审核员"],
+    "audited_at": ["审核日期", "审核时间"],
+    "updated_by": ["最后更新人员", "最后修改人员", "最后更新人", "最后修改人", "更新人员"],
+    "updated_at": ["最后更新日期", "最后修改日期", "更新日期", "最后更新时间"],
+}
+TOTAL_ALIASES: Dict[str, List[str]] = {
+    "total_quantity": ["合计数量", "数量合计", "总数量", "合计"],
+    "total_amount": ["合计金额", "金额合计", "总金额", "价税合计", "合计"],
+    "tax_amount": ["合计税额", "税额合计", "总税额"],
+}
+
+# 单据明细扩展字段：规格、单位、税率、税额、供应商商品编码
+_EXTRA_ORDER_ITEM_FIELDS = {
+    "item.spec": {"label": "规格", "type": "text", "item": True},
+    "item.unit": {"label": "单位", "type": "text", "item": True},
+    "item.tax_rate": {"label": "税率", "type": "float", "item": True},
+    "item.tax_amount": {"label": "税额", "type": "float", "item": True},
+    "item.supplier_code": {"label": "供应商商品编码", "type": "text", "item": True},
+}
+for _module in ("purchase_order", "sales_order", "quotation"):
+    MODULES[_module]["fields"].update(_EXTRA_ORDER_ITEM_FIELDS)
+MODULES["inbound"]["fields"].update(
+    {
+        "item.supplier_code": {"label": "供应商商品编码", "type": "text", "item": True},
+        "item.tax_amount": {"label": "税额", "type": "float", "item": True},
+    }
+)
+for _module in ("purchase_order", "sales_order", "quotation", "inbound"):
+    MODULES[_module]["fields"].update(METADATA_FIELD_DEFS)
+    MODULES[_module]["fields"].update(TOTAL_FIELD_DEFS)
+del _module
+
+# 明细扩展字段别名
+_EXTRA_ITEM_ALIASES = {
+    "spec": ["规格", "规格型号", "型号", "规格/型号", "spec", "model", "specification"],
+    "unit": ["单位", "计量单位", "基本单位", "交易单位", "unit", "uom"],
+    "tax_rate": ["税率", "增值税率", "进项税率", "销项税率", "tax rate", "tax"],
+    "tax_amount": ["税额", "税金", "增值税额", "tax amount"],
+    "supplier_code": ["供应商商品编码", "供方编码", "供应商编码", "供方商品编码", "supplier code", "vendor code"],
+}
+for _module in ("purchase_order", "sales_order", "quotation"):
+    for _field, _names in _EXTRA_ITEM_ALIASES.items():
+        ALIASES["%s.item.%s" % (_module, _field)] = list(_names)
+ALIASES["inbound.item.supplier_code"] = list(_EXTRA_ITEM_ALIASES["supplier_code"])
+ALIASES["inbound.item.tax_amount"] = list(_EXTRA_ITEM_ALIASES["tax_amount"])
+del _module, _field, _names
+
+# 订单/报价/入库单表头信息区：既有表头字段 + 历史元数据 + 合计字段
+for _module in ("purchase_order", "sales_order", "quotation"):
+    _context = {}
+    for _field in (
+        "supplier_name", "customer_name", "order_no", "quote_no", "order_date",
+        "valid_until", "discount_amount", "tax_rate", "remark",
+    ):
+        _key = "%s.%s" % (_module, _field)
+        if _key in ALIASES:
+            _context[_field] = list(ALIASES[_key])
+    _context.update({k: list(v) for k, v in METADATA_ALIASES.items()})
+    _context.update({k: list(v) for k, v in TOTAL_ALIASES.items()})
+    CONTEXT_ALIASES[_module] = _context
+del _module, _context, _field, _key
+
+CONTEXT_ALIASES["inbound"].update({k: list(v) for k, v in METADATA_ALIASES.items()})
+CONTEXT_ALIASES["inbound"].update({k: list(v) for k, v in TOTAL_ALIASES.items()})
+
+# 项目内存在页面/模型但必须走原有审核、关联与库存流程的单据：识别出来但不开放直接导入
+_UNSUPPORTED_DOCS: Dict[str, dict] = {
+    "other_inbound": {
+        "label": "其他入库单",
+        "permission": "inbound:manage",
+        "reason": "其他入库需选择入库类型并走审核，请使用入库单页面创建",
+    },
+    "production_issue": {
+        "label": "生产领料单",
+        "permission": "production:manage",
+        "reason": "生产领料必须关联生产工单与 BOM 并扣减库存，请在领料页面确认",
+    },
+    "production_return": {
+        "label": "生产退料单",
+        "permission": "production:manage",
+        "reason": "生产退料必须关联生产工单与领料记录，请在退料页面确认",
+    },
+    "supplier_quotation": {
+        "label": "供应商报价单",
+        "permission": "purchase:manage",
+        "reason": "系统当前没有供应商报价单模型，请将报价录入采购订单或商品价格资料",
+    },
+}
+for _key, _meta in _UNSUPPORTED_DOCS.items():
+    MODULES[_key] = {"supported": False, "fields": {}, **_meta}
+del _key, _meta
+MODULE_LABELS.update({k: meta["label"] for k, meta in MODULES.items() if k not in MODULE_LABELS})
+
+CLASSIFY_KEYWORDS["outbound"] = list(CLASSIFY_KEYWORDS.get("outbound", [])) + [
+    "销售出库单", "销售出库", "其他出库单", "其他出库",
+]
+CLASSIFY_KEYWORDS["return"] = list(CLASSIFY_KEYWORDS.get("return", [])) + [
+    "销售退货单", "销售退货", "客户退货", "采购退货单", "采购退货", "供应商退货", "退货入库", "退货出库",
+]
+CLASSIFY_KEYWORDS.update(
+    {
+        "other_inbound": ["其他入库单", "其他入库"],
+        "production_issue": ["生产领料单", "领料单", "领料出库"],
+        "production_return": ["生产退料单", "退料单", "生产退料"],
+        "supplier_quotation": ["供应商报价单", "供应商报价", "采购报价单", "供方报价"],
+    }
+)
 
 
 def is_supported(module: str) -> bool:

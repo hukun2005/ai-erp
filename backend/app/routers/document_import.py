@@ -19,9 +19,16 @@ from ..audit import record
 from ..config import settings
 from ..database import get_db
 from ..deps import get_current_user, require_perm
-from ..models import DocumentImportMappingRule, DocumentImportRow, DocumentImportTask, User
+from ..models import (
+    DocumentImportMappingRule,
+    DocumentImportRow,
+    DocumentImportTask,
+    DocumentImportTemplate,
+    User,
+)
 from ..services import access_control
-from ..services.doc_import import dispatcher, registry, security, tasks
+from ..services.doc_import import aliases as alias_service
+from ..services.doc_import import dispatcher, registry, security, tasks, templates as template_service
 
 router = APIRouter(prefix="/api/document-import", tags=["智能文档导入"])
 
@@ -51,6 +58,30 @@ class CancelIn(BaseModel):
 
 class MetadataUpdateIn(BaseModel):
     values: Dict[str, Any] = Field(default_factory=dict)
+
+
+class RowMatchIn(BaseModel):
+    target: str
+    entity_id: int
+    learn_alias: bool = True
+    supplier_name: str = ""
+
+
+class AliasIn(BaseModel):
+    product_id: int
+    alias: str
+    alias_type: str = "name"
+    supplier_name: str = ""
+    supplier_id: int = 0
+    overwrite: bool = True
+
+
+class AliasStatusIn(BaseModel):
+    status: str = "disabled"
+
+
+class TemplateStatusIn(BaseModel):
+    status: str = "disabled"
 
 
 def _can_manage_all_tasks(db: Session, user: User) -> bool:
@@ -393,11 +424,54 @@ def update_row(
     if row is None or row.task_id != task.id:
         raise HTTPException(status_code=404, detail="预览行不存在")
     try:
-        result = tasks.update_row(db, task, row, payload.values, payload.excluded)
+        result = tasks.update_row(db, task, row, payload.values, payload.excluded, username=user.username)
         db.commit()
     except Exception as exc:  # noqa: BLE001
         _fail(db, exc)
     return result
+
+
+@router.post(
+    "/tasks/{task_id}/rows/{row_id}/match",
+    summary="人工纠正单行商品/往来单位/仓库匹配",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def match_row(
+    task_id: int,
+    row_id: int,
+    payload: RowMatchIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    row = db.get(DocumentImportRow, row_id)
+    if row is None or row.task_id != task.id:
+        raise HTTPException(status_code=404, detail="预览行不存在")
+    try:
+        result = tasks.update_row_match(
+            db,
+            task,
+            row,
+            payload.target,
+            payload.entity_id,
+            user.username,
+            learn_alias=payload.learn_alias,
+            supplier_name=payload.supplier_name,
+        )
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="文档导入人工匹配",
+        resource="智能文档导入",
+        detail="任务 %s 第 %d 行人工匹配 %s → %d"
+        % (task.task_no, row.row_no, payload.target, payload.entity_id),
+        request=request,
+    )
+    return {"row": result, "task": tasks.serialize_task(task)}
 
 
 @router.post(
@@ -641,3 +715,117 @@ def original_file(task_id: int, db: Session = Depends(get_db), user: User = Depe
 def find_duplicates(sha256: str = Query(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     previous = tasks.duplicate_task(db, sha256, user.username)
     return {"duplicate": tasks.serialize_task(previous) if previous else None}
+
+
+@router.get(
+    "/aliases",
+    summary="已确认商品别名 / 供应商商品编码规则",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def list_aliases(
+    product_id: int = Query(0),
+    status: str = Query(""),
+    keyword: str = Query(""),
+    db: Session = Depends(get_db),
+):
+    return {"items": alias_service.list_aliases(db, product_id, status, keyword)}
+
+
+@router.post(
+    "/aliases",
+    summary="确认或纠正商品别名",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def create_alias(
+    payload: AliasIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    try:
+        result = alias_service.confirm_alias(
+            db,
+            product_id=payload.product_id,
+            alias=payload.alias,
+            alias_type=payload.alias_type,
+            supplier_name=payload.supplier_name,
+            supplier_id=payload.supplier_id,
+            username=user.username,
+            source="manual",
+            overwrite=payload.overwrite,
+        )
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    record(
+        username=user.username,
+        role=user.role,
+        action="确认商品别名",
+        resource="智能文档导入",
+        detail="别名「%s」→ 商品 %d（%s）" % (payload.alias, payload.product_id, result.get("status")),
+        request=request,
+    )
+    return result
+
+
+@router.post(
+    "/aliases/{alias_id}/status",
+    summary="启用/停用商品别名规则",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def update_alias_status(
+    alias_id: int,
+    payload: AliasStatusIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    try:
+        result = alias_service.set_alias_status(db, alias_id, payload.status)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        _fail(db, exc)
+    return result
+
+
+@router.get(
+    "/templates",
+    summary="已记忆的单据导入模板",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def list_templates(
+    module: str = Query(""),
+    status: str = Query(""),
+    db: Session = Depends(get_db),
+):
+    stmt = select(DocumentImportTemplate).order_by(
+        DocumentImportTemplate.use_count.desc(), DocumentImportTemplate.id.desc()
+    )
+    if module:
+        stmt = stmt.where(DocumentImportTemplate.module == module)
+    if status:
+        stmt = stmt.where(DocumentImportTemplate.status == status)
+    rows = db.scalars(stmt).all()
+    return {"items": [template_service.serialize_template(row) for row in rows]}
+
+
+@router.post(
+    "/templates/{template_id}/status",
+    summary="启用/停用单据导入模板",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def update_template_status(
+    template_id: int,
+    payload: TemplateStatusIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    if payload.status not in ("active", "disabled"):
+        raise HTTPException(status_code=400, detail="模板状态只能是 active 或 disabled")
+    template = db.get(DocumentImportTemplate, template_id)
+    if template is None:
+        raise HTTPException(status_code=404, detail="模板不存在")
+    template.status = payload.status
+    template.updated_by = user.username
+    db.add(template)
+    db.commit()
+    return {"id": template.id, "status": template.status}
