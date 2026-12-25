@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Product, SalesOrder, StockReservation
+from .stock import lock_product_rows, physical_available_map
 
 ACTIVE = "active"
 
@@ -34,10 +35,26 @@ def reserved_total(db: Session, product_id: int) -> int:
 
 
 def available_qty(db: Session, product: Product, reserved: Optional[Dict[int, int]] = None) -> int:
-    """可用量 = 现存量 − 活跃预留。"""
+    """可用量 = 未冻结现存量 − 活跃预留。"""
     if reserved is None:
         reserved = reserved_map(db, [product.id])
-    return int(product.stock_qty or 0) - int(reserved.get(product.id, 0))
+    physical = physical_available_map(db, [product.id]).get(product.id, 0)
+    return physical - int(reserved.get(product.id, 0))
+
+
+def available_quantities(
+    db: Session, product_ids, *, lock: bool = False
+) -> Dict[int, int]:
+    """按统一口径计算可用量；确认订单前用商品行锁串行化并发预留。"""
+    ids = sorted({int(value) for value in product_ids})
+    if lock:
+        lock_product_rows(db, ids)
+    physical = physical_available_map(db, ids)
+    reserved = reserved_map(db, ids)
+    return {
+        product_id: physical.get(product_id, 0) - int(reserved.get(product_id, 0))
+        for product_id in ids
+    }
 
 
 def _reserve_rows(db: Session, order: SalesOrder, quantities: Dict[int, int], user) -> List[StockReservation]:
@@ -71,15 +88,25 @@ def reserve_quantities(
 ) -> List[StockReservation]:
     """按给定数量占用库存（发货单取消回库时也复用它）。"""
     if check_available:
-        reserved = reserved_map(db, list(quantities))
+        available = available_quantities(db, list(quantities), lock=True)
+        # 同一张订单的两个并发确认请求在拿到商品写锁后，后到者必须看到先到者
+        # 已插入的预留。只对严格确认路径启用，取消回库等刻意补占用的路径不受影响。
+        existing = db.scalar(
+            select(func.count(StockReservation.id))
+            .where(StockReservation.order_type == "sales")
+            .where(StockReservation.order_id == order.id)
+            .where(StockReservation.status == ACTIVE)
+        )
+        if existing:
+            raise HTTPException(status_code=400, detail="订单已占用库存，不能重复确认")
         shortages = []
         for product_id, quantity in quantities.items():
             product = db.get(Product, product_id)
             if product is None:
                 raise HTTPException(status_code=400, detail=f"商品 {product_id} 不存在")
-            available = int(product.stock_qty or 0) - reserved.get(product_id, 0)
-            if available < quantity:
-                shortages.append(f"{product.name}（需 {quantity}，可用 {available}）")
+            current = int(available.get(product_id, 0))
+            if current < quantity:
+                shortages.append(f"{product.name}（需 {quantity}，可用 {current}）")
         if shortages:
             raise HTTPException(status_code=400, detail="可用库存不足：" + "；".join(shortages))
     return _reserve_rows(db, order, quantities, user)

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
 from ..utils import gen_order_no
+from ..versioning import claim_status
 from . import credit as credit_service, credit_policy, finance_calc, matching, reservation
 from .product_type import ensure_product_type
 from .stock import deduct_stock
@@ -220,6 +221,9 @@ def confirm_order(db: Session, order: SalesOrder, user: User) -> List[str]:
         ]
         if shortages:
             raise HTTPException(status_code=400, detail="库存不足：" + "；".join(shortages))
+        # 声明式状态转换先取得订单行写锁，并发重复确认只有一个请求能进入扣库存。
+        if not claim_status(db, order, ("draft", "pending"), "confirmed"):
+            raise HTTPException(status_code=400, detail="订单状态已变化，不能重复确认")
         for item in order.items:
             deduct_stock(
                 db,
@@ -261,11 +265,11 @@ def confirm_order_allow_shortage(db: Session, order: SalesOrder, user: User) -> 
     shortages: List[str] = []
     for item in order.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + int(item.quantity)
-    reserved = reservation.reserved_map(db, list(quantities.keys()))
+    available_map = reservation.available_quantities(db, quantities, lock=True)
     reserve_rows = {}
     for product_id, quantity in quantities.items():
         product = db.get(Product, product_id)
-        available = max(int(product.stock_qty or 0) - int(reserved.get(product_id, 0)), 0)
+        available = max(int(available_map.get(product_id, 0)), 0)
         take = min(quantity, available)
         if take > 0:
             reserve_rows[product_id] = take

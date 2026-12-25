@@ -24,6 +24,7 @@ from ..services.stock import apply_stock_change
 from ..services import units as unit_service
 from ..services import webhooks
 from ..utils import gen_order_no, photo_pages
+from ..versioning import claim_status
 from .vision import recognize_uploaded
 
 router = APIRouter(prefix="/api/inbounds", tags=["入库单"])
@@ -416,6 +417,10 @@ def change_status(
                         status_code=400,
                         detail="超收被拒绝（系统设置：拒绝超收）：" + "；".join(details),
                     )
+        # 条件状态声明先取得入库单写锁。并发确认同一单据时后到者会读到 rowcount=0，
+        # 不会再次增加库存；后续任一步失败则整个事务连同状态一起回滚。
+        if not claim_status(db, row, ("draft",), "confirmed"):
+            raise HTTPException(status_code=400, detail="入库单状态已被其他请求变更，请刷新后重试")
         for item in row.items:
             product = db.get(Product, item.product_id)
             if not product:
@@ -441,7 +446,6 @@ def change_status(
                     else float(item.unit_price or 0)
                 ),
             )
-        row.status = "confirmed"
         row.confirmed_at = datetime.now()
         # 确认入库即建立「采购订单 → 入库单」追溯关系，随同一事务提交
         link_service.link_inbound_to_purchase(db, row, user.username)
@@ -450,7 +454,10 @@ def change_status(
     elif payload.action == "cancel":
         if row.status == "cancelled":
             raise HTTPException(status_code=400, detail="入库单已取消")
-        if row.status == "confirmed":
+        was_confirmed = row.status == "confirmed"
+        if not claim_status(db, row, ("draft", "confirmed"), "cancelled"):
+            raise HTTPException(status_code=400, detail="入库单状态已被其他请求变更，请刷新后重试")
+        if was_confirmed:
             # 先释放 IQC 待检冻结，否则取消入库会因可用量不足被拒绝
             quality_service.release_inbound_holds(db, row)
             for item in row.items:
@@ -470,7 +477,6 @@ def change_status(
                     ref_no=row.inbound_no,
                     username=user.username,
                 )
-        row.status = "cancelled"
         row.cancelled_at = datetime.now()
         link_service.reverse_links_for(
             db,

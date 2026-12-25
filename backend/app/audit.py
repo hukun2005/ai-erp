@@ -13,10 +13,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from datetime import datetime
 from typing import Optional, Tuple
 
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -141,6 +142,17 @@ def record(
     """写入一条审计日志；任何异常都不影响主业务流程。"""
     db: Session = SessionLocal()
     try:
+        # 审计表在 SQLite 上有禁止 UPDATE 的触发器，必须一次 INSERT 就带齐
+        # prev_hash/hash；先 INSERT 再回写 hash 会被追加保护触发器拒绝。
+        # BEGIN IMMEDIATE 在读取上一条 hash 前串行化并发写者，保持哈希链连续。
+        if db.get_bind().dialect.name == "sqlite":
+            db.execute(text("BEGIN IMMEDIATE"))
+        prev_hash = (
+            db.scalar(
+                select(AuditLog.hash).order_by(AuditLog.id.desc()).limit(1)
+            )
+            or ""
+        )
         row = AuditLog(
             username=username or "",
             role=role or "",
@@ -161,20 +173,13 @@ def record(
             after_json=_dump(after),
             reason=(reason or "")[:300],
             request_id=(request_id or "")[:60],
+            prev_hash=prev_hash,
+            # 哈希包含 created_at；必须在计算前赋值，不能等 flush 的默认函数，
+            # 否则计算时是 None，落库后变成时间戳导致链校验必然失配。
+            created_at=datetime.now(),
         )
-        db.add(row)
-        db.flush()
-        prev_hash = (
-            db.scalar(
-                select(AuditLog.hash)
-                .where(AuditLog.id < row.id)
-                .order_by(AuditLog.id.desc())
-                .limit(1)
-            )
-            or ""
-        )
-        row.prev_hash = prev_hash
         row.hash = _fingerprint(row, prev_hash)
+        db.add(row)
         db.commit()
     except Exception:  # noqa: BLE001
         db.rollback()

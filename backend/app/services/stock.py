@@ -7,12 +7,55 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from ..models import Product, StockBalance, StockLog, StorageLocation, Warehouse
 
 CHANGE_TYPE_NAMES = {"in": "入库", "out": "出库", "check": "盘点"}
+
+
+def lock_product_rows(db: Session, product_ids) -> None:
+    """按商品 ID 固定顺序取得库存写锁，防止同商品余额的并发读改写丢更新。
+
+    SQLite 没有 SELECT FOR UPDATE；用不改变业务字段的 UPDATE 取得数据库写锁。
+    PostgreSQL/MySQL 上该 UPDATE 同样取得对应商品行锁。固定顺序避免多商品单据
+    以相反顺序加锁造成死锁。锁随调用方事务提交或回滚释放。
+    """
+    for product_id in sorted({int(value) for value in product_ids}):
+        db.execute(
+            text("UPDATE products SET stock_qty = stock_qty WHERE id = :product_id"),
+            {"product_id": product_id},
+        )
+
+
+def physical_available_map(db: Session, product_ids) -> dict[int, int]:
+    """返回各商品未被冻结的实物库存合计。
+
+    有库存余额行时以 StockBalance（quantity - frozen_qty）为准；仅在没有余额行的
+    旧测试/历史数据中回退到 Product.stock_qty，避免把总库存当作可用库存。
+    """
+    ids = sorted({int(value) for value in product_ids})
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(
+            StockBalance.product_id,
+            func.coalesce(func.sum(StockBalance.quantity), 0),
+            func.coalesce(func.sum(StockBalance.frozen_qty), 0),
+        )
+        .where(StockBalance.product_id.in_(ids))
+        .group_by(StockBalance.product_id)
+    ).all()
+    totals = {int(row[0]): max(int(row[1] or 0) - int(row[2] or 0), 0) for row in rows}
+    result: dict[int, int] = {}
+    for product_id in ids:
+        if product_id in totals:
+            result[product_id] = totals[product_id]
+            continue
+        product = db.get(Product, product_id)
+        result[product_id] = int(product.stock_qty or 0) if product is not None else 0
+    return result
 
 
 def default_warehouse(db: Session) -> Warehouse:
@@ -130,6 +173,9 @@ def apply_stock_change(
     if quantity <= 0:
         raise HTTPException(status_code=400, detail="数量必须大于 0")
 
+    # 先取得商品级库存写锁，再读取余额。否则两个入库事务都读到同一旧值后各自
+    # 写入绝对值，后提交者会覆盖前者的增量（100+50+50 最终只到 150）。
+    lock_product_rows(db, [product.id])
     warehouse, location = resolve_target(db, warehouse_id, location_id)
     batch = (batch_no or "").strip()[:60]
 
@@ -370,6 +416,7 @@ def deduct_stock(
     if quantity <= 0:
         raise HTTPException(status_code=400, detail="出库数量必须大于 0")
 
+    lock_product_rows(db, [product.id])
     rows = db.execute(
         select(StockBalance, Warehouse.code, Warehouse.name, StorageLocation.code, StorageLocation.name)
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)

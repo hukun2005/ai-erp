@@ -87,3 +87,21 @@ def test_audit_logs_are_append_only(api):
     finally:
         db.rollback()
         db.close()
+
+
+def test_audit_record_succeeds_after_append_only_triggers_are_enabled(api):
+    """生产启动会安装追加保护触发器；之后写日志仍必须一次成功且哈希链有效。"""
+    db = api.session()
+    try:
+        with db.get_bind().begin() as connection:
+            _ensure_audit_triggers(connection, {"audit_logs"}, "sqlite")
+    finally:
+        db.close()
+
+    _write_sample()
+
+    listing = api.client.get("/api/audit-logs", params={"doc_no": "SO-AUDIT-01"}).json()
+    assert listing["total"] == 1
+    assert listing["items"][0]["hash"]
+    verify = api.client.get("/api/audit-logs/verify").json()
+    assert verify["ok"] is True, verify

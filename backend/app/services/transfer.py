@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from ..models import Product, StorageLocation, TransferItem, TransferOrder, Warehouse
+from ..versioning import claim_status
 from .stock import apply_stock_change
 
 STATUS_LABELS = {
@@ -101,6 +102,8 @@ def send(db: Session, order: TransferOrder, username: str) -> List[int]:
     """发出调拨：源仓逐库位扣减库存，返回涉及的商品 id 供自动预警检查。"""
     if order.status != "draft":
         raise HTTPException(status_code=400, detail="只有草稿状态的调拨单可以发出")
+    if not claim_status(db, order, ("draft",), "in_transit"):
+        raise HTTPException(status_code=400, detail="调拨单状态已被其他请求变更，请刷新后重试")
     affected: List[int] = []
     for item in order.items:
         product = db.get(Product, item.product_id)
@@ -120,7 +123,6 @@ def send(db: Session, order: TransferOrder, username: str) -> List[int]:
         )
         if item.product_id not in affected:
             affected.append(item.product_id)
-    order.status = "in_transit"
     order.sent_at = datetime.now()
     db.commit()
     db.refresh(order)
@@ -131,6 +133,8 @@ def complete(db: Session, order: TransferOrder, username: str) -> None:
     """到达确认：目标仓逐库位入库，在途结束。"""
     if order.status != "in_transit":
         raise HTTPException(status_code=400, detail="只有在途状态的调拨单可以确认到达")
+    if not claim_status(db, order, ("in_transit",), "completed"):
+        raise HTTPException(status_code=400, detail="调拨单状态已被其他请求变更，请刷新后重试")
     for item in order.items:
         product = db.get(Product, item.product_id)
         if not product:
@@ -147,7 +151,6 @@ def complete(db: Session, order: TransferOrder, username: str) -> None:
             reason=f"由 {order.from_warehouse.name} 调入",
             username=username,
         )
-    order.status = "completed"
     order.completed_at = datetime.now()
     db.commit()
     db.refresh(order)
@@ -157,7 +160,10 @@ def cancel(db: Session, order: TransferOrder, username: str) -> None:
     """取消调拨：草稿/待审批直接作废；在途需把已发出数量退回源库位。"""
     if order.status not in ("draft", "pending", "in_transit"):
         raise HTTPException(status_code=400, detail="当前状态不支持取消")
-    if order.status == "in_transit":
+    was_in_transit = order.status == "in_transit"
+    if not claim_status(db, order, ("draft", "pending", "in_transit"), "cancelled"):
+        raise HTTPException(status_code=400, detail="调拨单状态已被其他请求变更，请刷新后重试")
+    if was_in_transit:
         for item in order.items:
             product = db.get(Product, item.product_id)
             if not product:
@@ -174,7 +180,6 @@ def cancel(db: Session, order: TransferOrder, username: str) -> None:
                 reason=f"调拨取消，退回自 {order.to_warehouse.name}",
                 username=username,
             )
-    order.status = "cancelled"
     db.commit()
     db.refresh(order)
 
