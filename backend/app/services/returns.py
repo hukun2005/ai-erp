@@ -57,23 +57,38 @@ def purchase_returned_amount_by_order(db: Session, order_id: Optional[int] = Non
     return _sum_by(db, PurchaseReturn, CONFIRMED_STATUS, PurchaseReturn.order_id, **filters)
 
 
-def _returned_qty(db: Session, item_model, header_model, order_id: int, statuses) -> Dict[int, int]:
-    rows = db.execute(
+def _returned_qty(
+    db: Session,
+    item_model,
+    header_model,
+    order_id: int,
+    statuses,
+    exclude_id: Optional[int] = None,
+) -> Dict[int, int]:
+    stmt = (
         select(item_model.product_id, func.sum(item_model.quantity))
         .join(header_model, header_model.id == item_model.return_id)
         .where(header_model.order_id == order_id)
         .where(header_model.status.in_(statuses))
-        .group_by(item_model.product_id)
-    ).all()
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(header_model.id != exclude_id)
+    rows = db.execute(stmt.group_by(item_model.product_id)).all()
     return {int(pid): int(qty or 0) for pid, qty in rows}
 
 
-def sales_returned_qty(db: Session, order_id: int, statuses=RESERVED_STATUS) -> Dict[int, int]:
-    return _returned_qty(db, SalesReturnItem, SalesReturn, order_id, statuses)
+def sales_returned_qty(
+    db: Session, order_id: int, statuses=RESERVED_STATUS, exclude_id: Optional[int] = None
+) -> Dict[int, int]:
+    return _returned_qty(db, SalesReturnItem, SalesReturn, order_id, statuses, exclude_id)
 
 
-def purchase_returned_qty(db: Session, order_id: int, statuses=RESERVED_STATUS) -> Dict[int, int]:
-    return _returned_qty(db, PurchaseReturnItem, PurchaseReturn, order_id, statuses)
+def purchase_returned_qty(
+    db: Session, order_id: int, statuses=RESERVED_STATUS, exclude_id: Optional[int] = None
+) -> Dict[int, int]:
+    return _returned_qty(
+        db, PurchaseReturnItem, PurchaseReturn, order_id, statuses, exclude_id
+    )
 
 
 # ---------------- 仓库 ----------------
@@ -290,7 +305,11 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
     # 已退数量通过校验而超额退货。SQLite 上上一条状态声明已经取得全局写锁。
     lock_product_rows(db, [item.product_id for item in ret.items])
 
-    confirmed_qty = sales_returned_qty(db, order.id, CONFIRMED_STATUS)
+    # 状态声明已把本单置为 confirmed；计算其他已确认退货时必须排除本单，
+    # 否则会把自己的数量当作“已退”而错误拒绝本次确认。
+    confirmed_qty = sales_returned_qty(
+        db, order.id, CONFIRMED_STATUS, exclude_id=ret.id
+    )
     order_qty = {item.product_id: item.quantity for item in order.items}
     shortages = []
     for item in ret.items:
@@ -361,7 +380,9 @@ def confirm_purchase_return(db: Session, ret: PurchaseReturn, user) -> None:
         raise HTTPException(status_code=400, detail="采购退货单状态已被其他请求变更，请刷新后重试")
     lock_product_rows(db, [item.product_id for item in ret.items])
 
-    confirmed_qty = purchase_returned_qty(db, order.id, CONFIRMED_STATUS)
+    confirmed_qty = purchase_returned_qty(
+        db, order.id, CONFIRMED_STATUS, exclude_id=ret.id
+    )
     order_qty = {item.product_id: item.quantity for item in order.items}
     shortages = []
     for item in ret.items:

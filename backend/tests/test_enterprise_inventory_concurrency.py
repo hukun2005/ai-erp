@@ -326,7 +326,7 @@ def test_concurrent_return_confirmation_restocks_once(api):
             "order_id": order["id"],
             "warehouse_id": api.warehouse_id,
             "location_id": api.location_id,
-            "items": [{"product_id": api.product_id, "quantity": 5, "unit_price": 10.0}],
+            "items": [{"product_id": api.product_id, "quantity": 8, "unit_price": 10.0}],
         },
     )
     assert created.status_code == 200, created.text
@@ -340,7 +340,7 @@ def test_concurrent_return_confirmation_restocks_once(api):
 
     assert sum(200 <= status < 300 for status, _ in results) == 1, results
     assert all(status < 500 for status, _ in results), results
-    assert _inventory(api, api.product_id)[:2] == (95, 95)
+    assert _inventory(api, api.product_id)[:2] == (98, 98)
     session = api.session()
     try:
         logs = session.scalars(

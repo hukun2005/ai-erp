@@ -39,7 +39,14 @@ test('核心业务模块均可加载真实数据，无前端崩溃', async ({ pa
     page.on('response', listener)
     await page.goto(module.path)
     await expect(page.getByText(module.title).first()).toBeVisible({ timeout: 30_000 })
-    await page.waitForTimeout(800)
+    // 页面标题可能早于首个列表请求的 response 事件出现；用条件等待替代固定
+    // 800ms 延迟，避免慢机器/冷启动下成功请求晚到被误判为“未请求”。
+    await expect
+      .poll(
+        () => apiResponses.some((status) => status >= 200 && status < 400),
+        { timeout: 30_000, message: `${module.title} 等待 ${module.api} 成功响应超时` },
+      )
+      .toBeTruthy()
     page.off('response', listener)
     expect(
       apiResponses.some((status) => status >= 200 && status < 400),

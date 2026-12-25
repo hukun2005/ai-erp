@@ -4,7 +4,7 @@
 
 ## 1. 本轮已执行
 
-- `backend/tests/test_enterprise_inventory_concurrency.py`：6 个真实 FastAPI 路由并发回归加 1 个冻结库存口径回归，临时 SQLite、独立 SQLAlchemy Session、线程屏障同时发出请求。修复前 5 failed / 1 passed（64.06s），修复后 7 passed（53.22s）。
+- `backend/tests/test_enterprise_inventory_concurrency.py`：6 个真实 FastAPI 路由并发回归加 1 个冻结库存口径回归，临时 SQLite、独立 SQLAlchemy Session、线程屏障同时发出请求。修复前 5 failed / 1 passed（64.06s），修复后 7 passed（52.75s）；另用 8/10 退货校验防止状态声明后的自计数误拒。
 - 覆盖：同一入库单并发确认、不同入库单丢失更新、同一出库单并发 ship、已出库单并发 cancel、两订单超额预留、同一销售退货单并发入库。
 - 既有 `test_concurrency.py` 只是 6/8 线程、12/24 次只读请求的冒烟；`test_database_pool_config.py` 只检查连接池配置，不能称为真实 100 用户并发测试。最新 main CI 的后端测试通过不等于写入并发/延迟通过。
 

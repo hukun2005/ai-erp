@@ -58,11 +58,11 @@
 |---|---|---|
 | 最新 main GitHub CI | 已执行且通过 | run 51769976805：后端、前端、E2E、桌面配置 4/4 success；不作为本地并发或灾备实测 |
 | 修复前库存并发回归 | 已执行但失败（修复依据） | 新增 `backend/tests/test_enterprise_inventory_concurrency.py` 当时 5 failed / 1 passed，64.06s；失败集中在真实并发写路径 |
-| 修复后库存并发回归 | 已执行且通过 | 同一文件 7 passed，53.22s；临时 SQLite、独立 Session、真实 FastAPI 路由、线程屏障同步发请求；含冻结库存排除校验 |
-| 受影响既有后端回归 | 已执行且通过 | 幂等/采购/销售 15 passed（111.27s）；出库 4 passed（30.57s）；工作流/调拨/备份 19 passed（90.00s）；合计 38 个既有用例，加 7 个新增用例共 45 passed |
+| 修复后库存并发回归 | 已执行且通过 | 同一文件 7 passed，52.75s；临时 SQLite、独立 Session、真实 FastAPI 路由、线程屏障同步发请求；含冻结库存排除及 8/10 退货自计数修正回归 |
+| 受影响既有后端回归 | 已执行且通过 | 幂等/采购/销售 15 passed（111.27s）；出库 4 passed（30.57s）；工作流/调拨/备份 19 passed（90.00s）；退货审批/单据关联 16 passed（120.05s）；审计追加保护/哈希链 4 passed（29.64s）；合计 58 个既有用例 + 7 个新增 = 65 passed |
 | 前端生产构建 | 已执行且通过 | `node node_modules/vite/bin/vite.js build`，2519 modules，12.28s；有父目录 tsconfig `es2024` 警告但不阻断 |
 | 前端单元测试 | 已执行且通过 | 18 tests，18 pass，0 fail（权限菜单/路由/导入解析） |
-| Playwright E2E | 最新 main CI 通过；本轮未本地重跑 | 不将最新 main CI 直接等同于本审计分支修复后的 E2E 结果 |
+| Playwright E2E | 分支首轮已执行但失败；修复后待分支 CI 复跑 | run 51788978253 实际 122 项：117 passed / 2 failed / 2 skipped / 1 did not run。失败为 `core-modules.spec.js` 固定等待竞态和 `hybrid-return.spec.js` 确认自计数回归；已修复，不把修复前结果当通过 |
 | 备份/恢复自动化 | 仅检查现有测试代码；本报告不宣称完成企业级恢复演练 | 现有 `test_backup_restore.py` 只覆盖 SQLite 文件往返和未知文件名拒绝，不含损坏归档/并发写/升级/异地恢复 |
 | 20/50/100 并发性能压测 | 未执行 | 无真实 HTTP 压测、CPU/内存/连接池/慢 SQL/P99 实测；旧报告数值不作本轮结果 |
 | Windows 10/11 安装、升级、回退 | 未执行 | 只阅读配置/桌面脚本；未打包、未发布 |
@@ -71,7 +71,7 @@
 
 ### 5.1 定向回归的说明
 
-修复后已重跑：`test_idempotency_flow.py`、`test_pr02_purchase_closure.py`、`test_pr03_sales_closure.py` 共 **15 passed / 0 failed，111.27s**；`test_outbounds.py` **4 passed，30.57s**；`test_order_workflow.py`、`test_pr04_warehouse_closure.py`、`test_backup_restore.py`、`test_upgrade_backup.py` 共 **19 passed，90.00s**。加上 7 个新增并发/冻结口径用例，本轮共执行 **45 个不同用例，全部通过**（测试进程均隔离临时 SQLite）。本地未完成修复后全量套件；最新修复后的全量结果以 GitHub Actions 的 `audit/enterprise-go-live-6.0` PR 检查为准，不把未完成或被中断的本地测试写成通过。定向结果若与 CI 时序不同，以重新运行的 CI/失败日志继续定位，不以删除断言换取绿色。
+修复后已重跑：`test_idempotency_flow.py`、`test_pr02_purchase_closure.py`、`test_pr03_sales_closure.py` 共 **15 passed / 0 failed，111.27s**；`test_outbounds.py` **4 passed，30.57s**；`test_order_workflow.py`、`test_pr04_warehouse_closure.py`、`test_backup_restore.py`、`test_upgrade_backup.py` 共 **19 passed，90.00s**；`test_document_link_completion.py`、`test_v108_approval_exec.py` 共 **16 passed，120.05s**；`test_audit_center.py` **4 passed，29.64s**。加上 7 个新增并发/冻结口径用例，本轮本地共执行 **65 个不同用例，全部通过**（测试进程均隔离临时 SQLite）。本地未完成修复后全量套件；最新修复后的全量结果以 GitHub Actions 的 `audit/enterprise-go-live-6.0` PR 检查为准，不把未完成或被中断的本地测试写成通过。定向结果若与 CI 时序不同，以重新运行的 CI/失败日志继续定位，不以删除断言换取绿色。
 
 ## 6. 问题清单
 
@@ -84,9 +84,14 @@
 | P0-3 | `test_concurrent_ship_of_same_outbound_deducts_once`：修复前一个 200、一个 500 | 同一出库单状态竞争，产生未处理异常；不同 OQC/数据排列下可能重复扣减 | `outbound.ship` 先条件声明 `draft→shipped` 再扣库存；修复后仅一个成功，无 5xx，库存 90 |
 | P0-4 | `test_concurrent_cancel_of_shipped_outbound_restocks_once`：修复前两个取消请求均 200 | 重复回库/流水/预留副作用，库存一致性不可信 | `outbound.cancel` 条件声明取消；修复后仅一个成功、回库流水 1 条、库存恢复 100 |
 | P0-5 | `test_concurrent_order_confirmation_does_not_over_reserve`：修复前两个订单确认均 200 | 100 库存可被两个各 70 的订单同时预留，形成 140 超额占用 | 订单确认先锁定商品行并按 `StockBalance.quantity-frozen_qty-活跃预留` 校验；修复后一单一单成功，预留 70 |
-| P0-6 | 代码审计发现并发退货确认同样在写库存前只做非原子草稿检查；新增 `test_concurrent_return_confirmation_restocks_once` | 同一销售退货单并发确认可能重复入库/重复记账 | `returns.confirm_*`、`cancel_*` 条件状态声明 + 商品锁；修复后全部并发用例通过，退货库存 95、流水 1 条 |
+| P0-6 | 代码审计发现退货确认只做非原子草稿检查；新增 `test_concurrent_return_confirmation_restocks_once`；分支首次 E2E 进一步发现状态声明后把自己计入已退数量 | 并发确认可能重复入库/重复记账；合法的大额退货被误拒 | 状态声明 + 商品锁；已退数量查询排除当前退货单 ID；回归改为 8/10 退货，库存 90→98、流水 1 条 |
 
 上述修复之后，**已证实 P0 在回归用例覆盖范围内关闭**；不等于整个系统再无 P0，未覆盖的盘点、手工调整、生产领退料、成本冲销仍需补充专用并发用例。
+
+### 附加修复（P1，已关闭）
+
+- **生产库审计日志写入被追加保护触发器阻断**：分支首次 E2E 的 `uvicorn-e2e.log` 显示 `record()` 先 INSERT、再回写 hash，触发 `UPDATE audit_logs SET hash=?`，被 SQLite 追加保护触发器拒绝，异常被捕获后审计记录丢失并堆出大量 traceback。修复为 `BEGIN IMMEDIATE` 串行化后读取上一条 hash，显式设置 `created_at`，一次 INSERT 带齐 `prev_hash/hash`；`test_audit_center.py` 新增“启用触发器后仍写入且链有效”回归，4 passed（29.64s）。
+- **E2E 测试竞态**：`core-modules.spec.js` 在标题可见后只固定等 800ms，慢机器上成功的 `/api/sales-orders` 响应晚到被误判“未请求”；改为 `expect.poll` 最多等 30s 响应，不放松接口状态/500 断言。分支首次 E2E 117 passed；这两项修正后的复验以最新 PR checks 为准。
 
 ### P1（未解决，限制正式交付）
 
