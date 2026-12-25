@@ -541,6 +541,8 @@ def complete_order(
     return {
         "receipt": result["receipt"],
         "duplicate": result["duplicate"],
+        "final": result.get("final", order.status == "completed"),
+        "progress": result.get("progress"),
         "cost": result["cost"],
         "order": serialize_order(result["order"], detail=True),
     }
@@ -651,6 +653,44 @@ def run_reschedule(
 ):
     result = scheduling.reschedule(db, user=user, reason=str(payload.get("reason") or ""))
     _audit(request, user, "生产计划重排", "生产计划", str(payload.get("reason") or ""))
+    return result
+
+
+@router.get("/schedule/plan-suggestions", summary="生产日期自动规划建议（含齐套/风险/冲突）")
+def schedule_plan_suggestions(
+    order_ids: str = Query("", description="工单 ID，逗号分隔；为空表示全部在排工单"),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    ids = [int(part) for part in order_ids.split(",") if part.strip().isdigit()] or None
+    return scheduling.plan_suggestions(db, ids)
+
+
+@router.get("/schedule/plan-compare", summary="排产方案对比（当前/自动/物料齐套优先）")
+def schedule_plan_compare(
+    order_ids: str = Query("", description="工单 ID，逗号分隔"),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    ids = [int(part) for part in order_ids.split(",") if part.strip().isdigit()] or None
+    return scheduling.plan_schemes(db, ids)
+
+
+@router.post("/schedule/apply-suggestions", summary="授权确认应用排产建议")
+def schedule_apply_suggestions(
+    payload: dict = Body(default={}),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:approve")),
+):
+    result = scheduling.apply_plan_suggestions(db, payload or {}, user)
+    _audit(
+        request,
+        user,
+        "确认排产建议",
+        "生产排程",
+        f"应用 {len(result['applied'])} 张工单，跳过 {len(result['skipped'])} 张，版本 {result['version']}",
+    )
     return result
 
 
@@ -797,11 +837,41 @@ def mrp_plan_view(
     )
 
 
+@router.get("/production-demands", summary="生产需求统一识别（销售/补货/计划调整/工单调整）")
+def production_demands_view(
+    product_ids: str = Query("", description="只看指定商品，逗号分隔"),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    ids = [int(part) for part in product_ids.split(",") if part.strip().isdigit()] or None
+    return order_service.production_demands(db, product_ids=ids)
+
+
 @router.get("/shortages", summary="全局缺料分析")
 def shortage_list(
     db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
 ):
-    return {"items": mrp.shortages(db), "count": len(mrp.shortages(db))}
+    rows = mrp.shortages(db)
+    return {"items": rows, "count": len(rows)}
+
+
+@router.get("/shortages/analysis", summary="缺料分析（按物料汇总，含规格/需求日期/影响工单）")
+def shortage_analysis(
+    production_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    rows = mrp.shortage_materials(db, production_id)
+    return {"items": rows, "count": len(rows)}
+
+
+@router.get("/shortages/{product_id}/drilldown", summary="缺料下钻（BOM/生产需求/库存/历史采购/未完成采购单）")
+def shortage_drilldown(
+    product_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return mrp.shortage_drilldown(db, product_id)
 
 
 @router.get("/purchase-suggestions", summary="采购建议")
@@ -812,6 +882,24 @@ def purchase_suggestions(
         "items": mrp.purchase_suggestions(db),
         "note": "建议只生成需求与推荐供应商，正式采购订单需人工确认并走审批",
     }
+
+
+@router.post("/purchase-suggestions/drafts", summary="批量确认采购建议生成采购订单草稿（需走原审批）")
+def purchase_suggestion_drafts(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("purchase:manage")),
+):
+    result = mrp.create_purchase_drafts(db, payload, user)
+    _audit(
+        request,
+        user,
+        "采购建议生成草稿",
+        "生产采购协同",
+        f"生成草稿 {len(result['created'])} 张，跳过 {len(result['skipped'])} 项",
+    )
+    return result
 
 
 @router.get("/suppliers/performance", summary="供应商交期与质量表现")
@@ -864,6 +952,32 @@ def prep_tasks(
     _: User = Depends(require_perm("production:view")),
 ):
     return {"items": allocations.prep_tasks(db, production_id)}
+
+
+@router.get("/prep-tasks/by-material", summary="按物料集中备料视图")
+def prep_tasks_by_material(
+    db: Session = Depends(get_db), _: User = Depends(require_perm("production:view"))
+):
+    rows = allocations.prep_by_material(db)
+    return {"items": rows, "count": len(rows)}
+
+
+@router.post("/prep/batch", summary="批量/连续扫码备料（预留不扣库存）")
+def prep_batch(
+    payload: dict = Body(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("production:issue")),
+):
+    result = allocations.batch_prepare(db, payload, user)
+    _audit(
+        request,
+        user,
+        "批量备料",
+        "仓库备料",
+        f"备料成功 {result['summary']['prepared_count']} 项，失败 {result['summary']['failed_count']} 项",
+    )
+    return result
 
 
 # ---------------- 超领 ----------------
@@ -1882,6 +1996,24 @@ def cost_variance(
     _: User = Depends(require_perm("production:view")),
 ):
     return costing.variance(db, _order(db, order_id))
+
+
+@router.get("/orders/{order_id}/cost-analysis", summary="成本差异明细（用量/损耗/替代料/下钻领料）")
+def cost_analysis(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return costing.detailed_variance(db, _order(db, order_id))
+
+
+@router.get("/orders/{order_id}/chain", summary="生产全流程追溯（销售→生产→采购→入库）")
+def order_chain(
+    order_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_perm("production:view")),
+):
+    return traceability.order_chain(db, _order(db, order_id))
 
 
 @router.get("/sales-orders/{sales_order_id}/profit", summary="销售订单利润分析")

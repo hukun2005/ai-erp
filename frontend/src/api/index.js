@@ -612,6 +612,8 @@ export const productionCenterApi = {
   consume: (id, data) => http.post(`/production-center/orders/${id}/consume`, data),
   complete: (id, data) => http.post(`/production-center/orders/${id}/complete`, data),
   print: (id) => http.get(`/production-center/orders/${id}/print`),
+  orderChain: (id) => http.get(`/production-center/orders/${id}/chain`),
+  costAnalysis: (id) => http.get(`/production-center/orders/${id}/cost-analysis`),
 
   salesAnalysis: (id) => http.get(`/production-center/sales-orders/${id}/analysis`),
   salesPlan: (id, data) => http.post(`/production-center/sales-orders/${id}/plan`, data),
@@ -625,13 +627,20 @@ export const productionCenterApi = {
   restorePlan: (id, data) => http.post(`/production-center/plan-versions/${id}/restore`, data),
   urgentAnalyze: (data) => http.post('/production-center/schedule/urgent/analyze', data),
   urgentApply: (data) => http.post('/production-center/schedule/urgent/apply', data),
+  planSuggestions: (params) => http.get('/production-center/schedule/plan-suggestions', { params }),
+  planCompare: (params) => http.get('/production-center/schedule/plan-compare', { params }),
+  applyPlanSuggestions: (data) => http.post('/production-center/schedule/apply-suggestions', data),
   changeRequests: (params) => http.get('/production-center/change-requests', { params }),
   approveChange: (id, data) => http.post(`/production-center/change-requests/${id}/approve`, data),
   rejectChange: (id, data) => http.post(`/production-center/change-requests/${id}/reject`, data),
 
   mrp: (params) => http.get('/production-center/mrp', { params }),
+  productionDemands: (params) => http.get('/production-center/production-demands', { params }),
   shortages: () => http.get('/production-center/shortages'),
+  shortageAnalysis: (params) => http.get('/production-center/shortages/analysis', { params }),
+  shortageDrilldown: (productId) => http.get(`/production-center/shortages/${productId}/drilldown`),
   purchaseSuggestions: () => http.get('/production-center/purchase-suggestions'),
+  createPurchaseDrafts: (data) => http.post('/production-center/purchase-suggestions/drafts', data),
   supplierPerformance: () => http.get('/production-center/suppliers/performance'),
 
   allocations: (params) => http.get('/production-center/allocations', { params }),
@@ -639,6 +648,8 @@ export const productionCenterApi = {
   createAllocation: (data) => http.post('/production-center/allocations', data),
   releaseAllocation: (id) => http.post(`/production-center/allocations/${id}/release`),
   prepTasks: (params) => http.get('/production-center/prep-tasks', { params }),
+  prepByMaterial: () => http.get('/production-center/prep-tasks/by-material'),
+  batchPrep: (data) => http.post('/production-center/prep/batch', data),
 
   overissues: (params) => http.get('/production-center/overissues', { params }),
   overissue: (id) => http.get(`/production-center/overissues/${id}`),

@@ -417,6 +417,180 @@ def sales_profit(db: Session, sales_order: SalesOrder, persist: bool = True) -> 
     return result
 
 
+def detailed_variance(db: Session, order: ProductionOrder) -> dict:
+    """成本差异明细：标准/实际用量、损耗差异、替代料差异与领料记录下钻。
+
+    数据不完整（未锁定版本、缺少单价、未结算等）时在 missing_data 明确列出，
+    不用估算值冒充实际成本。
+    """
+    from ...models import BillOfMaterials, BomItem
+    from .materials import _bom_substitutes
+
+    theoretical = theoretical_cost(db, order)
+    settlement = get_settlement(db, order)
+    actual_total = (
+        float(settlement["total_cost"] or 0) if settlement else float(order.total_cost or 0)
+    )
+    missing: List[str] = []
+    if theoretical["source"] == "current_bom":
+        missing.append("工单未锁定 BOM 版本，理论成本按当前 BOM 计算")
+    if not settlement:
+        missing.append("工单尚未进行成本结算，实际成本取工单完工汇总口径")
+    if order.status != "completed":
+        missing.append("工单尚未最终完工，实际成本为进行中口径")
+
+    # 标准用量与损耗率：优先工单锁定快照，其次当前 BOM
+    lock = db.scalar(
+        select(ProductionOrderVersionLock).where(
+            ProductionOrderVersionLock.production_id == order.id
+        )
+    )
+    standard_items: List[dict] = []
+    base = 1.0
+    if lock and (lock.snapshot or {}).get("items"):
+        standard_items = (lock.snapshot or {}).get("items") or []
+        base = float((lock.snapshot or {}).get("base_qty") or 1)
+    elif order.bom:
+        for item in order.bom.items:
+            standard_items.append(
+                {
+                    "product_id": item.product_id,
+                    "quantity": float(item.quantity or 0),
+                    "loss_rate": float(getattr(item, "loss_rate", 0) or 0),
+                }
+            )
+        base = float(order.bom.base_qty or 1)
+    std_map = {int(item.get("product_id") or 0): item for item in standard_items}
+    qty_order = float(order.quantity or 0)
+
+    ledger_all = db.scalars(
+        select(ProductionMaterialLedger)
+        .where(ProductionMaterialLedger.production_id == order.id)
+        .order_by(ProductionMaterialLedger.id)
+    ).all()
+
+    material_rows: List[dict] = []
+    for material in order.materials:
+        product = material.product
+        unit_cost = float(product.avg_cost or product.cost_price or 0) if product else 0
+        if product and unit_cost <= 0:
+            missing.append(f"物料 {product.name} 缺少可靠单位成本")
+        std = std_map.get(material.product_id, {})
+        std_qty = round_qty(qty_order * float(std.get("quantity") or 0) / (base or 1))
+        loss_rate = float(std.get("loss_rate") or 0)
+        allowed_loss = round_qty(std_qty * loss_rate)
+        consumed = round_qty(material.consumed_qty)
+        issued = round_qty(float(material.issued_qty or 0) + float(material.overissue_issued_qty or 0))
+        rows = [row for row in ledger_all if row.material_id == material.id]
+        actual_cost = money(
+            sum(
+                float(row.amount or 0)
+                for row in rows
+                if row.event_type in ("consumption", "damage", "scrap")
+            )
+        )
+        if not rows:
+            missing.append(f"物料 {product.name if product else material.product_id} 没有领料/消耗流水记录")
+        material_rows.append(
+            {
+                "material_id": material.id,
+                "product_id": material.product_id,
+                "product_sku": product.sku if product else "",
+                "product_name": product.name if product else "",
+                "spec": product.spec if product else "",
+                "unit": product.unit if product else "",
+                "standard_qty": std_qty,
+                "loss_rate": round(loss_rate, 4),
+                "allowed_loss_qty": allowed_loss,
+                "standard_total_qty": round_qty(std_qty + allowed_loss),
+                "issued_qty": issued,
+                "consumed_qty": consumed,
+                "qty_diff": round_qty(consumed - std_qty),
+                "loss_variance_qty": round_qty(consumed - std_qty - allowed_loss),
+                "unit_cost": round(unit_cost, 4),
+                "standard_cost": money((std_qty + allowed_loss) * unit_cost),
+                "actual_cost": actual_cost,
+                "cost_diff": money(actual_cost - (std_qty + allowed_loss) * unit_cost),
+                "ledger": [
+                    {
+                        "id": row.id,
+                        "event_type": row.event_type,
+                        "source": row.source,
+                        "quantity": round_qty(row.quantity),
+                        "unit_cost": round(float(row.unit_cost or 0), 4),
+                        "amount": money(row.amount),
+                        "batch_no": row.batch_no,
+                        "ref_no": row.ref_no,
+                        "product_id": row.product_id,
+                        "substitute_for_product_id": row.substitute_for_product_id,
+                        "created_at": row.created_at,
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+    # 替代料成本差异：实际替代料金额 − 被替代主料标准成本
+    substitute_rows: List[dict] = []
+    for row in ledger_all:
+        if not row.substitute_for_product_id:
+            continue
+        main_product = db.get(Product, row.substitute_for_product_id)
+        sub_product = db.get(Product, row.product_id)
+        ratio = 1.0
+        for rule in _bom_substitutes(db, order, row.substitute_for_product_id):
+            if rule["product_id"] == row.product_id:
+                ratio = float(rule["usage_ratio"] or 1) or 1.0
+                break
+        covered_main_qty = round_qty(float(row.quantity or 0) / ratio)
+        main_unit_cost = float(main_product.avg_cost or main_product.cost_price or 0) if main_product else 0
+        standard_cost = money(covered_main_qty * main_unit_cost)
+        actual_cost = money(row.amount)
+        substitute_rows.append(
+            {
+                "ledger_id": row.id,
+                "substitute_product_id": row.product_id,
+                "substitute_product_name": sub_product.name if sub_product else "",
+                "substitute_qty": round_qty(row.quantity),
+                "main_product_id": row.substitute_for_product_id,
+                "main_product_name": main_product.name if main_product else "",
+                "covered_main_qty": covered_main_qty,
+                "usage_ratio": ratio,
+                "main_standard_cost": standard_cost,
+                "substitute_actual_cost": actual_cost,
+                "cost_diff": money(actual_cost - standard_cost),
+                "batch_no": row.batch_no,
+                "ref_no": row.ref_no,
+                "created_at": row.created_at,
+            }
+        )
+
+    theoretical_total = float(theoretical["total"] or 0)
+    good_qty = float(order.good_qty or 0)
+    return {
+        "production_id": order.id,
+        "order_no": order.order_no,
+        "status": order.status,
+        "bom_version": order.bom_version,
+        "theoretical_total": money(theoretical_total),
+        "actual_total": money(actual_total),
+        "diff": money(actual_total - theoretical_total),
+        "theoretical_unit_cost": round(theoretical_total / qty_order, 4) if qty_order else 0,
+        "actual_unit_cost": round(actual_total / good_qty, 4) if good_qty else 0,
+        "materials": material_rows,
+        "substitute_variances": substitute_rows,
+        "substitute_cost_diff_total": money(sum(float(row["cost_diff"] or 0) for row in substitute_rows)),
+        "loss_variance_total_qty": round_qty(sum(float(row["loss_variance_qty"] or 0) for row in material_rows)),
+        "material": material_breakdown(db, order),
+        "missing_data": missing,
+        "data_complete": not missing,
+        "note": (
+            "标准用量按工单锁定 BOM 版本与订单数量计算；实际用量/成本来自材料台账与成本结算，"
+            "差异可下钻到每条领料/消耗流水"
+        ),
+    }
+
+
 def profit_overview(db: Session, limit: int = 20) -> dict:
     rows = db.scalars(select(SalesOrder).order_by(SalesOrder.id.desc()).limit(limit)).all()
     items = []

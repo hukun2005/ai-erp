@@ -353,8 +353,19 @@ def hook_ledger(db: Session, ledger) -> None:
         )
 
 
-def register_finished_batch(db: Session, order: ProductionOrder, receipt, user) -> Optional[ProductionBatch]:
-    """完工入库时生成成品批次，并把本工单消耗的原料批次挂上追溯关系。"""
+def register_finished_batch(
+    db: Session,
+    order: ProductionOrder,
+    receipt,
+    user,
+    *,
+    total_good_qty: Optional[float] = None,
+    unit_cost: Optional[float] = None,
+) -> Optional[ProductionBatch]:
+    """完工入库时生成成品批次，并把本工单消耗的原料批次挂上追溯关系。
+
+    支持分批完工：每个入库批次独立建档，单位成本按累计完工良品分摊。
+    """
     batch_no = str(receipt.batch_no or "").strip()[:60]
     if not batch_no:
         return None
@@ -364,9 +375,11 @@ def register_finished_batch(db: Session, order: ProductionOrder, receipt, user) 
     good_qty = round_qty(receipt.good_qty)
     if good_qty <= 0:
         return None
-    unit_cost = (
-        round(float(order.total_cost or 0) / good_qty, 4) if float(order.total_cost or 0) > 0 else 0
-    )
+    if unit_cost is None:
+        divisor = round_qty(total_good_qty or good_qty) or good_qty
+        unit_cost = (
+            round(float(order.total_cost or 0) / divisor, 4) if float(order.total_cost or 0) > 0 else 0
+        )
     row = ProductionBatch(
         batch_no=batch_no,
         kind="finished",
@@ -551,6 +564,392 @@ def _shipping_of_batch(db: Session, batch: ProductionBatch) -> List[dict]:
             }
         )
     return result
+
+
+def order_chain(db: Session, order: ProductionOrder) -> dict:
+    """生产工单全流程追溯：每个节点保存真实单据关联，缺失节点显式标记。
+
+    链路：销售需求 → 生产需求 → BOM 版本 → 多级物料展开 → 库存检查 → 缺料分析
+    → 采购建议 → 采购订单 → 采购入库 → 生产排产 → 生产备料 → 领料过账 → 生产完工 → 成品入库。
+    """
+    from ...models import (
+        BillOfMaterials,
+        InboundOrder,
+        ProductionFinishedReceipt,
+        ProductionMaterialAllocation,
+        ProductionMaterialLedger,
+        ProductionOrderVersionLock,
+        PurchaseOrder,
+        SalesOrder,
+    )
+    from . import execution as execution_service
+    from . import materials as materials_service
+    from . import mrp as mrp_service
+
+    nodes: dict = {}
+
+    # 1) 销售需求
+    sales_order = None
+    if order.source_type == "sales" and order.source_no:
+        sales_order = db.scalar(
+            select(SalesOrder).where(SalesOrder.order_no == order.source_no)
+        )
+    nodes["sales_demand"] = {
+        "label": "销售需求",
+        "status": "ok" if sales_order else "missing",
+        "data": (
+            {
+                "sales_order_id": sales_order.id,
+                "order_no": sales_order.order_no,
+                "status": sales_order.status,
+                "customer_id": sales_order.customer_id,
+                "customer_name": sales_order.customer.name if sales_order.customer else "",
+                "order_date": sales_order.order_date,
+                "total_amount": money(sales_order.total_amount),
+            }
+            if sales_order
+            else {"source_type": order.source_type, "source_no": order.source_no}
+        ),
+        "note": "" if sales_order else "工单来源不是销售订单或来源单据不存在",
+    }
+
+    # 2) 生产需求（工单本身）
+    nodes["production_demand"] = {
+        "label": "生产需求",
+        "status": "ok",
+        "data": {
+            "production_id": order.id,
+            "order_no": order.order_no,
+            "product_id": order.product_id,
+            "product_name": order.product.name if order.product else "",
+            "quantity": float(order.quantity or 0),
+            "status": order.status,
+            "source_type": order.source_type,
+            "source_no": order.source_no,
+            "ai_reason": order.ai_reason,
+            "created_at": order.created_at,
+        },
+    }
+
+    # 3) BOM 版本快照
+    lock = db.scalar(
+        select(ProductionOrderVersionLock).where(
+            ProductionOrderVersionLock.production_id == order.id
+        )
+    )
+    bom_snapshot = lock.snapshot if lock else None
+    if not bom_snapshot and (order.bom_snapshot or "").strip():
+        import json as _json
+
+        try:
+            bom_snapshot = _json.loads(order.bom_snapshot)
+        except (ValueError, TypeError):
+            bom_snapshot = {"raw": order.bom_snapshot}
+    bom_snapshot = bom_snapshot or {}
+    bom_row = order.bom or (db.get(BillOfMaterials, order.bom_id) if order.bom_id else None)
+    nodes["bom_version"] = {
+        "label": "BOM 版本",
+        "status": "ok" if (order.bom_version or bom_snapshot) else "missing",
+        "data": {
+            "bom_id": order.bom_id,
+            "bom_no": bom_row.bom_no if bom_row else "",
+            "bom_version": order.bom_version,
+            "locked": bool(lock),
+            "locked_at": (
+                getattr(lock, "created_at", None) or getattr(lock, "updated_at", None)
+                if lock
+                else None
+            ),
+            "snapshot": bom_snapshot,
+        },
+        "note": "" if (order.bom_version or bom_snapshot) else "工单未固化 BOM 版本快照",
+    }
+
+    # 4) 多级物料展开（工单用料清单）
+    nodes["bom_explosion"] = {
+        "label": "多级物料展开",
+        "status": "ok" if order.materials else "missing",
+        "data": {
+            "items": [
+                {
+                    "material_id": material.id,
+                    "product_id": material.product_id,
+                    "product_sku": material.product.sku if material.product else "",
+                    "product_name": material.product.name if material.product else "",
+                    "spec": material.product.spec if material.product else "",
+                    "unit": material.product.unit if material.product else "",
+                    "required_qty": round_qty(material.required_qty),
+                    "issued_qty": round_qty(material.issued_qty),
+                    "consumed_qty": round_qty(material.consumed_qty),
+                    "returned_qty": round_qty(material.returned_qty),
+                }
+                for material in order.materials
+            ]
+        },
+    }
+
+    # 5) 库存检查
+    readiness = mrp_service.order_readiness(db, order)
+    nodes["inventory_check"] = {
+        "label": "库存检查",
+        "status": "ok",
+        "data": {
+            "ready": readiness["ready"],
+            "readiness_rate": readiness["readiness_rate"],
+            "items": readiness["items"],
+        },
+    }
+
+    # 6) 缺料分析
+    shortage_row = next(
+        (row for row in mrp_service.shortages(db) if row["order_id"] == order.id), None
+    )
+    shortage_items = shortage_row["shortages"] if shortage_row else []
+    nodes["shortage_analysis"] = {
+        "label": "缺料分析",
+        "status": "ok",
+        "data": {"items": shortage_items, "shortage_count": len(shortage_items)},
+    }
+
+    # 7) 采购建议
+    short_ids = {item["product_id"] for item in shortage_items}
+    suggestions = [
+        row
+        for row in mrp_service.purchase_suggestions(db)
+        if row["product_id"] in short_ids
+    ]
+    nodes["purchase_suggestions"] = {
+        "label": "采购建议",
+        "status": "ok" if suggestions else ("not_needed" if not short_ids else "missing"),
+        "data": [
+            {
+                "product_id": row["product_id"],
+                "product_name": row["product_name"],
+                "shortage": row["shortage"],
+                "suggested_purchase_qty": row["suggested_purchase_qty"],
+                "supplier_id": row["supplier_id"],
+                "supplier_name": row["supplier_name"],
+                "suggested_order_date": row["suggested_order_date"],
+                "expected_arrival_date": row.get("expected_arrival_date"),
+            }
+            for row in suggestions
+        ],
+    }
+
+    # 8) 采购订单 / 9) 采购入库：由实际领用批次的来源关联
+    ledger_rows = db.scalars(
+        select(ProductionMaterialLedger)
+        .where(ProductionMaterialLedger.production_id == order.id)
+        .order_by(ProductionMaterialLedger.id)
+    ).all()
+    batch_nos = sorted({row.batch_no for row in ledger_rows if row.batch_no})
+    batches = (
+        db.scalars(
+            select(ProductionBatch).where(ProductionBatch.batch_no.in_(batch_nos))
+        ).all()
+        if batch_nos
+        else []
+    )
+    material_batches = [batch for batch in batches if batch.kind == "material"]
+    po_ids = sorted({batch.purchase_order_id for batch in material_batches if batch.purchase_order_id})
+    purchase_orders = (
+        db.scalars(select(PurchaseOrder).where(PurchaseOrder.id.in_(po_ids))).all()
+        if po_ids
+        else []
+    )
+    inbound_ids = sorted({batch.inbound_id for batch in material_batches if batch.inbound_id})
+    inbounds = (
+        db.scalars(select(InboundOrder).where(InboundOrder.id.in_(inbound_ids))).all()
+        if inbound_ids
+        else []
+    )
+    nodes["purchase_orders"] = {
+        "label": "采购订单",
+        "status": "ok" if purchase_orders else ("not_needed" if not suggestions else "missing"),
+        "data": [
+            {
+                "purchase_order_id": row.id,
+                "order_no": row.order_no,
+                "status": row.status,
+                "supplier_id": row.supplier_id,
+                "supplier_name": row.supplier.name if row.supplier else "",
+                "order_date": row.order_date,
+                "total_amount": money(row.total_amount),
+            }
+            for row in purchase_orders
+        ],
+        "note": "" if purchase_orders else "尚未产生关联采购订单（可能由现有库存/其他入库满足）",
+    }
+    nodes["purchase_inbound"] = {
+        "label": "采购入库",
+        "status": "ok" if inbounds else ("not_needed" if not purchase_orders else "missing"),
+        "data": [
+            {
+                "inbound_id": row.id,
+                "inbound_no": row.inbound_no,
+                "purchase_order_id": row.purchase_order_id,
+                "status": row.status,
+                "inbound_date": row.inbound_date,
+            }
+            for row in inbounds
+        ],
+    }
+
+    # 10) 生产排产
+    nodes["schedule"] = {
+        "label": "生产排产",
+        "status": "ok" if (order.plan_start and order.plan_end) else "missing",
+        "data": {
+            "line_id": order.line_id,
+            "line_name": order.line.name if order.line else "",
+            "plan_start": order.plan_start,
+            "plan_end": order.plan_end,
+            "frozen": bool(order.frozen),
+            "priority": order.priority,
+        },
+        "note": "" if (order.plan_start and order.plan_end) else "工单尚未排产",
+    }
+
+    # 11) 生产备料
+    allocations = db.scalars(
+        select(ProductionMaterialAllocation)
+        .where(ProductionMaterialAllocation.production_id == order.id)
+        .order_by(ProductionMaterialAllocation.id)
+    ).all()
+    nodes["prep"] = {
+        "label": "生产备料",
+        "status": "ok" if allocations else "not_recorded",
+        "data": [
+            {
+                "allocation_id": row.id,
+                "product_id": row.product_id,
+                "product_name": row.product.name if row.product else "",
+                "warehouse_id": row.warehouse_id,
+                "location_id": row.location_id,
+                "batch_no": row.batch_no,
+                "quantity": round_qty(row.quantity),
+                "status": row.status,
+                "created_by": row.created_by,
+                "created_at": row.created_at,
+            }
+            for row in allocations
+        ],
+    }
+
+    # 12) 领料过账（含替代料/超领/消耗/退料台账）
+    issue_rows = [
+        row for row in ledger_rows if row.event_type in ("issue", "overissue_issue")
+    ]
+    nodes["issue"] = {
+        "label": "领料过账",
+        "status": "ok" if issue_rows else "missing",
+        "data": {
+            "ledger": materials_service.ledger_rows(db, order.id),
+            "issue_count": len(issue_rows),
+            "substitute_count": len(
+                [row for row in issue_rows if row.substitute_for_product_id]
+            ),
+        },
+        "note": "" if issue_rows else "尚无正式领料过账记录",
+    }
+
+    # 13) 生产完工
+    receipts = db.scalars(
+        select(ProductionFinishedReceipt)
+        .where(ProductionFinishedReceipt.production_id == order.id)
+        .order_by(ProductionFinishedReceipt.id)
+    ).all()
+    nodes["completion"] = {
+        "label": "生产完工",
+        "status": "ok" if receipts else "missing",
+        "data": {
+            "reports": execution_service.reports(db, order.id),
+            "receipts": [execution_service.serialize_receipt(row) for row in receipts],
+            "good_qty": round_qty(order.good_qty),
+            "defect_qty": round_qty(order.defect_qty),
+            "rework_qty": round_qty(order.rework_qty),
+            "scrap_qty": round_qty(order.scrap_qty),
+        },
+        "note": "" if receipts else "工单尚未完工入库",
+    }
+
+    # 14) 成品入库（成品批次）
+    finished_batches = [batch for batch in batches if batch.kind == "finished"]
+    if not finished_batches:
+        finished_batches = db.scalars(
+            select(ProductionBatch)
+            .where(ProductionBatch.production_id == order.id)
+            .where(ProductionBatch.kind == "finished")
+            .order_by(ProductionBatch.id)
+        ).all()
+    nodes["finished_inbound"] = {
+        "label": "成品入库",
+        "status": "ok" if finished_batches else "missing",
+        "data": [serialize_batch(batch) for batch in finished_batches],
+        "note": "" if finished_batches else "尚无成品入库批次",
+    }
+
+    # 原材料来源与批次汇总：从工单查看全部原料来源
+    material_sources: dict = {}
+    for batch in material_batches:
+        entry = material_sources.setdefault(
+            batch.product_id,
+            {
+                "product_id": batch.product_id,
+                "product_name": batch.product.name if batch.product else "",
+                "product_sku": batch.product.sku if batch.product else "",
+                "batches": [],
+            },
+        )
+        entry["batches"].append(
+            {
+                "batch_id": batch.id,
+                "batch_no": batch.batch_no,
+                "supplier_id": batch.supplier_id,
+                "supplier_name": batch.supplier.name if batch.supplier else "",
+                "purchase_order_id": batch.purchase_order_id,
+                "inbound_id": batch.inbound_id,
+                "quantity_in": round_qty(batch.quantity_in),
+                "quantity_consumed": round_qty(batch.quantity_consumed),
+                "status": batch.status,
+                "unit_cost": round(float(batch.unit_cost or 0), 4),
+                "data_complete": bool(batch.data_complete),
+            }
+        )
+    ordered_nodes = [
+        {
+            "key": key,
+            **nodes[key],
+        }
+        for key in (
+            "sales_demand",
+            "production_demand",
+            "bom_version",
+            "bom_explosion",
+            "inventory_check",
+            "shortage_analysis",
+            "purchase_suggestions",
+            "purchase_orders",
+            "purchase_inbound",
+            "schedule",
+            "prep",
+            "issue",
+            "completion",
+            "finished_inbound",
+        )
+    ]
+    missing_nodes = [node["key"] for node in ordered_nodes if node["status"] == "missing"]
+    return {
+        "production_id": order.id,
+        "order_no": order.order_no,
+        "status": order.status,
+        "nodes": ordered_nodes,
+        "material_sources": list(material_sources.values()),
+        "finished_batches": [serialize_batch(batch) for batch in finished_batches],
+        "missing_nodes": missing_nodes,
+        "data_complete": not missing_nodes,
+        "note": "每个节点均来自真实业务单据与流水关联；缺失节点已显式标记，不虚构关联",
+    }
 
 
 def forward_trace(db: Session, batch: ProductionBatch) -> dict:

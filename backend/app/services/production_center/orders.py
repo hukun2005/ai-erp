@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from ...models import (
     BillOfMaterials,
+    OutboundItem,
+    OutboundOrder,
     Product,
+    ProductionChangeRequest,
     ProductionOrder,
     ProductionPolicy,
     SalesOrder,
@@ -236,10 +239,11 @@ def _reserved_by_others(db: Session, product_id: int, sales_order_id: int) -> in
 
 
 def _wip_qty(db: Session, product_id: int) -> float:
+    """未完工在制/已计划数量（含已创建草稿工单），用于防止需求重复计算。"""
     total = db.scalar(
         select(func.coalesce(func.sum(ProductionOrder.quantity), 0))
         .where(ProductionOrder.product_id == product_id)
-        .where(ProductionOrder.status.in_(["planned", "released", "in_progress"]))
+        .where(ProductionOrder.status.in_(["draft", "planned", "released", "in_progress"]))
     )
     return round_qty(total or 0)
 
@@ -258,15 +262,18 @@ def analyze_sales_order(db: Session, sales_order: SalesOrder) -> dict:
         ctx = context.get(product.id, {})
         on_hand = int(ctx.get("actual_qty", 0))
         frozen = int(ctx.get("frozen_qty", 0))
+        reserved_all = int(ctx.get("reserved_qty", 0))
         reserved_others = _reserved_by_others(db, product.id, sales_order.id)
         safety = float(policy["safety_stock"] or 0)
         allocatable = max(on_hand - frozen - reserved_others, 0)
         usable = max(allocatable - safety, 0) if item.quantity <= allocatable else allocatable
         deliver_now = min(int(item.quantity), int(usable))
-        need = max(int(item.quantity) - deliver_now, 0)
+        gross_need = max(int(item.quantity) - deliver_now, 0)
+        wip = _wip_qty(db, product.id)
+        # 防重复计算：尚未完工的在制工单数量已覆盖的部分不再重复生成需求
+        need = max(gross_need - wip, 0)
         if policy["strategy"] == "mts" and policy["min_batch"]:
             need = max(need, int(policy["min_batch"])) if need > 0 else 0
-        wip = _wip_qty(db, product.id)
         shortage_stock = max(int(item.quantity) - allocatable, 0)
         items.append(
             {
@@ -276,13 +283,17 @@ def analyze_sales_order(db: Session, sales_order: SalesOrder) -> dict:
                 "quantity": int(item.quantity),
                 "stock_on_hand": on_hand,
                 "frozen_qty": frozen,
+                "reserved_qty": reserved_all,
                 "reserved_by_others": reserved_others,
                 "available_qty": int(ctx.get("available_qty", 0)),
+                "allocatable_qty": allocatable,
                 "pending_in_qty": int(ctx.get("pending_in_qty", 0)),
                 "safety_stock": safety,
                 "deliver_now": deliver_now,
+                "gross_need": gross_need,
                 "need_produce": need,
                 "wip_qty": wip,
+                "already_planned_qty": min(wip, gross_need),
                 "strategy": policy["strategy"],
                 "lead_days": policy["lead_days"],
                 "uses_safety_stock": bool(item.quantity > allocatable - safety and item.quantity > 0),
@@ -316,15 +327,20 @@ def create_from_sales(
     priority: int = 6,
     dry_run: bool = False,
 ) -> dict:
-    """按分析结果创建生产工单；同一销售订单同一产品不重复建未完工工单。"""
+    """按分析结果创建生产工单；同一销售订单同一产品不重复建未完工工单。
+
+    只有已确认（confirmed）的销售订单才允许生成正式生产任务，草稿/待确认订单只能分析不能下达。
+    """
+    if sales_order.status != "confirmed":
+        raise HTTPException(
+            status_code=400,
+            detail="销售订单尚未确认，不能直接生成正式生产任务；请先完成销售订单确认",
+        )
     analysis = analyze_sales_order(db, sales_order)
     created: List[dict] = []
     skipped: List[dict] = []
     for row in analysis["items"]:
         if product_ids and row["product_id"] not in product_ids:
-            continue
-        if row["need_produce"] <= 0:
-            skipped.append({**row, "reason": "库存可覆盖，无需生产"})
             continue
         existing = db.scalar(
             select(ProductionOrder)
@@ -335,6 +351,9 @@ def create_from_sales(
         )
         if existing:
             skipped.append({**row, "reason": f"已存在未完工工单 {existing.order_no}"})
+            continue
+        if row["need_produce"] <= 0:
+            skipped.append({**row, "reason": "库存或在制工单已覆盖，无需重复生产"})
             continue
         if not active_bom(db, row["product_id"]):
             skipped.append({**row, "reason": "缺少启用 BOM，无法生产"})
@@ -372,7 +391,8 @@ def stock_replenishment_suggestions(db: Session) -> List[dict]:
         product = policy.product
         if not product:
             continue
-        on_hand = int(product.stock_qty or 0)
+        # 库存口径统一走库存服务（实际库存），不使用可能滞后的商品缓存字段
+        on_hand = int(stock_context(db, [product.id]).get(product.id, {}).get("actual_qty", 0))
         wip = _wip_qty(db, product.id)
         target = float(policy.target_stock or policy.max_stock or 0)
         reorder = float(policy.reorder_point or policy.safety_stock or 0)
@@ -416,3 +436,185 @@ def demand_forecast_hint(db: Session, product_id: int, days: int = 30) -> dict:
     if not result:
         return {"available": False, "note": "历史销量不足，暂不给出预测"}
     return {"available": True, "forecast": result}
+
+
+def production_demands(db: Session, product_ids: Optional[List[int]] = None) -> dict:
+    """生产需求统一识别：已确认销售订单、授权补货需求、已审核计划调整与在制工单调整。
+
+    每条需求保留原始来源单据；数量均扣除当前可用成品库存与未完工在制数量，
+    避免对已经满足的需求重复生成生产任务。未确认销售订单不进入正式生产需求。
+    """
+    rows: Dict[int, dict] = {}
+    allowed = set(int(pid) for pid in product_ids) if product_ids else None
+
+    def ensure(product: Product) -> dict:
+        entry = rows.setdefault(
+            product.id,
+            {
+                "product_id": product.id,
+                "product_sku": product.sku,
+                "product_name": product.name,
+                "spec": product.spec or "",
+                "unit": product.unit,
+                "gross_required_qty": 0.0,
+                "need_produce_qty": 0.0,
+                "already_covered_qty": 0.0,
+                "sources": [],
+            },
+        )
+        return entry
+
+    # 1) 已确认销售订单：未交付数量 − 成品可分配库存 − 在制工单
+    sales_orders = db.scalars(
+        select(SalesOrder)
+        .options(selectinload(SalesOrder.items).selectinload(SalesOrderItem.product))
+        .where(SalesOrder.status == "confirmed")
+        .order_by(SalesOrder.id)
+    ).all()
+    for sales_order in sales_orders:
+        if not sales_order.items:
+            continue
+        analysis = analyze_sales_order(db, sales_order)
+        for item in analysis["items"]:
+            if allowed and item["product_id"] not in allowed:
+                continue
+            product = db.get(Product, item["product_id"])
+            if not product:
+                continue
+            entry = ensure(product)
+            gross = float(item["gross_need"])
+            need = float(item["need_produce"])
+            covered = max(gross - need, 0.0)
+            entry["gross_required_qty"] = round_qty(entry["gross_required_qty"] + gross)
+            entry["need_produce_qty"] = round_qty(entry["need_produce_qty"] + need)
+            entry["already_covered_qty"] = round_qty(entry["already_covered_qty"] + covered)
+            entry["sources"].append(
+                {
+                    "type": "sales_order",
+                    "order_no": sales_order.order_no,
+                    "sales_order_id": sales_order.id,
+                    "status": sales_order.status,
+                    "quantity": round_qty(gross),
+                    "need_qty": round_qty(need),
+                    "covered_qty": round_qty(covered),
+                    "due_date": sales_order.order_date,
+                    "customer_id": sales_order.customer_id,
+                }
+            )
+
+    # 2) 授权补货需求：仅 MTS / 混合策略且维护了目标库存与补货点的产品
+    for suggestion in stock_replenishment_suggestions(db):
+        if allowed and suggestion["product_id"] not in allowed:
+            continue
+        product = db.get(Product, suggestion["product_id"])
+        if not product:
+            continue
+        entry = ensure(product)
+        qty = float(suggestion["suggest_qty"])
+        entry["gross_required_qty"] = round_qty(entry["gross_required_qty"] + qty)
+        entry["need_produce_qty"] = round_qty(entry["need_produce_qty"] + qty)
+        entry["sources"].append(
+            {
+                "type": "replenishment",
+                "order_no": "",
+                "quantity": round_qty(qty),
+                "need_qty": round_qty(qty),
+                "covered_qty": 0.0,
+                "due_date": datetime.now() + timedelta(days=int(suggestion.get("lead_days") or 0)),
+                "note": suggestion["reason"],
+                "strategy": suggestion["strategy"],
+            }
+        )
+
+    # 3) 已审核生产计划调整（生产变更审批通过后的 plan_adjust）
+    plan_requests = db.scalars(
+        select(ProductionChangeRequest)
+        .where(ProductionChangeRequest.change_type == "plan_adjust")
+        .where(ProductionChangeRequest.status == "approved")
+        .order_by(ProductionChangeRequest.id)
+    ).all()
+    for request in plan_requests:
+        payload = request.payload or {}
+        product_id = int(payload.get("product_id") or 0)
+        if not product_id and request.production_id:
+            order = db.get(ProductionOrder, request.production_id)
+            product_id = order.product_id if order else 0
+        product = db.get(Product, product_id) if product_id else None
+        if not product or (allowed and product.id not in allowed):
+            continue
+        qty = float(payload.get("quantity") or payload.get("additional_qty") or 0)
+        if qty <= 0:
+            continue
+        entry = ensure(product)
+        entry["gross_required_qty"] = round_qty(entry["gross_required_qty"] + qty)
+        entry["need_produce_qty"] = round_qty(entry["need_produce_qty"] + qty)
+        entry["sources"].append(
+            {
+                "type": "approved_plan",
+                "order_no": request.request_no,
+                "production_id": request.production_id,
+                "quantity": round_qty(qty),
+                "need_qty": round_qty(qty),
+                "covered_qty": 0.0,
+                "due_date": request.decided_at,
+                "note": request.reason,
+            }
+        )
+
+    # 4) 已有生产工单的调整需求：实际投产已超出计划数量的部分需要补充计划
+    active = db.scalars(
+        select(ProductionOrder)
+        .options(selectinload(ProductionOrder.product))
+        .where(ProductionOrder.status.in_(["planned", "released", "in_progress"]))
+        .where(ProductionOrder.reported_qty > ProductionOrder.quantity)
+        .order_by(ProductionOrder.id)
+    ).all()
+    for order in active:
+        product = order.product
+        if not product or (allowed and product.id not in allowed):
+            continue
+        extra = round_qty(float(order.reported_qty or 0) - float(order.quantity or 0))
+        if extra <= 0:
+            continue
+        entry = ensure(product)
+        entry["gross_required_qty"] = round_qty(entry["gross_required_qty"] + extra)
+        entry["need_produce_qty"] = round_qty(entry["need_produce_qty"] + extra)
+        entry["sources"].append(
+            {
+                "type": "work_order_adjust",
+                "order_no": order.order_no,
+                "production_id": order.id,
+                "quantity": extra,
+                "need_qty": extra,
+                "covered_qty": 0.0,
+                "due_date": order.plan_end,
+                "note": "实际投产数量已超过工单计划数量，需确认是否追加计划或调整工单",
+            }
+        )
+
+    # 成品库存与在制汇总统一来自库存服务口径，不在前端另行计算
+    context = stock_context(db, list(rows))
+    items: List[dict] = []
+    for product_id, entry in rows.items():
+        ctx = context.get(product_id, {})
+        entry["stock_on_hand"] = ctx.get("actual_qty", 0)
+        entry["reserved_qty"] = ctx.get("reserved_qty", 0)
+        entry["frozen_qty"] = ctx.get("frozen_qty", 0)
+        entry["available_qty"] = ctx.get("available_qty", 0)
+        entry["pending_in_qty"] = ctx.get("pending_in_qty", 0)
+        entry["wip_qty"] = _wip_qty(db, product_id)
+        entry["has_bom"] = bool(active_bom(db, product_id))
+        items.append(entry)
+    items.sort(key=lambda row: (-row["need_produce_qty"], row["product_name"]))
+    return {
+        "items": items,
+        "summary": {
+            "product_count": len(items),
+            "need_produce_total": round_qty(sum(row["need_produce_qty"] for row in items)),
+            "sales_order_count": len(sales_orders),
+        },
+        "note": (
+            "仅已确认销售订单、授权补货策略、已审核计划调整与超产工单调整进入需求；"
+            "数量已扣除当前成品可用库存与未完工在制工单，避免重复计算"
+        ),
+    }

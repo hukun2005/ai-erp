@@ -51,6 +51,43 @@ def _horizon_maintenance(db: Session, line_id: int) -> List[ProductionLineMainte
     )
 
 
+def _work_calendar(db: Session) -> Dict[str, dict]:
+    """工作日历：日期 -> 是否工作日与班次代码；未维护的日期按默认工作日处理。"""
+    from ...models import ProductionWorkCalendar
+
+    rows = db.scalars(select(ProductionWorkCalendar)).all()
+    return {
+        row.calendar_date: {
+            "is_workday": bool(row.is_workday),
+            "shift_codes": list(row.shift_codes or []),
+            "note": row.note or "",
+        }
+        for row in rows
+    }
+
+
+def _shift_windows(db: Session, line: ProductionLine) -> List[tuple]:
+    """产线可用班次窗口（小时区间）；未配置班次返回空列表，沿用产线每日工时窗口。"""
+    from ...models import ProductionShift
+
+    rows = db.scalars(
+        select(ProductionShift)
+        .where(ProductionShift.enabled == True)  # noqa: E712
+        .order_by(ProductionShift.start_hour, ProductionShift.id)
+    ).all()
+    windows: List[tuple] = []
+    for row in rows:
+        if row.line_id not in (None, line.id):
+            continue
+        start_h, end_h = int(row.start_hour or 0), int(row.end_hour or 0)
+        if end_h > start_h:
+            windows.append((start_h, end_h))
+        elif end_h < start_h:
+            windows.append((start_h, 24))
+            windows.append((0, end_h))
+    return windows
+
+
 def _place(
     line: ProductionLine,
     cursor: datetime,
@@ -58,32 +95,58 @@ def _place(
     shift_hours: float,
     maintenance: List[ProductionLineMaintenance],
     start_hour: int = 8,
+    *,
+    calendar: Optional[Dict[str, dict]] = None,
+    shift_windows: Optional[List[tuple]] = None,
 ) -> tuple:
-    """在产线每日可用工时窗口内找最早空档；维护/停机时间必须跳过。"""
+    """在产线每日可用工时窗口内找最早空档；维护/停机/非工作日必须跳过。
+
+    配置了班次时按班次时间窗口排入；配置了工作日历时跳过休息日/节假日。
+    """
     start = max(cursor, datetime.now())
     capacity = capacity_minutes_per_day(line, shift_hours)
     if capacity <= 0 or duration_minutes <= 0:
         raise HTTPException(status_code=400, detail=f"生产线「{line.name}」未配置可用产能")
     hour = int(start_hour)
-    for _ in range(120):
+    for _ in range(240):
         day = day_start(start, hour)
         if start < day:
             start = day
-        window_end = day + timedelta(minutes=capacity)
-        if start >= window_end:
+        date_key = day.strftime("%Y-%m-%d")
+        cal = (calendar or {}).get(date_key)
+        if cal is not None and not cal.get("is_workday", True):
             start = next_day(day, hour)
             continue
-        end = start + timedelta(minutes=duration_minutes)
-        conflict = next(
-            (block for block in maintenance if block.start_at < end and block.end_at > start),
-            None,
-        )
-        if conflict:
-            start = max(conflict.end_at, start + timedelta(minutes=1))
-            continue
-        if end <= window_end:
-            return start, end
-        start = next_day(day, hour)
+        windows: List[tuple] = []
+        if shift_windows:
+            for sh, eh in shift_windows:
+                w_start = day.replace(hour=int(sh), minute=0, second=0, microsecond=0)
+                if int(eh) >= 24:
+                    w_end = next_day(day, 0)
+                else:
+                    w_end = day.replace(hour=int(eh), minute=0, second=0, microsecond=0)
+                if w_end > w_start:
+                    windows.append((w_start, w_end))
+        if not windows:
+            windows = [(day, day + timedelta(minutes=capacity))]
+        advanced = False
+        for w_start, w_end in windows:
+            if start >= w_end:
+                continue
+            candidate = max(start, w_start)
+            end = candidate + timedelta(minutes=duration_minutes)
+            conflict = next(
+                (block for block in maintenance if block.start_at < end and block.end_at > candidate),
+                None,
+            )
+            if conflict:
+                start = max(conflict.end_at, candidate + timedelta(minutes=1))
+                advanced = True
+                break
+            if end <= w_end:
+                return candidate, end
+        if not advanced:
+            start = next_day(day, hour)
     return start, start + timedelta(minutes=duration_minutes)
 
 
@@ -201,6 +264,8 @@ def schedule(
     assignments: List[dict] = []
     skipped: List[dict] = []
     maintenance_cache: Dict[int, List[ProductionLineMaintenance]] = {}
+    calendar = _work_calendar(db)
+    shift_cache: Dict[int, List[tuple]] = {}
     for order in orders:
         if _is_protected(order, settings.freeze_days, now):
             skipped.append({"order_no": order.order_no, "reason": "计划冻结或已开工，保持不动"})
@@ -223,6 +288,8 @@ def schedule(
             continue
         if line.id not in maintenance_cache:
             maintenance_cache[line.id] = _horizon_maintenance(db, line.id)
+        if line.id not in shift_cache:
+            shift_cache[line.id] = _shift_windows(db, line)
         cursor = max(cursors.get(line.id, now), now)
         start, end = _place(
             line,
@@ -231,6 +298,8 @@ def schedule(
             settings.shift_hours,
             maintenance_cache[line.id],
             settings.shift_start_hour,
+            calendar=calendar,
+            shift_windows=shift_cache[line.id],
         )
         cursors[line.id] = end
         assignments.append(
@@ -541,6 +610,8 @@ def _simulate_insert(
             settings.shift_hours,
             _horizon_maintenance(db, line.id),
             settings.shift_start_hour,
+            calendar=_work_calendar(db),
+            shift_windows=_shift_windows(db, line),
         )
         delayed = [
             {
@@ -872,6 +943,509 @@ def decide_change_request(
         )
     db.commit()
     return {"id": row.id, "status": row.status, "request_no": row.request_no}
+
+
+def _route_duration(db: Session, order: ProductionOrder) -> dict:
+    """按已批准/生效工艺路线与工序依赖计算生产周期；缺工时/产能时标记不完整。"""
+    from ...models import ProductionRouteVersion
+
+    route = db.scalar(
+        select(ProductionRouteVersion)
+        .where(ProductionRouteVersion.product_id == order.product_id)
+        .where(ProductionRouteVersion.status.in_(["approved", "effective"]))
+        .order_by(ProductionRouteVersion.id.desc())
+    )
+    if not route or not route.steps:
+        return {"has_route": False, "version_no": "", "duration_minutes": 0.0, "steps": [], "complete": False}
+    steps = [step for step in route.steps if isinstance(step, dict)]
+    qty = float(order.quantity or 0)
+    computed: Dict[int, float] = {}
+    ends: Dict[int, float] = {}
+    incomplete = False
+    ordered = sorted(steps, key=lambda s: int(s.get("seq") or 0))
+    for step in ordered:
+        seq = int(step.get("seq") or 0)
+        minutes = 0.0
+        std_hours = float(step.get("std_hours") or 0)
+        std_capacity = float(step.get("std_capacity") or 0)
+        if std_hours > 0:
+            minutes = std_hours * qty * 60
+        elif std_capacity > 0:
+            minutes = qty / std_capacity * 60
+        else:
+            incomplete = True
+        minutes += float(step.get("changeover_minutes") or 0)
+        depends = step.get("depends_on") or []
+        if isinstance(depends, (int, str)):
+            depends = [depends]
+        dep_ends = [ends.get(int(dep)) for dep in depends if str(dep).isdigit() or isinstance(dep, int)]
+        start_offset = max([value for value in dep_ends if value is not None], default=0.0)
+        computed[seq] = round(minutes, 2)
+        ends[seq] = round(start_offset + minutes, 2)
+    total = max(ends.values(), default=0.0)
+    return {
+        "has_route": True,
+        "version_no": route.version_no,
+        "duration_minutes": round(total, 2),
+        "complete": not incomplete,
+        "steps": [
+            {
+                "seq": int(step.get("seq") or 0),
+                "name": step.get("name") or "",
+                "equipment_id": step.get("equipment_id"),
+                "depends_on": step.get("depends_on") or [],
+                "duration_minutes": computed.get(int(step.get("seq") or 0), 0.0),
+                "end_minutes": ends.get(int(step.get("seq") or 0), 0.0),
+            }
+            for step in ordered
+        ],
+    }
+
+
+def _material_readiness_for_order(db: Session, order: ProductionOrder) -> dict:
+    """工单物料齐套日期测算：按缺料物料的历史到货提前期/档案提前期推算。
+
+    没有任何可靠提前期时返回 ready_date=None 并标记数据不足，不虚构精确齐套日期。
+    """
+    from ...models import Product
+    from . import mrp as mrp_module
+
+    readiness = order_readiness(db, order)
+    if readiness["ready"]:
+        return {
+            "ready": True,
+            "ready_date": datetime.now(),
+            "estimated": False,
+            "arrivals": [],
+            "shortages": [],
+            "unknown_materials": [],
+            "data_note": "物料齐套",
+        }
+    arrivals: List[dict] = []
+    unknown: List[str] = []
+    for item in readiness["shortages"]:
+        product = db.get(Product, item["product_id"])
+        lead = mrp_module._historical_lead_days(db, item["product_id"])
+        basis = "historical_arrival"
+        if lead is None and product and int(product.lead_time_days or 0) > 0:
+            lead = float(product.lead_time_days)
+            basis = "product_lead_time"
+        if lead is None:
+            unknown.append(item["product_name"])
+            arrivals.append(
+                {
+                    "product_id": item["product_id"],
+                    "product_name": item["product_name"],
+                    "shortage_qty": item["shortage"],
+                    "lead_days": None,
+                    "expected_arrival": None,
+                    "basis": "数据不足（无历史到货且未维护采购提前期）",
+                }
+            )
+        else:
+            arrivals.append(
+                {
+                    "product_id": item["product_id"],
+                    "product_name": item["product_name"],
+                    "shortage_qty": item["shortage"],
+                    "lead_days": lead,
+                    "expected_arrival": datetime.now() + timedelta(days=lead),
+                    "basis": "历史实际到货平均" if basis == "historical_arrival" else "商品档案采购提前期",
+                }
+            )
+    known = [row["expected_arrival"] for row in arrivals if row.get("expected_arrival")]
+    ready_date = max(known) if known and not unknown else None
+    return {
+        "ready": False,
+        "ready_date": ready_date,
+        "estimated": True,
+        "arrivals": arrivals,
+        "shortages": readiness["shortages"],
+        "unknown_materials": unknown,
+        "data_note": (
+            "缺少物料采购提前期，无法确定齐套日期"
+            if unknown
+            else "齐套日期按采购提前期估算，需采购确认到货日期"
+        ),
+    }
+
+
+def plan_suggestions(
+    db: Session, order_ids: Optional[List[int]] = None
+) -> dict:
+    """生产日期自动规划：综合产能、班次、日历、现有任务、物料齐套与交期给出建议。
+
+    数据不足时明确标记 data_status=insufficient / is_estimate=True，不输出虚假精确日期。
+    """
+    from . import knowledge
+    from .lines import utilization as line_utilization
+
+    settings = get_settings(db)
+    now = datetime.now()
+    calendar = _work_calendar(db)
+    stmt = (
+        select(ProductionOrder)
+        .options(selectinload(ProductionOrder.product))
+        .where(ProductionOrder.status.in_(["draft", "planned", "released", "in_progress"]))
+        .order_by(ProductionOrder.priority.desc(), ProductionOrder.plan_start, ProductionOrder.id)
+    )
+    if order_ids:
+        stmt = stmt.where(ProductionOrder.id.in_(order_ids))
+    orders = db.scalars(stmt).all()
+    items: List[dict] = []
+    for order in orders:
+        line, capability = _pick_capability(db, order, order.line_id)
+        material = _material_readiness_for_order(db, order)
+        base = {
+            "order_id": order.id,
+            "order_no": order.order_no,
+            "product_id": order.product_id,
+            "product_name": order.product.name if order.product else "",
+            "quantity": float(order.quantity or 0),
+            "priority": int(order.priority or 5),
+            "status": order.status,
+            "material_readiness": material,
+        }
+        if not line:
+            items.append(
+                {
+                    **base,
+                    "line_id": None,
+                    "line_name": "",
+                    "suggested_start": None,
+                    "suggested_end": None,
+                    "duration_minutes": None,
+                    "cycle_days": None,
+                    "data_status": "insufficient",
+                    "is_estimate": True,
+                    "data_notes": ["产品没有适配的可用生产线，无法规划生产日期"],
+                    "delivery_risk": "unknown",
+                    "conflicts": [],
+                    "capacity_utilization": None,
+                    "adjust_suggestions": ["请先维护产品与生产线的产能适配关系"],
+                }
+            )
+            continue
+        learned = knowledge.effective_speed(
+            db,
+            order.product_id,
+            line,
+            capability,
+            bom_version=order.bom_version or "",
+        )
+        speed = float(learned.get("speed_per_hour") or 0)
+        source_type = learned.get("source_type") or "unknown"
+        if speed <= 0:
+            items.append(
+                {
+                    **base,
+                    "line_id": line.id,
+                    "line_name": line.name,
+                    "suggested_start": None,
+                    "suggested_end": None,
+                    "duration_minutes": None,
+                    "cycle_days": None,
+                    "data_status": "insufficient",
+                    "is_estimate": True,
+                    "data_notes": ["产线未配置标准产能且无学习样本，无法计算生产日期"],
+                    "delivery_risk": "unknown",
+                    "conflicts": [],
+                    "capacity_utilization": None,
+                    "adjust_suggestions": ["请维护产线标准产能参数或完成试生产样本采集"],
+                }
+            )
+            continue
+        duration = round(
+            changeover_minutes(line, capability) + float(order.quantity or 0) / speed * 60, 2
+        )
+        is_estimate = source_type != "real"
+        notes: List[str] = []
+        route = _route_duration(db, order)
+        if route["has_route"] and route["duration_minutes"] > 0:
+            duration = route["duration_minutes"]
+            notes.append(
+                f"按工艺路线 {route['version_no']} 工序依赖计算，共 {len(route['steps'])} 道工序"
+            )
+            if not route["complete"]:
+                is_estimate = True
+                notes.append("部分工序缺少标准工时/产能，周期按已配置工序估算")
+        elif route["has_route"]:
+            is_estimate = True
+            notes.append("工艺路线工序缺少标准工时/产能，周期按产线标准产能估算")
+        if is_estimate:
+            notes.append(
+                f"产能来自{learned.get('source_label') or '标准配置'}（非真实学习样本），日期为估算"
+            )
+        if not calendar:
+            notes.append("未维护工作日历，按产线默认班次估算")
+        if not material["ready"]:
+            notes.append(material["data_note"])
+        earliest = max(now, material["ready_date"]) if material.get("ready_date") else now
+        shift_windows = _shift_windows(db, line)
+        start, end = _place(
+            line,
+            earliest,
+            duration,
+            settings.shift_hours,
+            _horizon_maintenance(db, line.id),
+            settings.shift_start_hour,
+            calendar=calendar,
+            shift_windows=shift_windows,
+        )
+        due_date = None
+        if order.source_type == "sales" and order.source_no:
+            from ...models import SalesOrder
+
+            sales_order = db.scalar(
+                select(SalesOrder).where(SalesOrder.order_no == order.source_no)
+            )
+            if sales_order:
+                due_date = sales_order.order_date
+        risk = "unknown"
+        if due_date:
+            if end > due_date:
+                risk = "high"
+            elif end > due_date - timedelta(days=1):
+                risk = "medium"
+            else:
+                risk = "low"
+        conflicts = schedule_conflicts(db, line.id, start, end, exclude_wo_id=order.id)
+        util = line_utilization(db, line, 7)
+        adjust: List[str] = []
+        if (
+            not material["ready"]
+            and material.get("ready_date")
+            and due_date
+            and material["ready_date"] > due_date
+        ):
+            adjust.append("物料齐套日期晚于交付日期，建议加急采购或与客户协商交期")
+        if material.get("unknown_materials"):
+            adjust.append(
+                "缺少物料提前期数据（" + "、".join(material["unknown_materials"]) + "），请采购确认到货日期"
+            )
+        if conflicts:
+            adjust.append(f"产线与 {len(conflicts)} 个现有任务/维护窗口冲突，建议调整产线或顺序")
+        if risk == "high":
+            adjust.append("按当前产能预计无法满足交期，建议加班、增开班次或外协")
+        if is_estimate:
+            adjust.append("补充真实生产样本或标准产能参数以提升日期准确度")
+        items.append(
+            {
+                **base,
+                "line_id": line.id,
+                "line_name": line.name,
+                "suggested_start": start,
+                "suggested_end": end,
+                "duration_minutes": duration,
+                "cycle_days": round(duration / max(settings.shift_hours * 60, 1), 2),
+                "capacity_source": source_type,
+                "capacity_label": learned.get("source_label") or "",
+                "capacity_confidence": learned.get("confidence"),
+                "route_version": route["version_no"],
+                "route_steps": route["steps"],
+                "route_complete": route["complete"],
+                "due_date": due_date,
+                "delivery_risk": risk,
+                "conflicts": conflicts,
+                "capacity_utilization": {
+                    "line_id": line.id,
+                    "line_name": line.name,
+                    "days": util["days"],
+                    "scheduled_minutes": util["scheduled_minutes"],
+                    "capacity_minutes": util["capacity_minutes"],
+                    "rate": util["rate"],
+                },
+                "data_status": "estimated" if is_estimate or not material["ready"] else "ok",
+                "is_estimate": is_estimate or not material["ready"],
+                "data_notes": notes,
+                "adjust_suggestions": adjust,
+            }
+        )
+    return {
+        "items": items,
+        "summary": {
+            "order_count": len(items),
+            "insufficient_count": len([row for row in items if row["data_status"] == "insufficient"]),
+            "estimated_count": len([row for row in items if row["is_estimate"]]),
+            "high_risk_count": len([row for row in items if row["delivery_risk"] == "high"]),
+            "conflict_count": len([row for row in items if row["conflicts"]]),
+        },
+        "note": (
+            "建议日期基于现有产能、班次、工作日历、在排任务与物料齐套测算；"
+            "标注为估算/数据不足的项不得当作确定承诺；正式排产变更需授权人员确认后生效"
+        ),
+    }
+
+
+def plan_schemes(db: Session, order_ids: Optional[List[int]] = None) -> dict:
+    """排产方案对比：当前计划 vs 自动排程 vs 物料齐套优先（全部只读推演，不写库）。"""
+    stmt = (
+        select(ProductionOrder)
+        .options(selectinload(ProductionOrder.product))
+        .where(ProductionOrder.status.in_(["draft", "planned", "released", "in_progress"]))
+        .order_by(ProductionOrder.priority.desc(), ProductionOrder.id)
+    )
+    if order_ids:
+        stmt = stmt.where(ProductionOrder.id.in_(order_ids))
+    orders = db.scalars(stmt).all()
+
+    def _current_assignments() -> List[dict]:
+        rows = []
+        for order in orders:
+            if not order.plan_start or not order.plan_end:
+                continue
+            rows.append(
+                {
+                    "order_id": order.id,
+                    "order_no": order.order_no,
+                    "product_name": order.product.name if order.product else "",
+                    "quantity": float(order.quantity or 0),
+                    "line_id": order.line_id,
+                    "line_name": order.line.name if order.line else "",
+                    "plan_start": order.plan_start,
+                    "plan_end": order.plan_end,
+                    "duration_minutes": round(
+                        (order.plan_end - order.plan_start).total_seconds() / 60, 2
+                    ),
+                }
+            )
+        return rows
+
+    current_rows = _current_assignments()
+    auto = schedule(db, user=None, dry_run=True, include_draft=True)
+    auto_rows = [
+        {
+            "order_id": row["order_id"],
+            "order_no": row["order_no"],
+            "product_name": row["product_name"],
+            "quantity": row["quantity"],
+            "line_id": row["line_id"],
+            "line_name": row["line_name"],
+            "plan_start": row["plan_start"],
+            "plan_end": row["plan_end"],
+            "duration_minutes": row["duration_minutes"],
+        }
+        for row in auto["assignments"]
+    ]
+    material_plan = plan_suggestions(db, order_ids)
+    material_rows = [
+        {
+            "order_id": row["order_id"],
+            "order_no": row["order_no"],
+            "product_name": row["product_name"],
+            "quantity": row["quantity"],
+            "line_id": row["line_id"],
+            "line_name": row["line_name"],
+            "plan_start": row["suggested_start"],
+            "plan_end": row["suggested_end"],
+            "duration_minutes": row["duration_minutes"],
+            "data_status": row["data_status"],
+            "delivery_risk": row["delivery_risk"],
+        }
+        for row in material_plan["items"]
+        if row["suggested_start"] and row["suggested_end"]
+    ]
+    return {
+        "schemes": [
+            {
+                "key": "current",
+                "name": "当前已排计划",
+                "description": "数据库现有工单排程日期",
+                "assignments": current_rows,
+                "summary": _summary(current_rows),
+                "skipped": [],
+            },
+            {
+                "key": "auto",
+                "name": "自动排程（优先级+冻结保护）",
+                "description": "未开工且未冻结工单按优先级占用最早可用产能",
+                "assignments": auto_rows,
+                "summary": _summary(auto_rows),
+                "skipped": auto["skipped"],
+            },
+            {
+                "key": "material_first",
+                "name": "物料齐套优先",
+                "description": "开工日期不早于物料预计齐套日期，并标注估算/数据不足项",
+                "assignments": material_rows,
+                "summary": _summary(material_rows),
+                "skipped": [
+                    {
+                        "order_no": row["order_no"],
+                        "reason": "；".join(row["data_notes"]) or "数据不足",
+                    }
+                    for row in material_plan["items"]
+                    if not row["suggested_start"]
+                ],
+                "estimated_count": material_plan["summary"]["estimated_count"],
+            },
+        ],
+        "note": "所有方案均为只读推演；确认采用需通过授权接口写入正式计划并留存版本",
+    }
+
+
+def apply_plan_suggestions(db: Session, payload: dict, user) -> dict:
+    """授权确认应用排产建议：写入工单计划日期、保存计划版本并记录决策日志。"""
+    order_ids = payload.get("order_ids")
+    ids = [int(pid) for pid in order_ids] if order_ids else None
+    suggestions = plan_suggestions(db, ids)
+    applied: List[dict] = []
+    skipped: List[dict] = []
+    for row in suggestions["items"]:
+        if not row.get("suggested_start") or not row.get("suggested_end"):
+            skipped.append({"order_no": row["order_no"], "reason": "数据不足，无法应用"})
+            continue
+        order = db.get(ProductionOrder, row["order_id"])
+        if not order:
+            skipped.append({"order_no": row["order_no"], "reason": "工单不存在"})
+            continue
+        if order.status in ("in_progress", "completed", "cancelled") or order.frozen:
+            skipped.append({"order_no": row["order_no"], "reason": "已开工/冻结/结束，保持不动"})
+            continue
+        order.line_id = row["line_id"] or order.line_id
+        order.plan_start = row["suggested_start"]
+        order.plan_end = row["suggested_end"]
+        if order.status == "draft":
+            order.status = "planned"
+        order.ai_reason = str(payload.get("reason") or "按排产建议确认调整计划")[:300]
+        applied.append(
+            {
+                "order_id": order.id,
+                "order_no": order.order_no,
+                "product_id": order.product_id,
+                "product_name": order.product.name if order.product else "",
+                "quantity": float(order.quantity or 0),
+                "line_id": order.line_id,
+                "line_name": row["line_name"],
+                "plan_start": order.plan_start,
+                "plan_end": order.plan_end,
+                "duration_minutes": row["duration_minutes"],
+                "priority": int(order.priority or 5),
+            }
+        )
+    if not applied:
+        raise HTTPException(status_code=400, detail="没有可应用的排产建议（均数据不足或受保护）")
+    version = _next_version(db)
+    _save_version(db, version, "suggestion", str(payload.get("reason") or "确认排产建议"), applied, user)
+    _log_decision(
+        db,
+        "apply_suggestion",
+        None,
+        {"version": version, "applied": len(applied), "skipped": len(skipped)},
+        "medium",
+        True,
+        False,
+        str(payload.get("reason") or "授权人员确认排产建议"),
+        user,
+    )
+    db.commit()
+    return {
+        "version": version,
+        "applied": applied,
+        "skipped": skipped,
+        "summary": _summary(applied),
+        "note": "正式排产变更已由授权人员确认并保存计划版本",
+    }
 
 
 def line_fault(db: Session, line_id: int, payload: dict, user) -> dict:

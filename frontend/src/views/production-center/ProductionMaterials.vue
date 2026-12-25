@@ -7,16 +7,25 @@ const props = defineProps({ mode: { type: String, default: 'mrp' } })
 
 const loading = ref(false)
 const shortages = ref([])
+const shortageMaterials = ref([])
+const demands = ref([])
 const suggestions = ref([])
 const suppliers = ref([])
 const replenishment = ref([])
 const board = ref({ items: [], shortage_orders: [] })
 const prep = ref([])
+const prepMaterial = ref([])
 const allocations = ref([])
 const overissues = ref([])
 const damages = ref([])
 const returns = ref([])
 const orders = ref([])
+const drilldownVisible = ref(false)
+const drilldown = ref(null)
+const selectedSuggestionIds = ref([])
+const selectedSuggestions = computed(() =>
+  suggestions.value.filter((row) => selectedSuggestionIds.value.includes(row.product_id))
+)
 
 const overissueVisible = ref(false)
 const overissueForm = reactive({
@@ -81,24 +90,31 @@ async function loadMode() {
   loading.value = true
   try {
     if (props.mode === 'mrp') {
-      const [shortageData, suggestionData, supplierData, replenishData] = await Promise.all([
-        productionCenterApi.shortages(),
-        productionCenterApi.purchaseSuggestions(),
-        productionCenterApi.supplierPerformance(),
-        productionCenterApi.replenishment(),
-      ])
+      const [shortageData, analysisData, demandData, suggestionData, supplierData, replenishData] =
+        await Promise.all([
+          productionCenterApi.shortages(),
+          productionCenterApi.shortageAnalysis(),
+          productionCenterApi.productionDemands(),
+          productionCenterApi.purchaseSuggestions(),
+          productionCenterApi.supplierPerformance(),
+          productionCenterApi.replenishment(),
+        ])
       shortages.value = shortageData.items
+      shortageMaterials.value = analysisData.items
+      demands.value = demandData.items
       suggestions.value = suggestionData.items
       suppliers.value = supplierData.items
       replenishment.value = replenishData.items
     } else if (props.mode === 'prep') {
-      const [boardData, prepData, allocationData] = await Promise.all([
+      const [boardData, prepData, materialData, allocationData] = await Promise.all([
         productionCenterApi.allocationBoard(),
         productionCenterApi.prepTasks(),
+        productionCenterApi.prepByMaterial(),
         productionCenterApi.allocations({}),
       ])
       board.value = boardData
       prep.value = prepData.items
+      prepMaterial.value = materialData.items
       allocations.value = allocationData
     } else if (props.mode === 'overissue') {
       overissues.value = await productionCenterApi.overissues({})
@@ -124,6 +140,74 @@ async function loadMaterials(orderId) {
   }
   const data = await productionCenterApi.order(orderId)
   orderMaterials.value = data.materials || []
+}
+
+async function openDrilldown(row) {
+  drilldown.value = await productionCenterApi.shortageDrilldown(row.product_id)
+  drilldownVisible.value = true
+}
+
+async function generatePurchaseDrafts() {
+  if (!selectedSuggestions.value.length) {
+    ElMessage.warning('请先勾选要生成采购草稿的建议')
+    return
+  }
+  await ElMessageBox.confirm(
+    `将为 ${selectedSuggestions.value.length} 项采购建议按供应商生成采购订单草稿（不自动提交审批）`,
+    '生成采购草稿',
+    { type: 'warning' }
+  )
+  const data = await productionCenterApi.createPurchaseDrafts({
+    items: selectedSuggestions.value.map((row) => ({
+      product_id: row.product_id,
+      quantity: row.suggested_purchase_qty,
+      supplier_id: row.supplier_id,
+      unit_price: row.last_price,
+    })),
+  })
+  ElMessage.success(
+    `已生成 ${data.created.length} 张采购草稿` +
+      (data.skipped.length ? `，跳过 ${data.skipped.length} 项` : '')
+  )
+  selectedSuggestionIds.value = []
+  await loadMode()
+}
+
+async function prepareItem(order, item, quantity) {
+  const data = await productionCenterApi.batchPrep({
+    items: [
+      {
+        production_id: order.production_id,
+        product_id: item.product_id,
+        quantity: quantity ?? item.pending_qty,
+      },
+    ],
+  })
+  const row = data.prepared[0]
+  ElMessage.success(
+    row?.partial ? `已部分备料 ${row.prepared_qty}，缺料 ${row.shortage_qty}` : `已备料 ${row?.prepared_qty ?? 0}`
+  )
+  await loadMode()
+}
+
+async function prepareOrder(order) {
+  const items = order.items
+    .filter((item) => item.pending_qty > 0)
+    .map((item) => ({
+      production_id: order.production_id,
+      product_id: item.product_id,
+      quantity: item.pending_qty,
+    }))
+  if (!items.length) {
+    ElMessage.info('该工单无需备料')
+    return
+  }
+  const data = await productionCenterApi.batchPrep({ items })
+  ElMessage.success(
+    `批量备料完成：成功 ${data.summary.prepared_count} 项` +
+      (data.summary.failed_count ? `，失败 ${data.summary.failed_count} 项` : '')
+  )
+  await loadMode()
 }
 
 async function allocate(row) {
@@ -281,6 +365,54 @@ onMounted(async () => {
 
     <template v-if="mode === 'mrp'">
       <el-card shadow="never" class="section">
+        <template #header>生产需求自动识别（销售订单/补货/计划调整/工单调整，已扣除库存与在制）</template>
+        <el-table :data="demands" size="small" empty-text="暂无生产需求">
+          <el-table-column prop="product_sku" label="编码" width="110" />
+          <el-table-column prop="product_name" label="成品" min-width="150" />
+          <el-table-column prop="gross_required_qty" label="毛需求" width="90" />
+          <el-table-column prop="stock_on_hand" label="成品库存" width="90" />
+          <el-table-column prop="reserved_qty" label="已预留" width="80" />
+          <el-table-column prop="available_qty" label="可用" width="80" />
+          <el-table-column prop="wip_qty" label="在制" width="80" />
+          <el-table-column prop="need_produce_qty" label="尚需生产" width="100" />
+          <el-table-column label="需求来源" min-width="220">
+            <template #default="{ row }">
+              <span v-for="(src, idx) in row.sources" :key="idx" class="shortage-item">
+                {{ src.type }} {{ src.order_no || '' }} × {{ src.quantity }}
+              </span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+
+      <el-card shadow="never" class="section">
+        <template #header>缺料分析（按物料汇总，点击下钻 BOM / 库存 / 采购）</template>
+        <el-table :data="shortageMaterials" size="small" empty-text="当前没有物料缺口">
+          <el-table-column prop="product_sku" label="编码" width="110" />
+          <el-table-column prop="product_name" label="名称" min-width="140" />
+          <el-table-column prop="spec" label="规格" width="110" />
+          <el-table-column prop="unit" label="单位" width="70" />
+          <el-table-column prop="total_required_qty" label="总需求" width="90" />
+          <el-table-column prop="available_qty" label="可用" width="80" />
+          <el-table-column prop="reserved_qty" label="已预留" width="80" />
+          <el-table-column prop="pending_in_qty" label="待入库" width="80" />
+          <el-table-column prop="other_allocated" label="他单占用" width="90" />
+          <el-table-column prop="shortage_qty" label="实际缺料" width="90" />
+          <el-table-column prop="demand_date" label="需求日期" width="150" />
+          <el-table-column label="影响工单" min-width="170">
+            <template #default="{ row }">
+              {{ row.affected_orders.map((o) => o.order_no).join('、') }}
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="80" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openDrilldown(row)">下钻</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+
+      <el-card shadow="never" class="section">
         <template #header>缺料工单（按优先级）</template>
         <el-table :data="shortages" size="small" empty-text="当前没有缺料工单">
           <el-table-column prop="order_no" label="工单" width="160" />
@@ -299,15 +431,40 @@ onMounted(async () => {
       </el-card>
 
       <el-card shadow="never" class="section">
-        <template #header>采购建议（需人工确认后走采购流程）</template>
-        <el-table :data="suggestions" size="small" empty-text="暂无采购建议">
-          <el-table-column prop="product_name" label="原料" min-width="150" />
-          <el-table-column prop="shortage" label="缺口" width="90" />
-          <el-table-column prop="supplier_name" label="推荐供应商" min-width="160" />
-          <el-table-column prop="last_price" label="最近单价" width="100" />
-          <el-table-column prop="estimated_cost" label="预计金额" width="110" />
-          <el-table-column prop="basis" label="依据" min-width="190" show-overflow-tooltip />
-          <el-table-column prop="affect_orders" label="影响工单" min-width="180">
+        <template #header>
+          <div class="section-head">
+            <span>采购建议（需人工确认后走采购流程）</span>
+            <el-button
+              type="primary"
+              size="small"
+              :disabled="!selectedSuggestionIds.length"
+              @click="generatePurchaseDrafts"
+            >
+              批量生成采购草稿（{{ selectedSuggestionIds.length }}）
+            </el-button>
+          </div>
+        </template>
+        <el-table
+          :data="suggestions"
+          size="small"
+          empty-text="暂无采购建议"
+          @selection-change="(rows) => (selectedSuggestionIds = rows.map((row) => row.product_id))"
+        >
+          <el-table-column type="selection" width="46" />
+          <el-table-column prop="product_sku" label="编码" width="110" />
+          <el-table-column prop="product_name" label="原料" min-width="140" />
+          <el-table-column prop="shortage" label="实际缺料" width="90" />
+          <el-table-column prop="safety_stock" label="安全库存" width="90" />
+          <el-table-column prop="min_purchase_qty" label="最小采购" width="90" />
+          <el-table-column prop="purchase_unit" label="采购单位" width="90" />
+          <el-table-column prop="recommended_qty" label="建议采购量" width="100" />
+          <el-table-column prop="supplier_name" label="推荐供应商" min-width="150" />
+          <el-table-column prop="last_price" label="参考单价" width="90" />
+          <el-table-column prop="lead_days" label="供货周期(天)" width="110" />
+          <el-table-column prop="suggested_order_date" label="建议采购日期" width="150" />
+          <el-table-column prop="latest_arrival_date" label="最迟到货" width="150" />
+          <el-table-column prop="shortage_reason" label="缺料原因" min-width="200" show-overflow-tooltip />
+          <el-table-column label="影响工单" min-width="160">
             <template #default="{ row }">{{ row.affect_orders.join('、') }}</template>
           </el-table-column>
         </el-table>
@@ -354,24 +511,60 @@ onMounted(async () => {
       </el-card>
 
       <el-card shadow="never" class="section">
+        <template #header>按物料集中备料</template>
+        <el-table :data="prepMaterial" size="small" empty-text="暂无集中备料需求">
+          <el-table-column prop="product_sku" label="编码" width="110" />
+          <el-table-column prop="product_name" label="物料" min-width="140" />
+          <el-table-column prop="spec" label="规格" width="100" />
+          <el-table-column prop="total_pending_qty" label="待备料合计" width="110" />
+          <el-table-column prop="total_shortage_qty" label="缺料合计" width="100" />
+          <el-table-column prop="recommended_warehouse_name" label="推荐仓库" width="120" />
+          <el-table-column prop="recommended_location_name" label="推荐库位" width="110" />
+          <el-table-column prop="recommended_batch_no" label="推荐批次" width="120" />
+          <el-table-column label="涉及工单" min-width="180">
+            <template #default="{ row }">
+              {{ row.orders.map((o) => o.order_no).join('、') }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+
+      <el-card shadow="never" class="section">
         <template #header>备料任务</template>
         <el-table :data="prep" size="small" empty-text="暂无待备料工单">
-          <el-table-column prop="order_no" label="工单" width="160" />
-          <el-table-column prop="product_name" label="产出" min-width="140" />
-          <el-table-column prop="line_name" label="产线" width="110" />
-          <el-table-column prop="readiness_rate" label="齐套率" width="90" />
-          <el-table-column label="备料明细" min-width="420">
+          <el-table-column prop="order_no" label="工单" width="150" />
+          <el-table-column prop="product_name" label="产出" min-width="130" />
+          <el-table-column prop="line_name" label="产线" width="100" />
+          <el-table-column prop="readiness_rate" label="齐套率" width="80" />
+          <el-table-column label="备料进度" width="110">
+            <template #default="{ row }">
+              {{ row.prep_progress?.ready_items ?? 0 }}/{{ row.prep_progress?.total_items ?? 0 }}
+              （{{ row.prep_progress?.rate ?? 0 }}%）
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="prepareOrder(row)">整单备料</el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="备料明细" min-width="520">
             <template #default="{ row }">
               <el-table :data="row.items" size="small">
-                <el-table-column prop="product_name" label="原料" min-width="120" />
-                <el-table-column prop="required_qty" label="需求" width="80" />
-                <el-table-column prop="issued_qty" label="已领" width="80" />
-                <el-table-column prop="allocated_qty" label="已预留" width="90" />
-                <el-table-column prop="free_stock" label="可用" width="80" />
-                <el-table-column prop="prep_status" label="备料状态" width="100" />
-                <el-table-column label="操作" width="90">
+                <el-table-column prop="product_name" label="原料" min-width="110" />
+                <el-table-column prop="required_qty" label="需求" width="70" />
+                <el-table-column prop="issued_qty" label="已领" width="70" />
+                <el-table-column prop="allocated_qty" label="已预留" width="80" />
+                <el-table-column prop="free_stock" label="可用" width="70" />
+                <el-table-column prop="recommended_warehouse_name" label="推荐仓库" width="100" />
+                <el-table-column prop="recommended_location_name" label="推荐库位" width="90" />
+                <el-table-column prop="recommended_batch_no" label="推荐批次" width="100" />
+                <el-table-column prop="prep_status" label="备料状态" width="90" />
+                <el-table-column label="操作" width="120">
                   <template #default="{ row: item }">
-                    <el-button link type="primary" @click="allocate({ ...item, production_id: row.production_id })">
+                    <el-button link type="primary" @click="prepareItem(row, item)">
+                      备料
+                    </el-button>
+                    <el-button link @click="allocate({ ...item, production_id: row.production_id })">
                       预留
                     </el-button>
                   </template>
@@ -611,12 +804,84 @@ onMounted(async () => {
         <el-button type="primary" @click="createReturn">提交退料</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="drilldownVisible" title="缺料下钻" width="820px">
+      <template v-if="drilldown">
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="物料">
+            {{ drilldown.product.sku }} {{ drilldown.product.name }}
+          </el-descriptions-item>
+          <el-descriptions-item label="规格 / 单位">
+            {{ drilldown.product.spec || '-' }} / {{ drilldown.product.unit }}
+          </el-descriptions-item>
+          <el-descriptions-item label="当前缺料">
+            {{ drilldown.shortage?.shortage_qty ?? 0 }}
+          </el-descriptions-item>
+          <el-descriptions-item label="实际库存">
+            {{ drilldown.stock?.summary?.actual_qty ?? 0 }}
+          </el-descriptions-item>
+          <el-descriptions-item label="可用库存">
+            {{ drilldown.stock?.summary?.available_qty ?? 0 }}
+          </el-descriptions-item>
+          <el-descriptions-item label="冻结库存">
+            {{ drilldown.stock?.summary?.frozen_qty ?? 0 }}
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <h4 class="sub-title">对应 BOM 使用位置</h4>
+        <el-table :data="drilldown.bom_usage" size="small" empty-text="未被启用 BOM 引用">
+          <el-table-column prop="bom_no" label="BOM 编号" width="140" />
+          <el-table-column prop="product_name" label="父级产品" min-width="140" />
+          <el-table-column prop="version" label="版本" width="90" />
+          <el-table-column prop="quantity" label="单位用量" width="90" />
+          <el-table-column prop="loss_rate" label="损耗率" width="80" />
+        </el-table>
+
+        <h4 class="sub-title">影响的生产需求 / 工单</h4>
+        <el-table :data="drilldown.production_demands" size="small" empty-text="暂无影响工单">
+          <el-table-column prop="order_no" label="工单" width="150" />
+          <el-table-column prop="product_name" label="产出产品" min-width="130" />
+          <el-table-column prop="shortage_qty" label="本单缺料" width="90" />
+          <el-table-column prop="plan_start" label="计划开工" width="150" />
+          <el-table-column prop="source_no" label="需求来源" min-width="130" />
+        </el-table>
+
+        <h4 class="sub-title">历史采购</h4>
+        <el-table :data="drilldown.purchase_history" size="small" empty-text="暂无采购历史">
+          <el-table-column prop="order_no" label="采购单" width="150" />
+          <el-table-column prop="supplier_name" label="供应商" min-width="140" />
+          <el-table-column prop="order_date" label="下单日期" width="150" />
+          <el-table-column prop="quantity" label="数量" width="80" />
+          <el-table-column prop="unit_price" label="单价" width="80" />
+        </el-table>
+
+        <h4 class="sub-title">未完成采购订单</h4>
+        <el-table :data="drilldown.open_purchase_orders" size="small" empty-text="暂无未完成采购订单">
+          <el-table-column prop="order_no" label="采购单" width="150" />
+          <el-table-column prop="supplier_name" label="供应商" min-width="140" />
+          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column prop="quantity" label="订购数量" width="90" />
+          <el-table-column prop="confirmed_qty" label="已入库" width="80" />
+          <el-table-column prop="remaining_qty" label="未入库" width="80" />
+        </el-table>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .section {
   margin-top: 16px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sub-title {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 .hint {
   color: var(--el-text-color-secondary);

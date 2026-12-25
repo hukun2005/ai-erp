@@ -23,6 +23,10 @@ const createForm = reactive({
 
 const detailVisible = ref(false)
 const detail = ref(null)
+const chainVisible = ref(false)
+const chain = ref(null)
+const costAnalysisVisible = ref(false)
+const costAnalysis = ref(null)
 const busy = ref(false)
 const issueVisible = ref(false)
 const issueForm = reactive({ warehouse_id: null, items: [] })
@@ -193,6 +197,36 @@ async function complete() {
   await load()
 }
 
+async function partialComplete() {
+  const { value } = await ElMessageBox.prompt(
+    `累计报工良品 ${detail.value.good_qty}，请输入本次完工入库数量（小于剩余量为部分完工）`,
+    '部分完工入库',
+    { inputPattern: /^\d+(\.\d+)?$/, inputErrorMessage: '请输入大于 0 的数量' }
+  )
+  const data = await productionCenterApi.complete(detail.value.id, {
+    ...completeForm,
+    good_qty: Number(value),
+    idempotency_key: `complete:${detail.value.id}:${Date.now()}`,
+  })
+  ElMessage.success(
+    data.final
+      ? `最终完工入库 ${data.receipt.good_qty}，工单已完成`
+      : `部分完工入库 ${data.receipt.good_qty}，剩余待入库 ${data.progress?.remaining_reported_qty ?? 0}`
+  )
+  await openDetail(detail.value.id)
+  await load()
+}
+
+async function openChain() {
+  chain.value = await productionCenterApi.orderChain(detail.value.id)
+  chainVisible.value = true
+}
+
+async function openCostAnalysis() {
+  costAnalysis.value = await productionCenterApi.costAnalysis(detail.value.id)
+  costAnalysisVisible.value = true
+}
+
 onMounted(async () => {
   const [productData, warehouseData] = await Promise.all([
     productApi.list({ page: 1, page_size: 200, product_type: 'finished_good' }),
@@ -325,6 +359,11 @@ onMounted(async () => {
           <el-button v-if="['released', 'in_progress'].includes(detail.status)" type="success" @click="complete">
             完工入库
           </el-button>
+          <el-button v-if="['released', 'in_progress'].includes(detail.status)" @click="partialComplete">
+            部分完工
+          </el-button>
+          <el-button @click="openChain">全流程追溯</el-button>
+          <el-button @click="openCostAnalysis">成本分析</el-button>
           <el-button @click="toggleFreeze(detail)">{{ detail.frozen ? '解冻计划' : '冻结计划' }}</el-button>
           <span class="hint">冻结后自动重排不会移动本工单</span>
         </el-space>
@@ -461,6 +500,75 @@ onMounted(async () => {
       <template #footer>
         <el-button @click="reportVisible = false">取消</el-button>
         <el-button type="primary" @click="submitReport">提交报工</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="chainVisible" title="生产全流程追溯" width="860px">
+      <template v-if="chain">
+        <el-steps direction="vertical" :active="chain.nodes.length" finish-status="success">
+          <el-step
+            v-for="node in chain.nodes"
+            :key="node.key"
+            :title="node.label"
+            :status="node.status === 'missing' ? 'error' : 'success'"
+            :description="node.status === 'missing' ? (node.note || '缺失') : node.note || '已关联真实单据'"
+          />
+        </el-steps>
+        <div v-if="chain.material_sources?.length" class="section">
+          <h4>原材料来源与批次</h4>
+          <el-table :data="chain.material_sources" size="small">
+            <el-table-column prop="product_name" label="原料" min-width="130" />
+            <el-table-column label="批次 / 供应商 / 来源" min-width="300">
+              <template #default="{ row }">
+                <span v-for="b in row.batches" :key="b.batch_no" class="hint">
+                  {{ b.batch_no }}（{{ b.supplier_name || '来源未记录' }}） 
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="costAnalysisVisible" title="成本差异分析" width="860px">
+      <template v-if="costAnalysis">
+        <el-alert
+          v-if="!costAnalysis.data_complete"
+          type="warning"
+          :closable="false"
+          :title="`数据不完整：${costAnalysis.missing_data.join('；')}`"
+        />
+        <el-descriptions :column="3" border size="small" class="section">
+          <el-descriptions-item label="理论材料成本">{{ costAnalysis.theoretical_total }}</el-descriptions-item>
+          <el-descriptions-item label="实际成本">{{ costAnalysis.actual_total }}</el-descriptions-item>
+          <el-descriptions-item label="差异">{{ costAnalysis.diff }}</el-descriptions-item>
+          <el-descriptions-item label="理论单位成本">{{ costAnalysis.theoretical_unit_cost }}</el-descriptions-item>
+          <el-descriptions-item label="实际单位成本">{{ costAnalysis.actual_unit_cost }}</el-descriptions-item>
+          <el-descriptions-item label="损耗差异合计">{{ costAnalysis.loss_variance_total_qty }}</el-descriptions-item>
+        </el-descriptions>
+        <h4>物料标准 vs 实际用量</h4>
+        <el-table :data="costAnalysis.materials" size="small">
+          <el-table-column prop="product_name" label="物料" min-width="120" />
+          <el-table-column prop="standard_qty" label="标准用量" width="90" />
+          <el-table-column prop="allowed_loss_qty" label="允许损耗" width="90" />
+          <el-table-column prop="consumed_qty" label="实际消耗" width="90" />
+          <el-table-column prop="loss_variance_qty" label="损耗差异" width="90" />
+          <el-table-column prop="standard_cost" label="标准成本" width="100" />
+          <el-table-column prop="actual_cost" label="实际成本" width="100" />
+          <el-table-column prop="cost_diff" label="成本差异" width="100" />
+        </el-table>
+        <template v-if="costAnalysis.substitute_variances?.length">
+          <h4>替代料成本差异</h4>
+          <el-table :data="costAnalysis.substitute_variances" size="small">
+            <el-table-column prop="substitute_product_name" label="替代料" min-width="120" />
+            <el-table-column prop="main_product_name" label="被替代主料" min-width="120" />
+            <el-table-column prop="substitute_qty" label="替代数量" width="90" />
+            <el-table-column prop="covered_main_qty" label="折算主料" width="90" />
+            <el-table-column prop="main_standard_cost" label="主料标准成本" width="110" />
+            <el-table-column prop="substitute_actual_cost" label="替代实际成本" width="110" />
+            <el-table-column prop="cost_diff" label="成本差异" width="100" />
+          </el-table>
+        </template>
       </template>
     </el-dialog>
   </div>

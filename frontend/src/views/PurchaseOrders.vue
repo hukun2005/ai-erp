@@ -568,7 +568,12 @@ onBeforeUnmount(() => {
           数据范围：仅显示本人创建的采购单
         </el-tag>
       </div>
-      <el-button v-perm="'purchase:manage'" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建采购单</el-button>
+      <el-space>
+        <el-button @click="$router.push({ path: '/production-center', query: { tab: 'collab' } })">
+          生产采购建议
+        </el-button>
+        <el-button v-perm="'purchase:manage'" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建采购单</el-button>
+      </el-space>
     </div>
 
     <div class="card">
