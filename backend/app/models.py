@@ -2318,6 +2318,10 @@ class ProductionMaterialLedger(Base):
         ForeignKey("production_materials.id"), nullable=True, default=None, index=True
     )
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    # 替代料领用时记录被替代的主料商品 ID，便于成本差异与追溯下钻
+    substitute_for_product_id: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True, default=None, index=True
+    )
     batch_no: Mapped[str] = mapped_column(String(60), default="", index=True)
     warehouse_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
     location_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)

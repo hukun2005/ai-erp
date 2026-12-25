@@ -231,6 +231,10 @@ const urgent = reactive({ product_id: null, quantity: 1, due_date: '', option: '
 const urgentResult = ref(null)
 const urgentDialog = ref(false)
 const scheduleResult = ref(null)
+const planSuggestions = ref({ items: [], summary: {} })
+const planCompare = ref({ schemes: [] })
+const planDialog = ref(false)
+const planCompareDialog = ref(false)
 
 const riskTag = { low: 'success', medium: 'warning', high: 'danger' }
 const levelTag = { low: 'info', medium: 'warning', high: 'danger' }
@@ -325,6 +329,28 @@ async function runSchedule(dryRun) {
     ElMessage.success(`排程完成：版本 V${data.version}，${data.assignments.length} 个工单`)
     await Promise.all([loadBoard(), loadVersions(), loadOverview()])
   }
+}
+
+async function loadPlanSuggestions() {
+  planSuggestions.value = await productionCenterApi.planSuggestions({})
+  planDialog.value = true
+}
+
+async function loadPlanCompare() {
+  planCompare.value = await productionCenterApi.planCompare({})
+  planCompareDialog.value = true
+}
+
+async function applyPlanSuggestions() {
+  await ElMessageBox.confirm('确认按建议日期调整未开工且未冻结工单的正式计划？', '确认排产建议', {
+    type: 'warning',
+  })
+  const data = await productionCenterApi.applyPlanSuggestions({
+    reason: scheduleForm.reason || '按排产建议确认调整计划',
+  })
+  ElMessage.success(`已应用 ${data.applied.length} 张工单，计划版本 v${data.version}`)
+  planDialog.value = false
+  await loadAll()
 }
 
 async function runReschedule() {
@@ -534,6 +560,8 @@ onMounted(async () => {
             <el-button @click="runSchedule(true)">试排（不写库）</el-button>
             <el-button @click="runReschedule">动态重排</el-button>
             <el-button @click="urgentDialog = true">加急插单分析</el-button>
+            <el-button @click="loadPlanSuggestions">生产日期自动规划</el-button>
+            <el-button @click="loadPlanCompare">方案对比</el-button>
           </el-space>
           <div v-if="scheduleResult?.skipped?.length" class="hint">
             跳过 {{ scheduleResult.skipped.length }} 个工单：{{ scheduleResult.skipped.map((r) => r.order_no + '-' + r.reason).join('；') }}
@@ -742,6 +770,91 @@ onMounted(async () => {
         <el-button @click="urgentDialog = false">取消</el-button>
         <el-button type="primary" :disabled="!urgentResult" @click="applyUrgent">执行所选方案</el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="planDialog" title="生产日期自动规划" width="960px">
+      <el-alert
+        type="info"
+        :closable="false"
+        :title="`数据不足 ${planSuggestions.summary?.insufficient_count ?? 0} 项，估算 ${planSuggestions.summary?.estimated_count ?? 0} 项，交期高风险 ${planSuggestions.summary?.high_risk_count ?? 0} 项`"
+      />
+      <el-table :data="planSuggestions.items" size="small" class="section">
+        <el-table-column prop="order_no" label="工单" width="140" />
+        <el-table-column prop="product_name" label="产品" min-width="120" />
+        <el-table-column prop="line_name" label="产线" width="100" />
+        <el-table-column label="建议开始" width="150">
+          <template #default="{ row }">{{ row.suggested_start ? fmt(row.suggested_start) : '数据不足' }}</template>
+        </el-table-column>
+        <el-table-column label="建议完成" width="150">
+          <template #default="{ row }">{{ row.suggested_end ? fmt(row.suggested_end) : '数据不足' }}</template>
+        </el-table-column>
+        <el-table-column label="周期(天)" width="90">
+          <template #default="{ row }">{{ row.cycle_days ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column label="齐套" width="150">
+          <template #default="{ row }">
+            {{ row.material_readiness?.ready ? '已齐套' : row.material_readiness?.ready_date ? `预计 ${fmt(row.material_readiness.ready_date)}` : '数据不足' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="交期风险" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.delivery_risk === 'high' ? 'danger' : row.delivery_risk === 'medium' ? 'warning' : 'info'">
+              {{ row.delivery_risk }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="数据状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.data_status === 'insufficient' ? 'danger' : row.is_estimate ? 'warning' : 'success'">
+              {{ row.data_status === 'insufficient' ? '数据不足' : row.is_estimate ? '估算' : '可靠' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="调整建议" min-width="220">
+          <template #default="{ row }">
+            {{ row.adjust_suggestions?.join('；') || row.data_notes?.join('；') || '—' }}
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="planDialog = false">关闭</el-button>
+        <el-button
+          v-if="userStore.hasPerm('production:approve')"
+          type="primary"
+          @click="applyPlanSuggestions"
+        >
+          授权确认应用
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="planCompareDialog" title="排产方案对比" width="900px">
+      <el-tabs>
+        <el-tab-pane
+          v-for="scheme in planCompare.schemes"
+          :key="scheme.key"
+          :label="scheme.name"
+        >
+          <div class="hint">{{ scheme.description }}（工单 {{ scheme.summary?.work_orders ?? 0 }}，总工时 {{ scheme.summary?.total_hours ?? 0 }}h）</div>
+          <el-table :data="scheme.assignments" size="small" class="section">
+            <el-table-column prop="order_no" label="工单" width="140" />
+            <el-table-column prop="product_name" label="产品" min-width="130" />
+            <el-table-column prop="line_name" label="产线" width="110" />
+            <el-table-column label="开始" width="160">
+              <template #default="{ row }">{{ fmt(row.plan_start) }}</template>
+            </el-table-column>
+            <el-table-column label="完成" width="160">
+              <template #default="{ row }">{{ fmt(row.plan_end) }}</template>
+            </el-table-column>
+            <el-table-column label="数据状态" width="100">
+              <template #default="{ row }">{{ row.data_status || '—' }}</template>
+            </el-table-column>
+          </el-table>
+          <div v-if="scheme.skipped?.length" class="hint">
+            跳过：{{ scheme.skipped.map((r) => (r.order_no || '') + '-' + r.reason).join('；') }}
+          </div>
+        </el-tab-pane>
+      </el-tabs>
     </el-dialog>
   </div>
 </template>

@@ -599,6 +599,15 @@ def ensure_schema(target_engine=None) -> None:
             ):
                 if name not in bom_item_columns:
                     conn.execute(text(f"ALTER TABLE bom_items ADD COLUMN {name} {ddl}"))
+        # 生产材料台账：替代料领用记录被替代主料商品 ID（老库升级补列）
+        ledger_columns = _columns(conn, tables, "production_material_ledger")
+        if ledger_columns and "substitute_for_product_id" not in ledger_columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE production_material_ledger "
+                    "ADD COLUMN substitute_for_product_id INTEGER"
+                )
+            )
         # 批次成本层单价：FIFO 成本结转需要；老库升级补列
         balance_columns = _columns(conn, tables, "stock_balances")
         if balance_columns and "unit_cost" not in balance_columns:

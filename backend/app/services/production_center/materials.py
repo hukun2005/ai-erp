@@ -54,6 +54,8 @@ def append_ledger(
     remark: str = "",
     username: str = "",
     idempotency_key: Optional[str] = None,
+    product_id: Optional[int] = None,
+    substitute_for_product_id: Optional[int] = None,
 ) -> ProductionMaterialLedger:
     key = (idempotency_key or "").strip()[:100] or None
     if key:
@@ -68,7 +70,8 @@ def append_ledger(
     row = ProductionMaterialLedger(
         production_id=order.id,
         material_id=material.id if material else None,
-        product_id=material.product_id if material else 0,
+        product_id=product_id if product_id is not None else (material.product_id if material else 0),
+        substitute_for_product_id=substitute_for_product_id,
         batch_no=(batch_no or "")[:60],
         warehouse_id=warehouse_id,
         location_id=location_id,
@@ -97,10 +100,13 @@ def ledger_rows(db: Session, production_id: int) -> List[dict]:
         .where(ProductionMaterialLedger.production_id == production_id)
         .order_by(ProductionMaterialLedger.id)
     ).all()
+    product_ids = {row.product_id for row in rows} | {
+        row.substitute_for_product_id for row in rows if row.substitute_for_product_id
+    }
     products = {
         product.id: product
         for product in db.scalars(
-            select(Product).where(Product.id.in_([row.product_id for row in rows] or [0]))
+            select(Product).where(Product.id.in_(list(product_ids) or [0]))
         ).all()
     }
     return [
@@ -111,6 +117,12 @@ def ledger_rows(db: Session, production_id: int) -> List[dict]:
             "product_name": products[row.product_id].name if row.product_id in products else "",
             "product_sku": products[row.product_id].sku if row.product_id in products else "",
             "unit": products[row.product_id].unit if row.product_id in products else "",
+            "substitute_for_product_id": row.substitute_for_product_id,
+            "substitute_for_product_name": (
+                products[row.substitute_for_product_id].name
+                if row.substitute_for_product_id in products
+                else ""
+            ),
             "batch_no": row.batch_no,
             "warehouse_id": row.warehouse_id,
             "location_id": row.location_id,
@@ -209,6 +221,109 @@ def _available_for_others(db: Session, product_id: int, production_id: int) -> f
     return round_qty(total or 0)
 
 
+def _bom_substitutes(db: Session, order: ProductionOrder, main_product_id: int) -> List[dict]:
+    """取工单 BOM 或版本快照中某主料启用的替代料规则。"""
+    from ...models import BillOfMaterials, ProductionOrderVersionLock
+
+    rows: List[dict] = []
+    bom = order.bom or (db.get(BillOfMaterials, order.bom_id) if order.bom_id else None)
+    if bom:
+        for item in bom.items:
+            if item.product_id != main_product_id:
+                continue
+            for sub in item.substitutes or []:
+                if sub.is_active:
+                    rows.append(
+                        {
+                            "product_id": sub.product_id,
+                            "usage_ratio": float(sub.usage_ratio or 1) or 1.0,
+                            "priority": int(sub.priority or 100),
+                        }
+                    )
+    lock = db.scalar(
+        select(ProductionOrderVersionLock).where(
+            ProductionOrderVersionLock.production_id == order.id
+        )
+    )
+    if lock and (lock.snapshot or {}).get("items"):
+        for item in lock.snapshot.get("items") or []:
+            if int(item.get("product_id") or 0) != main_product_id:
+                continue
+            for sub in item.get("substitutes") or []:
+                if sub.get("is_active", True):
+                    rows.append(
+                        {
+                            "product_id": int(sub.get("product_id") or 0),
+                            "usage_ratio": float(sub.get("usage_ratio") or 1) or 1.0,
+                            "priority": int(sub.get("priority") or 100),
+                        }
+                    )
+    return rows
+
+
+def _resolve_issue_target(
+    db: Session, order: ProductionOrder, entry: dict, user
+) -> tuple:
+    """解析领料目标：主料直领，或按 BOM 替代料规则领用替代料（需审批权限）。
+
+    返回 (主料用料行, 实际出库商品, 替代换算比例, 是否替代料)。
+    """
+    requested_pid = int(entry.get("product_id") or 0)
+    main_pid = int(entry.get("substitute_for") or 0)
+    if not main_pid:
+        for material in order.materials:
+            if material.product_id == requested_pid:
+                return material, material.product, 1.0, False
+    candidates = [main_pid] if main_pid else [m.product_id for m in order.materials]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        rules = _bom_substitutes(db, order, candidate)
+        rule = next((row for row in rules if row["product_id"] == requested_pid), None)
+        if not rule:
+            continue
+        from ...permissions import user_has_permission
+
+        if not user_has_permission(user, "production:approve"):
+            raise HTTPException(
+                status_code=403,
+                detail="替代料领用必须符合 BOM 并经生产审批授权，请由具备生产审批权限的人员操作",
+            )
+        material = _material_of(order, candidate)
+        substitute_product = db.get(Product, requested_pid)
+        if not substitute_product or not substitute_product.is_active:
+            raise HTTPException(status_code=400, detail="替代料不存在或已停用，不能领用")
+        return material, substitute_product, float(rule["usage_ratio"] or 1) or 1.0, True
+    raise HTTPException(status_code=400, detail="该原料不在本工单的 BOM 用料或替代料清单中")
+
+
+def _weighted_issue_cost(db: Session, order_id: int, material: ProductionMaterial) -> float:
+    """主料领用加权成本：替代料领用后，消耗成本按实际领料成本口径归集。"""
+    rows = db.scalars(
+        select(ProductionMaterialLedger)
+        .where(ProductionMaterialLedger.production_id == order_id)
+        .where(ProductionMaterialLedger.material_id == material.id)
+        .where(ProductionMaterialLedger.event_type.in_(["issue", "overissue_issue"]))
+    ).all()
+    if not rows:
+        return float(material.product.avg_cost or material.product.cost_price or 0)
+    total_amount = sum(float(row.amount or 0) for row in rows)
+    total_qty = 0.0
+    for row in rows:
+        if row.substitute_for_product_id:
+            ratio = 1.0
+            for rule in _bom_substitutes(db, material.production, material.product_id):
+                if rule["product_id"] == row.product_id:
+                    ratio = rule["usage_ratio"] or 1.0
+                    break
+            total_qty += float(row.quantity or 0) / ratio
+        else:
+            total_qty += float(row.quantity or 0)
+    if total_qty <= 0:
+        return float(material.product.avg_cost or material.product.cost_price or 0)
+    return total_amount / total_qty
+
+
 def issue(
     db: Session,
     order: ProductionOrder,
@@ -219,7 +334,11 @@ def issue(
     idempotency_key: str = "",
     remark: str = "",
 ) -> dict:
-    """正常领料：校验库存与预留，正式扣减仓库库存并写入领料流水。"""
+    """正常领料：校验库存与预留，正式扣减仓库库存并写入领料流水。
+
+    支持按 BOM 替代料规则领用替代料：替代数量按 usage_ratio 折算为主料用量，
+    必须由具备生产审批权限的人员操作，且库存扣减只针对实际领用的替代料。
+    """
     if order.status not in ("released", "in_progress", "planned"):
         raise HTTPException(status_code=400, detail="只有已排程/已下达/生产中的工单可以领料")
     key = (idempotency_key or "").strip()
@@ -249,38 +368,49 @@ def issue(
 
     done: List[dict] = []
     for entry in targets:
-        material = _material_of(order, int(entry.get("product_id") or 0))
+        material, issue_product, usage_ratio, is_substitute = _resolve_issue_target(
+            db, order, entry, user
+        )
         qty = _ensure_integer(float(entry.get("quantity") or 0))
+        covered = round_qty(qty / usage_ratio) if is_substitute else qty
         remaining = round_qty(material.required_qty - material.issued_qty)
-        if qty > remaining:
+        if covered > remaining + 1e-6:
             raise HTTPException(
                 status_code=400,
-                detail=f"{material.product.name} 剩余待领 {remaining:g}，本次领料 {qty} 超出",
+                detail=(
+                    f"{material.product.name} 剩余待领 {remaining:g}，本次"
+                    + (f"替代料 {issue_product.name} 折算主料 {covered:g}" if is_substitute else f"领料 {qty}")
+                    + " 超出"
+                ),
             )
-        others = _available_for_others(db, material.product_id, order.id)
-        free = round_qty(available_stock(db, material.product_id, warehouse.id) - others)
+        others = _available_for_others(db, issue_product.id, order.id)
+        free = round_qty(available_stock(db, issue_product.id, warehouse.id) - others)
         if qty > free:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"{material.product.name} 在 {warehouse.name} 可用库存 {max(free, 0):g}，"
+                    f"{issue_product.name} 在 {warehouse.name} 可用库存 {max(free, 0):g}，"
                     f"其中部分已被其他工单预留，本次领料 {qty}"
                 ),
             )
         batch_no = str(entry.get("batch_no") or "")[:60]
         if not batch_no:
-            batch_no = traceability.pick_batch_no(db, material.product_id, warehouse.id, qty)
+            batch_no = traceability.pick_batch_no(db, issue_product.id, warehouse.id, qty)
         location_id = entry.get("location_id")
         result = stock_service.apply_stock_change(
             db,
-            material.product,
+            issue_product,
             "out",
             qty,
             warehouse_id=warehouse.id,
             location_id=location_id,
             batch_no=batch_no,
-            reason=f"生产订单 {order.order_no} 领料",
-            biz_type="生产领料",
+            reason=(
+                f"生产订单 {order.order_no} 替代料领料（替代 {material.product.name}）"
+                if is_substitute
+                else f"生产订单 {order.order_no} 领料"
+            ),
+            biz_type="生产替代料领料" if is_substitute else "生产领料",
             ref_no=order.order_no,
             username=user.username,
         )
@@ -290,18 +420,25 @@ def issue(
             material,
             "issue",
             qty,
-            unit_cost=float(material.product.avg_cost or material.product.cost_price or 0),
-            ref_type="work_order",
+            unit_cost=float(issue_product.avg_cost or issue_product.cost_price or 0),
+            source="substitute" if is_substitute else "normal",
+            ref_type="substitute" if is_substitute else "work_order",
             ref_id=order.id,
             ref_no=order.order_no,
             batch_no=batch_no,
             warehouse_id=warehouse.id,
             location_id=result.get("location_id"),
-            remark=remark or "正常领料",
+            remark=(
+                f"替代料领用：{issue_product.name} 替代 {material.product.name}，折算主料用量 {covered:g}"
+                if is_substitute
+                else (remark or "正常领料")
+            ),
             username=user.username,
-            idempotency_key=f"{idempotency_key}:{material.product_id}" if idempotency_key else None,
+            idempotency_key=f"{idempotency_key}:{issue_product.id}" if idempotency_key else None,
+            product_id=issue_product.id if is_substitute else None,
+            substitute_for_product_id=material.product_id if is_substitute else None,
         )
-        material.issued_qty = round_qty(material.issued_qty + qty)
+        material.issued_qty = round_qty(material.issued_qty + covered)
         material.warehouse_id = warehouse.id
         # 该工单的预留转为已领用，避免继续占用可用量
         allocations = db.scalars(
@@ -310,7 +447,7 @@ def issue(
             .where(ProductionMaterialAllocation.product_id == material.product_id)
             .where(ProductionMaterialAllocation.status.in_(["reserved", "locked"]))
         ).all()
-        remaining_consume = qty
+        remaining_consume = covered
         for allocation in allocations:
             if remaining_consume <= 0:
                 break
@@ -320,9 +457,12 @@ def issue(
             remaining_consume -= take
         done.append(
             {
-                "product_id": material.product_id,
-                "product_name": material.product.name,
+                "product_id": issue_product.id,
+                "product_name": issue_product.name,
                 "quantity": qty,
+                "substitute_for_product_id": material.product_id if is_substitute else None,
+                "substitute_for_product_name": material.product.name if is_substitute else "",
+                "covered_main_qty": covered,
                 "warehouse_name": result.get("warehouse_name"),
                 "batch_no": batch_no,
             }
@@ -346,6 +486,7 @@ def consume(
     user,
     idempotency_key: str = "",
     remark: str = "",
+    commit: bool = True,
 ) -> dict:
     """按实际投产数量 × BOM 用量计算理论消耗，并登记实际确认消耗。
 
@@ -395,7 +536,9 @@ def consume(
                     if order.quantity
                     else 0
                 )
-            target = round_qty(qty * per_unit / base * (1 + loss))
+            # 按累计投产计算理论总消耗，再扣除已登记消耗，避免多次报工/分批完工重复扣料
+            target_total = round_qty(qty * per_unit / base * (1 + loss))
+            target = round_qty(max(target_total - float(material.consumed_qty or 0), 0))
         take = min(target, available)
         if target > available:
             warnings.append(
@@ -409,7 +552,16 @@ def consume(
             take = min(round_qty(ceil(take - 1e-9)), available)
         if take <= 0:
             continue
-        unit_cost = float(material.product.avg_cost or material.product.cost_price or 0)
+        unit_cost = _weighted_issue_cost(db, order.id, material)
+        last_issue = db.scalar(
+            select(ProductionMaterialLedger)
+            .where(ProductionMaterialLedger.production_id == order.id)
+            .where(ProductionMaterialLedger.material_id == material.id)
+            .where(ProductionMaterialLedger.event_type.in_(["issue", "overissue_issue"]))
+            .where(ProductionMaterialLedger.batch_no != "")
+            .order_by(ProductionMaterialLedger.id.desc())
+            .limit(1)
+        )
         append_ledger(
             db,
             order,
@@ -419,7 +571,7 @@ def consume(
             unit_cost=unit_cost,
             ref_type="consumption",
             ref_no=order.order_no,
-            batch_no=traceability.last_issue_batch_no(db, order.id, material.product_id),
+            batch_no=last_issue.batch_no if last_issue else traceability.last_issue_batch_no(db, order.id, material.product_id),
             remark=remark or f"按投产 {qty:g} 计算消耗",
             username=user.username,
             idempotency_key=f"{idempotency_key}:{material.product_id}" if idempotency_key else None,
@@ -437,8 +589,11 @@ def consume(
         )
     if not applied:
         raise HTTPException(status_code=400, detail="没有可登记消耗的材料，请先领料或确认投产数量")
-    db.commit()
-    db.refresh(order)
+    if commit:
+        db.commit()
+        db.refresh(order)
+    else:
+        db.flush()
     return {"items": applied, "warnings": warnings, "summary": material_summary(db, order)}
 
 
@@ -787,7 +942,12 @@ def confirm_damage(
 
 
 def return_material(
-    db: Session, order: ProductionOrder, payload: dict, user, idempotency_key: str = ""
+    db: Session,
+    order: ProductionOrder,
+    payload: dict,
+    user,
+    idempotency_key: str = "",
+    commit: bool = True,
 ) -> ProductionReturnRecord:
     """退料：合格退回可用库存；待检/不合格只登记不恢复可用库存，防止不良品回流。"""
     material = _material_of(order, int(payload.get("product_id") or 0))
@@ -895,8 +1055,11 @@ def return_material(
             overissue.status = "completed"
         else:
             overissue.status = "partial_returned"
-    db.commit()
-    db.refresh(record)
+    if commit:
+        db.commit()
+        db.refresh(record)
+    else:
+        db.flush()
     return record
 
 
