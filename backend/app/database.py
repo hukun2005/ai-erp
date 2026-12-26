@@ -548,6 +548,90 @@ def _ensure_hybrid_row_versions(conn, tables: Set[str]) -> None:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1"))
 
 
+def _ensure_document_import_dedup(conn, tables: Set[str]) -> None:
+    """智能单据导入 7.0：补齐内容指纹 / 业务指纹 / 并发幂等列与索引。
+
+    只给老库增量补列，不重新解析历史文件；历史记录的新指纹字段为空，
+    系统仍可正常启动并按渐进式方式在后续访问时补齐业务指纹。
+    """
+    if "document_import_tasks" not in tables:
+        return
+    existing = _columns(conn, tables, "document_import_tasks")
+    lock_added = "dedup_lock_key" not in existing
+    for name, ddl in (
+        ("tenant_id", "VARCHAR(40) DEFAULT 'default'"),
+        ("content_fingerprint", "VARCHAR(64) DEFAULT ''"),
+        ("content_fp_version", "VARCHAR(10) DEFAULT ''"),
+        ("content_kind", "VARCHAR(20) DEFAULT ''"),
+        ("extract_method", "VARCHAR(20) DEFAULT ''"),
+        ("extract_confidence", "FLOAT DEFAULT 0"),
+        ("fingerprint_at", "DATETIME"),
+        ("fingerprint_summary", "TEXT DEFAULT '{}'"),
+        ("business_fingerprint", "VARCHAR(64) DEFAULT ''"),
+        ("business_fp_version", "VARCHAR(10) DEFAULT ''"),
+        ("business_key", "VARCHAR(160) DEFAULT ''"),
+        ("business_summary_json", "TEXT DEFAULT '{}'"),
+        ("dedup_state", "VARCHAR(20) DEFAULT ''"),
+        ("dedup_decision_json", "TEXT DEFAULT '{}'"),
+        ("dedup_lock_key", "VARCHAR(120)"),
+        ("commit_key", "VARCHAR(120)"),
+    ):
+        if name not in existing:
+            conn.execute(text(f"ALTER TABLE document_import_tasks ADD COLUMN {name} {ddl}"))
+    conn.execute(
+        text(
+            "UPDATE document_import_tasks SET tenant_id = 'default' "
+            "WHERE tenant_id IS NULL OR tenant_id = ''"
+        )
+    )
+    if lock_added:
+        # 历史同租户同 SHA 的多条记录只保留最早的主任务持有锁键，其余置 NULL，
+        # 既保留历史数据，又满足唯一索引，后续并发上传会命中同一主任务。
+        rows = conn.execute(
+            text(
+                "SELECT id, tenant_id, file_sha256, duplicate_of FROM document_import_tasks "
+                "ORDER BY id"
+            )
+        ).fetchall()
+        groups = {}
+        for row in rows:
+            task_id, tenant, sha, duplicate_of = row[0], row[1], row[2], row[3]
+            if not sha:
+                continue
+            groups.setdefault((tenant or "default", sha), []).append((task_id, duplicate_of))
+        for (tenant, sha), items in groups.items():
+            primary = next((item_id for item_id, dup in items if dup is None), items[0][0])
+            conn.execute(
+                text("UPDATE document_import_tasks SET dedup_lock_key = :key WHERE id = :id"),
+                {"key": f"{tenant}:{sha}", "id": primary},
+            )
+    for column in (
+        "tenant_id",
+        "content_fingerprint",
+        "business_fingerprint",
+        "business_key",
+        "dedup_state",
+    ):
+        conn.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS ix_document_import_tasks_{column} "
+                f"ON document_import_tasks ({column})"
+            )
+        )
+    conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_document_import_tasks_dedup_lock "
+            "ON document_import_tasks (dedup_lock_key)"
+        )
+    )
+    conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_document_import_tasks_commit_key "
+            "ON document_import_tasks (commit_key)"
+        )
+    )
+
+
 def ensure_schema(target_engine=None) -> None:
     """建表 + 给老库补齐新增字段与索引。
 
@@ -574,6 +658,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_system_setting_columns(conn, tables)
         _ensure_open_api_columns(conn, tables)
         _ensure_hybrid_row_versions(conn, tables)
+        _ensure_document_import_dedup(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

@@ -5,6 +5,7 @@
  * 解析在后台执行，页面通过轮询任务状态展示真实进度，不假设上传即完成。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { customerApi, documentImportApi, productApi, supplierApi, warehouseApi } from '../api'
 import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
@@ -28,6 +29,7 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const userStore = useUserStore()
+const router = useRouter()
 const username = computed(() => userStore.user?.username || '')
 const contextInfo = computed(() => normalizeDocumentImportContext(props.context || {}))
 
@@ -43,6 +45,28 @@ const STATUS_META = {
   PARTIALLY_COMPLETED: { text: '部分成功', type: 'warning' },
   FAILED: { text: '失败', type: 'danger' },
   CANCELLED: { text: '已取消', type: 'info' },
+  DUPLICATE: { text: '重复文件', type: 'warning' },
+}
+
+const DEDUP_STATE_META = {
+  duplicate: { text: '确定重复', type: 'danger' },
+  suspected: { text: '疑似重复', type: 'warning' },
+  confirmed_new: { text: '已标记不同', type: 'info' },
+  confirmed_continue: { text: '已确认继续', type: 'warning' },
+  new: { text: '正常新单据', type: 'success' },
+}
+
+const ENTITY_ROUTES = {
+  PurchaseOrder: '/purchase-orders',
+  SalesOrder: '/sales-orders',
+  Quotation: '/quotations',
+  InboundOrder: '/inbounds',
+  BillOfMaterials: '/boms',
+  Customer: '/customers',
+  Supplier: '/suppliers',
+  Product: '/products',
+  StockLog: '/inventory',
+  StockBalance: '/inventory',
 }
 
 const statusInfo = ref({
@@ -137,6 +161,7 @@ const fileList = ref([])
 const uploading = ref(false)
 const uploadRef = ref()
 const pendingFiles = ref([])
+const batchDuplicates = ref([])
 
 const tasks = ref([])
 const total = ref(0)
@@ -170,11 +195,39 @@ const editing = ref(false)
 
 const commitVisible = ref(false)
 const committing = ref(false)
+const commitDuplicateCheck = ref(null)
+const showDedupEvidence = ref(false)
 const commitOptions = reactive({
   on_existing: 'skip',
   inventory_mode: 'opening',
   allow_low_confidence: false,
+  confirm_duplicate: false,
+  duplicate_decision: '',
 })
+
+const dedupInfo = computed(() => current.value?.dedup || null)
+const dedupLevel = computed(() => dedupInfo.value?.level || current.value?.dedup_state || '')
+const dedupHistorical = computed(() => dedupInfo.value?.historical || null)
+const dedupComparable = computed(() => dedupInfo.value?.comparison || [])
+const dedupIsRestricted = computed(
+  () => Boolean(dedupInfo.value?.restricted || dedupHistorical.value?.restricted),
+)
+const hasDedupAlert = computed(() => {
+  if (!current.value) return false
+  return (
+    current.value.status === 'DUPLICATE' ||
+    ['duplicate', 'suspected'].includes(dedupInfo.value?.level) ||
+    ['confirmed_new', 'confirmed_continue'].includes(current.value?.dedup_state)
+  )
+})
+const dedupTag = (row) => {
+  const state = row?.dedup_state || row?.dedup?.level
+  if (state && state !== 'new' && DEDUP_STATE_META[state]) {
+    return DEDUP_STATE_META[state]
+  }
+  if (row?.duplicate_of || row?.status === 'DUPLICATE') return { text: '重复上传', type: 'warning' }
+  return null
+}
 
 const reclassifyModule = ref('')
 const remapDraft = reactive({})
@@ -594,6 +647,27 @@ function onFileRemove(_file, files) {
   fileList.value = files
 }
 
+function buildDuplicateMessage(duplicates) {
+  const parts = []
+  for (const dup of duplicates.slice(0, 5)) {
+    if (dup.restricted) {
+      parts.push(dup.message || '企业内已存在相同或疑似重复单据，请联系有权限人员核对。')
+      continue
+    }
+    const statusText = statusMeta(dup.status).text
+    const formal = dup.has_formal_document
+      ? `已生成正式业务单据${dup.entity_no ? `（${dup.entity_no}）` : ''}`
+      : '尚未生成正式业务单据'
+    parts.push(
+      `当前文件：${dup.filename || '-'}；重复类型：${dup.label || '确定重复'}（${dup.match_label || '文件 SHA-256 完全一致'}）；` +
+        `历史任务：${dup.task_no || '-'}；原始上传人：${dup.username || '-'}；原始上传时间：${timeText(dup.created_at)}；` +
+        `历史状态：${statusText}；${formal}`
+    )
+  }
+  if (duplicates.length > 5) parts.push(`另有 ${duplicates.length - 5} 个重复文件`)
+  return parts.join('。')
+}
+
 async function startUpload(force = false) {
   const files = (fileList.value || []).map((item) => item.raw).filter(Boolean)
   if (!files.length) {
@@ -618,23 +692,22 @@ async function startUpload(force = false) {
     })
     if ((result.duplicates || []).length) {
       pendingFiles.value = files
-      const names = result.duplicates
-        .slice(0, 3)
-        .map((task) => `${task.filename}（${task.task_no}）`)
-        .join('、')
+      const accessible = result.duplicates.find((item) => !item.restricted && item.id)
       try {
-        await ElMessageBox.confirm(
-          `检测到历史导入任务：${names}。可以取消后查看历史结果，或仍然创建新任务。`,
-          '发现重复文件',
-          { confirmButtonText: '仍然导入', cancelButtonText: '查看历史', type: 'warning' }
-        )
+        await ElMessageBox.confirm(buildDuplicateMessage(result.duplicates), '发现重复文件', {
+          confirmButtonText: '仍然导入',
+          cancelButtonText: accessible ? '查看历史' : '关闭',
+          type: 'warning',
+        })
       } catch {
         fileList.value = []
         uploadRef.value?.clearFiles()
-        filters.status = ''
-        filters.module = ''
-        filters.keyword = result.duplicates[0].filename
-        resetAndLoad()
+        if (accessible) {
+          filters.status = ''
+          filters.module = ''
+          filters.keyword = accessible.filename
+          resetAndLoad()
+        }
         return
       }
       await startUpload(true)
@@ -642,7 +715,14 @@ async function startUpload(force = false) {
     }
     uploadPercent.value = 100
     if (targetModule.value) rememberTargetModule(targetModule.value)
-    ElMessage.success(`已创建 ${(result.tasks || []).length} 个导入任务，正在后台解析`)
+    batchDuplicates.value = result.batch_duplicates || []
+    const duplicateCount = batchDuplicates.value.length
+    const taskCount = (result.tasks || []).length
+    ElMessage.success(
+      duplicateCount
+        ? `已创建 ${taskCount} 个导入任务（其中 ${duplicateCount} 个同批次重复文件已关联主任务，只解析一次）`
+        : `已创建 ${taskCount} 个导入任务，正在后台解析`
+    )
     fileList.value = []
     pendingFiles.value = []
     uploadRef.value?.clearFiles()
@@ -726,7 +806,65 @@ async function openTask(task) {
   reportData.value = null
   templateLoadedModule.value = ''
   templateRules.value = []
+  showDedupEvidence.value = false
+  commitDuplicateCheck.value = null
   await loadDetail(task.id)
+}
+
+async function openHistoricalTask() {
+  const historicalId = dedupHistorical.value?.id || current.value?.duplicate_of
+  if (!historicalId) return
+  activeTab.value = 'preview'
+  previewStatus.value = ''
+  previewPage.value = 1
+  showDedupEvidence.value = false
+  commitDuplicateCheck.value = null
+  await loadDetail(historicalId)
+}
+
+function openHistoricalDocument() {
+  const entityType = dedupHistorical.value?.entity_type || ''
+  const entityNo = dedupHistorical.value?.entity_no || ''
+  const path = ENTITY_ROUTES[entityType]
+  if (!path || !entityNo) {
+    ElMessage.info('该历史任务尚未生成正式业务单据')
+    return
+  }
+  drawer.value = false
+  router.push({ path, query: { keyword: entityNo } })
+}
+
+async function confirmDuplicateContinue() {
+  if (!current.value) return
+  try {
+    await documentImportApi.duplicateDecision(
+      current.value.id,
+      'confirm_continue',
+      '页面核对差异后确认继续导入'
+    )
+    ElMessage.success('已记录：确认继续导入')
+    await loadDetail(current.value.id)
+    loadTasks(true)
+    openCommit()
+  } catch {
+    /* 拦截器统一提示 */
+  }
+}
+
+async function markDuplicateDifferent() {
+  if (!current.value) return
+  try {
+    await documentImportApi.duplicateDecision(
+      current.value.id,
+      'mark_different',
+      '页面标记为不同单据'
+    )
+    ElMessage.success('已标记为不同单据，可正常提交导入')
+    await loadDetail(current.value.id)
+    loadTasks(true)
+  } catch {
+    /* 拦截器统一提示 */
+  }
 }
 
 async function loadPreview() {
@@ -1030,6 +1168,9 @@ async function onQuickProductCreated(created) {
 
 function openCommit() {
   commitOptions.allow_low_confidence = false
+  commitOptions.confirm_duplicate = false
+  commitOptions.duplicate_decision = ''
+  commitDuplicateCheck.value = null
   commitVisible.value = true
 }
 
@@ -1040,11 +1181,24 @@ async function submitCommit() {
     const result = await documentImportApi.commit(current.value.id, {
       ...commitOptions,
     })
+    if (result.requires_confirmation) {
+      // 高度疑似重复：默认不自动导入，展示关键字段差异交由员工确认
+      commitDuplicateCheck.value = result.duplicate_check || null
+      await loadDetail(current.value.id)
+      loadTasks(true)
+      return
+    }
+    commitDuplicateCheck.value = null
     ElMessage.success(
       `导入完成：成功 ${result.imported} 行，跳过 ${result.skipped} 行，失败 ${result.failed} 行`
     )
+    if (result.blocked_by_duplicate) {
+      ElMessage.warning(result.duplicate_check?.message || '确定重复：已阻止重复创建正式业务记录')
+    }
     rememberTargetModule(current.value.module)
     commitVisible.value = false
+    commitOptions.confirm_duplicate = false
+    commitOptions.duplicate_decision = ''
     await loadDetail(current.value.id)
     loadTasks(true)
   } catch {
@@ -1052,6 +1206,12 @@ async function submitCommit() {
   } finally {
     committing.value = false
   }
+}
+
+async function confirmCommitDuplicate(decision) {
+  commitOptions.duplicate_decision = decision
+  commitOptions.confirm_duplicate = decision === 'confirm_continue'
+  await submitCommit()
 }
 
 async function cancelTask() {
@@ -1401,6 +1561,22 @@ onBeforeUnmount(() => {
         :title="uploadError"
         data-testid="document-import-upload-error"
       />
+      <el-alert
+        v-if="batchDuplicates.length"
+        type="warning"
+        show-icon
+        :closable="true"
+        class="notice"
+        :title="`本批次发现 ${batchDuplicates.length} 个重复文件，已关联主任务且只解析一次`"
+        data-testid="document-import-batch-duplicates"
+        @close="batchDuplicates = []"
+      >
+        <template #default>
+          <div v-for="item in batchDuplicates" :key="item.task_no" class="batch-duplicate-line">
+            {{ item.message }}
+          </div>
+        </template>
+      </el-alert>
 
       <div class="upload-actions">
         <el-button
@@ -1462,7 +1638,9 @@ onBeforeUnmount(() => {
             <div class="file-name">
               <el-icon><Document /></el-icon>
               <span>{{ row.filename }}</span>
-              <el-tag v-if="row.duplicate_of" size="small" type="warning" effect="plain">重复上传</el-tag>
+              <el-tag v-if="dedupTag(row)" size="small" :type="dedupTag(row).type" effect="plain">
+                {{ dedupTag(row).text }}
+              </el-tag>
             </div>
             <div class="file-meta">
               {{ row.task_no }} · {{ row.source_label || row.file_type.toUpperCase() }} · {{ fileSize(row.file_size) }}
@@ -1545,6 +1723,119 @@ onBeforeUnmount(() => {
             <div v-if="current.error_message" class="detail-error">{{ current.error_message }}</div>
           </div>
           <el-button text @click="drawer = false"><el-icon><Close /></el-icon></el-button>
+        </div>
+
+        <div v-if="hasDedupAlert" class="dedup-panel" data-testid="document-import-dedup-banner">
+          <el-alert
+            :type="dedupLevel === 'duplicate' || current.status === 'DUPLICATE' ? 'error' : (dedupLevel === 'suspected' ? 'warning' : 'info')"
+            show-icon
+            :closable="false"
+            :title="`${dedupInfo?.label || statusMeta(current.status).text} · ${dedupInfo?.match_label || '重复识别'}`"
+            :description="dedupInfo?.message || current.error_message"
+          />
+          <div v-if="current.dedup_state === 'confirmed_new'" class="dedup-resolved">
+            已人工标记为不同单据，可正常提交导入（正式业务唯一约束仍然生效）。
+          </div>
+          <div v-else-if="current.dedup_state === 'confirmed_continue'" class="dedup-resolved">
+            已人工确认继续导入，提交时将记录处理依据（正式业务唯一约束仍然生效）。
+          </div>
+          <template v-if="!dedupIsRestricted && dedupHistorical">
+            <div class="dedup-history">
+              <span>历史任务：{{ dedupHistorical.task_no || '-' }}</span>
+              <span>原始上传人：{{ dedupHistorical.username || '-' }}</span>
+              <span>原始上传时间：{{ timeText(dedupHistorical.created_at) }}</span>
+              <span>历史状态：{{ statusMeta(dedupHistorical.status).text }}</span>
+              <span>
+                {{ dedupHistorical.has_formal_document
+                  ? `已生成正式业务单据${dedupHistorical.entity_no ? '：' + dedupHistorical.entity_no : ''}`
+                  : '尚未生成正式业务单据' }}
+              </span>
+            </div>
+            <el-table
+              v-if="dedupComparable.length"
+              :data="dedupComparable"
+              size="small"
+              border
+              class="dedup-table"
+              data-testid="document-import-dedup-comparison"
+            >
+              <el-table-column prop="label" label="字段" width="120" />
+              <el-table-column prop="current" label="当前文件" />
+              <el-table-column prop="historical" label="历史单据" />
+              <el-table-column label="差异" width="92" align="center">
+                <template #default="{ row }">
+                  <el-tag v-if="row.different" size="small" type="danger" effect="plain">有差异</el-tag>
+                  <el-tag v-else size="small" type="success" effect="plain">一致</el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="dedup-actions">
+              <el-button v-if="dedupHistorical.id" size="small" @click="openHistoricalTask">
+                查看历史记录
+              </el-button>
+              <el-button
+                v-if="dedupHistorical.has_formal_document && dedupHistorical.entity_no"
+                size="small"
+                @click="openHistoricalDocument"
+              >
+                查看历史正式单据
+              </el-button>
+              <el-button size="small" @click="showDedupEvidence = !showDedupEvidence">
+                {{ showDedupEvidence ? '收起重复识别依据' : '查看重复识别依据' }}
+              </el-button>
+              <el-button
+                v-if="dedupLevel === 'suspected' && !['confirmed_new', 'confirmed_continue'].includes(current.dedup_state) && current.status === 'PREVIEW_READY'"
+                size="small"
+                type="primary"
+                data-testid="document-import-dedup-continue"
+                @click="confirmDuplicateContinue"
+              >
+                确认继续导入
+              </el-button>
+              <el-button
+                v-if="dedupLevel === 'suspected' && !['confirmed_new', 'confirmed_continue'].includes(current.dedup_state) && current.status === 'PREVIEW_READY'"
+                size="small"
+                data-testid="document-import-dedup-different"
+                @click="markDuplicateDifferent"
+              >
+                标记为不同单据
+              </el-button>
+              <el-button size="small" text @click="drawer = false">返回上传列表</el-button>
+            </div>
+            <div v-if="showDedupEvidence" class="dedup-evidence" data-testid="document-import-dedup-evidence">
+              <div>命中的指纹类型：{{ dedupInfo?.match_label || dedupInfo?.match_type || '-' }}</div>
+              <div>
+                算法版本：内容指纹 v{{ dedupInfo?.algorithm_version?.content || '-' }} / 业务指纹
+                v{{ dedupInfo?.algorithm_version?.business || '-' }}
+              </div>
+              <div>
+                提取方式：{{ current.extract_method || '-' }}；提取置信度：{{ Math.round((dedupInfo?.extract_confidence || 0) * 100) }}%
+              </div>
+              <div v-if="dedupInfo?.matched_fields?.length">
+                匹配字段：{{ dedupInfo.matched_fields.join('、') }}
+              </div>
+              <div v-if="dedupInfo?.diff_fields?.length">
+                差异字段：{{ dedupInfo.diff_fields.map((item) => item.label).join('、') }}
+              </div>
+              <div>判定原因：{{ dedupInfo?.message || '-' }}</div>
+            </div>
+          </template>
+          <template v-else-if="dedupIsRestricted">
+            <div class="dedup-restricted">
+              {{ dedupInfo?.message || '企业内已存在相同或疑似重复单据，请联系有权限人员核对。' }}
+            </div>
+            <div class="dedup-actions">
+              <el-button size="small" text @click="drawer = false">返回上传列表</el-button>
+            </div>
+          </template>
+          <template v-else>
+            <div class="dedup-actions">
+              <el-button v-if="current.duplicate_of" size="small" @click="openHistoricalTask">
+                查看历史记录
+              </el-button>
+              <el-button size="small" text @click="drawer = false">返回上传列表</el-button>
+            </div>
+          </template>
         </div>
 
         <div class="detail-toolbar">
@@ -2161,6 +2452,61 @@ onBeforeUnmount(() => {
     <el-dialog v-model="commitVisible" title="提交导入" width="520px">
       <div class="commit-tip">
         将把「可导入 + 需确认」的行写入 ERP；错误行会被跳过并在报告里列出，不会静默丢弃。
+      </div>
+      <el-alert
+        v-if="current?.dedup?.level === 'duplicate'"
+        type="error"
+        show-icon
+        :closable="false"
+        class="notice"
+        title="确定重复：提交将被阻止，不会重复创建正式业务记录"
+        :description="current.dedup.message"
+        data-testid="document-import-commit-duplicate-alert"
+      />
+      <div v-if="commitDuplicateCheck" class="commit-dedup" data-testid="document-import-commit-dedup">
+        <el-alert
+          type="warning"
+          show-icon
+          :closable="false"
+          title="高度疑似重复：请核对差异后确认是否继续导入"
+          :description="commitDuplicateCheck.message"
+        />
+        <el-table
+          v-if="commitDuplicateCheck.comparison?.length"
+          :data="commitDuplicateCheck.comparison"
+          size="small"
+          border
+          class="dedup-table"
+        >
+          <el-table-column prop="label" label="字段" width="110" />
+          <el-table-column prop="current" label="当前文件" />
+          <el-table-column prop="historical" label="历史单据" />
+          <el-table-column label="差异" width="88" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.different" size="small" type="danger" effect="plain">有差异</el-tag>
+              <el-tag v-else size="small" type="success" effect="plain">一致</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="dedup-actions">
+          <el-button
+            size="small"
+            type="primary"
+            :loading="committing"
+            data-testid="document-import-commit-confirm-continue"
+            @click="confirmCommitDuplicate('confirm_continue')"
+          >
+            确认继续导入
+          </el-button>
+          <el-button
+            size="small"
+            :loading="committing"
+            data-testid="document-import-commit-mark-different"
+            @click="confirmCommitDuplicate('mark_different')"
+          >
+            标记为不同单据并导入
+          </el-button>
+        </div>
       </div>
       <el-alert
         v-if="current?.module === 'inbound'"
@@ -2834,6 +3180,71 @@ onBeforeUnmount(() => {
 
 .original-hint {
   line-height: 1.7;
+}
+
+.batch-duplicate-line {
+  line-height: 1.7;
+}
+
+.dedup-panel {
+  margin: 10px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border-light, #e5e7eb);
+  border-radius: 10px;
+  background: var(--erp-bg-subtle, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dedup-resolved {
+  font-size: 12px;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.dedup-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 12px;
+  color: var(--text-secondary, #4b5563);
+}
+
+.dedup-table {
+  width: 100%;
+}
+
+.dedup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.dedup-evidence {
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--text-secondary, #4b5563);
+  background: #fff;
+  border: 1px dashed var(--border-light, #d1d5db);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.dedup-restricted {
+  font-size: 13px;
+  color: #92400e;
+}
+
+.commit-dedup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0;
 }
 
 @media (max-width: 1100px) {

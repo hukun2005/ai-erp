@@ -28,6 +28,15 @@
 | `result_json` | text | 解析摘要、分类候选、失败明细、撤销记录 |
 | `error_message` | text | 可读错误 |
 | `duplicate_of` | int nullable | 命中的历史任务 id |
+| `tenant_id` | varchar(40) index | 企业/租户范围（默认 `default`），重复检测按租户隔离 |
+| `content_fingerprint` / `content_fp_version` | varchar(64) / varchar(10) | 规范化内容指纹及算法版本（7.0） |
+| `content_kind` / `extract_method` / `extract_confidence` | varchar / varchar / float | 内容类型、提取方式（`structured_parse` / `none`）、提取置信度 |
+| `fingerprint_at` / `fingerprint_summary` | datetime / text | 指纹生成时间与摘要（工作表数、行数等） |
+| `business_fingerprint` / `business_fp_version` / `business_key` | varchar | 业务字段指纹、算法版本、业务身份键（模块 + 往来单位 + 单号） |
+| `business_summary_json` | text | 业务字段规范化摘要（用于对比差异与疑似相似度判断） |
+| `dedup_state` / `dedup_decision_json` | varchar(20) / text | 判定级别（duplicate/suspected/new/confirmed_*）与可解释判定依据 |
+| `dedup_lock_key` | varchar(120) nullable unique | 文件级并发锁键 `tenant:sha256`，仅主任务持有 |
+| `commit_key` | varchar(120) nullable unique | 提交幂等锁键 `tenant:business_fingerprint`，无正式写入或撤销时释放 |
 | `created_at` / `updated_at` / `started_at` / `finished_at` | datetime | |
 
 关系：`rows` 一对多，级联删除。
@@ -121,6 +130,7 @@
 ## 5. 索引与性能
 
 - `task_no` 唯一、`batch_no`、`username`、`file_sha256`、`status`、`module` 均有索引；
+- 7.0 新增：`ux_document_import_tasks_dedup_lock (dedup_lock_key)`、`ux_document_import_tasks_commit_key (commit_key)` 唯一索引，`tenant_id`、`content_fingerprint`、`business_fingerprint`、`business_key`、`dedup_state` 普通索引；
 - `rows.task_id` 与 `rows.status` 有索引；
 - 首页列表只查任务表，不加载行；
 - 预览分页查询在 Python 层按任务行排序切页（单任务最多 5000 行），避免 SQLite 复杂分页；
@@ -130,4 +140,5 @@
 
 - 未引入 Alembic；新表由现有 `ensure_schema()` 使用的 `Base.metadata.create_all()` 自动创建；
 - 旧数据库升级后首次启动会自动补建三张新表，不需要手工迁移；
+- 7.0 的重复识别字段由 `ensure_schema()` 中 `_ensure_document_import_dedup()` 增量补列、回填历史租户与主任务锁键并创建索引；历史指纹字段允许为空，按需渐进补齐，不重新解析历史文件；
 - 所有新字段均可空或有默认值，不影响旧数据。

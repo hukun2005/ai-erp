@@ -44,29 +44,100 @@
 权限：`document:import`，`multipart/form-data`：
 
 - `files`：一个或多个文件
-- `allow_duplicate`：`true` 时忽略历史重复提示
+- `allow_duplicate`：`true` 时忽略历史重复提示（创建关联审计任务，但确定重复仍会在提交时被阻止）
+- `module`：可选，入口上下文预选的业务类型
 
-正常响应：
+正常响应（7.0 起附带同批次重复清单与耗时统计）：
 
 ```json
 {
   "tasks": [{ "id": 1, "task_no": "DI...", "status": "UPLOADED", "module": "" }],
   "duplicates": [],
-  "batch_no": "B..."
+  "batch_duplicates": [
+    {
+      "filename": "重复文件.xlsx",
+      "task_no": "DI...",
+      "primary_task_no": "DI...",
+      "primary_filename": "原始文件.xlsx",
+      "message": "同一批次内与「原始文件.xlsx」内容完全相同，已关联主任务 ...，只解析一次"
+    }
+  ],
+  "batch_no": "B...",
+  "timings": { "sha256_ms": 0.4, "dedup_query_ms": 1.2, "ocr_ms": 0, "total_upload_ms": 8.5 }
 }
 ```
 
-检测到同一用户上传过相同 SHA256 文件且 `allow_duplicate` 未设置：
+检测到同一企业（租户）内存在相同 SHA-256 文件且 `allow_duplicate` 未设置：
 
 ```json
 {
   "tasks": [],
-  "duplicates": [{ "id": 3, "task_no": "DI...", "filename": "客户.xlsx", "status": "COMPLETED" }],
-  "message": "检测到历史导入任务，请选择查看历史结果，或确认创建新任务"
+  "duplicates": [
+    {
+      "level": "duplicate",
+      "label": "确定重复",
+      "match_type": "sha256",
+      "match_label": "文件 SHA-256 完全一致",
+      "id": 3,
+      "task_no": "DI...",
+      "filename": "客户.xlsx",
+      "username": "admin",
+      "created_at": "2026-12-26T10:00:00",
+      "status": "COMPLETED",
+      "has_formal_document": true,
+      "entity_no": "SO-2026-001",
+      "restricted": false,
+      "message": "发现完全相同文件：原上传人 admin，上传时间 ...，当前状态 COMPLETED",
+      "historical": { "id": 3, "task_no": "DI...", "filename": "客户.xlsx" }
+    }
+  ],
+  "batch_duplicates": [],
+  "message": "检测到历史导入任务，请选择查看历史结果，或确认创建新任务",
+  "timings": { "sha256_ms": 0.3, "dedup_query_ms": 0.8, "total_upload_ms": 6.1 }
 }
 ```
 
-注意：上传响应中的任务尚未解析（`UPLOADED`）。解析在响应返回后由后台任务执行，需轮询任务详情。
+无权限查看历史任务时，`duplicates[0]` 返回 `restricted=true`，仅含统一提示语，`id/task_no/filename/username` 为空，不泄露历史详情。
+
+注意：上传响应中的任务尚未解析（`UPLOADED`）。解析在响应返回后由后台任务执行，需轮询任务详情。任务详情新增 `dedup`（判定级别、依据、对比表、历史任务摘要）、`content_fingerprint`、`business_fingerprint`、`dedup_state`、`extract_method`、`extract_confidence` 等字段。
+
+### POST `/tasks/{id}/duplicate-decision`
+
+权限：`document:import`。记录重复单据的人工处理结果：
+
+```json
+{ "decision": "confirm_continue", "reason": "核对后确认继续导入" }
+```
+
+`decision` 仅允许 `confirm_continue`（确认继续导入）或 `mark_different`（标记为不同单据）；结果写入任务审计日志。已记录后再次提交无需重复确认，但正式业务唯一约束仍然生效。
+
+### GET `/tasks/{id}/duplicate-check`
+
+权限：`document:view`。返回当前任务的重复识别依据与候选对比（`{"task_id": 1, "dedup": {...}}`），用于「查看重复识别依据」。
+
+### POST `/tasks/{id}/commit` 的疑似重复响应
+
+高度疑似重复且未人工确认时返回 200，不写入任何正式记录，任务保持 `PREVIEW_READY`：
+
+```json
+{
+  "status": "PREVIEW_READY",
+  "imported": 0,
+  "skipped": 0,
+  "failed": 0,
+  "requires_confirmation": true,
+  "duplicate_check": {
+    "level": "suspected",
+    "label": "高度疑似重复",
+    "message": "...",
+    "comparison": [
+      { "field": "doc_no", "label": "单据编号", "current": "PO-002", "historical": "PO-001", "different": true }
+    ]
+  }
+}
+```
+
+请求体 `options` 可携带 `confirm_duplicate: true`（等同 `duplicate_decision: "confirm_continue"`）或 `duplicate_decision: "mark_different"` 继续导入。确定重复返回 `blocked_by_duplicate: true`、`imported: 0`、逐行失败原因（含「已存在」），不写业务表。
 
 ## 任务查询
 

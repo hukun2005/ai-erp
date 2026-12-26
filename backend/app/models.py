@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -3096,10 +3096,17 @@ class DocumentImportTask(Base):
     """
 
     __tablename__ = "document_import_tasks"
+    __table_args__ = (
+        # 数据库级并发幂等保护：同一租户同一文件只允许一个主任务持有锁键（NULL 不参与唯一约束）
+        Index("ux_document_import_tasks_dedup_lock", "dedup_lock_key", unique=True),
+        # 业务提交幂等锁：同一业务指纹/内容指纹只允许一个任务写入正式业务记录
+        Index("ux_document_import_tasks_commit_key", "commit_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     task_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     batch_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
     username: Mapped[str] = mapped_column(String(50), default="", index=True)
     role: Mapped[str] = mapped_column(String(20), default="")
     filename: Mapped[str] = mapped_column(String(200), default="")
@@ -3123,6 +3130,24 @@ class DocumentImportTask(Base):
     result_json: Mapped[str] = mapped_column(Text, default="{}")
     error_message: Mapped[str] = mapped_column(Text, default="")
     duplicate_of: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    # ---- 智能重复单据识别 7.0：文件级 / 内容级 / 业务级指纹与判定证据 ----
+    content_fingerprint: Mapped[str] = mapped_column(String(64), default="", index=True)
+    content_fp_version: Mapped[str] = mapped_column(String(10), default="")
+    content_kind: Mapped[str] = mapped_column(String(20), default="")
+    extract_method: Mapped[str] = mapped_column(String(20), default="")
+    extract_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    fingerprint_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    fingerprint_summary: Mapped[str] = mapped_column(Text, default="{}")
+    business_fingerprint: Mapped[str] = mapped_column(String(64), default="", index=True)
+    business_fp_version: Mapped[str] = mapped_column(String(10), default="")
+    business_key: Mapped[str] = mapped_column(String(160), default="", index=True)
+    business_summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    dedup_state: Mapped[str] = mapped_column(String(20), default="", index=True)
+    dedup_decision_json: Mapped[str] = mapped_column(Text, default="{}")
+    # 主任务文件锁键（tenant:sha256），显式允许重复导入的任务与同批次重复任务为 NULL
+    dedup_lock_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, default=None)
+    # 业务提交幂等锁键（tenant:business_fingerprint），写入成功后持有
+    commit_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)

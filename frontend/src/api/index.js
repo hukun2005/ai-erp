@@ -835,6 +835,9 @@ export const documentImportApi = {
   templates: (params) => http.get('/document-import/templates', { params }),
   setTemplateStatus: (id, status) => http.post(`/document-import/templates/${id}/status`, { status }),
   commit: (id, options = {}) => http.post(`/document-import/tasks/${id}/commit`, { options }),
+  duplicateDecision: (id, decision, reason = '') =>
+    http.post(`/document-import/tasks/${id}/duplicate-decision`, { decision, reason }),
+  duplicateCheck: (id) => http.get(`/document-import/tasks/${id}/duplicate-check`),
   cancel: (id, reason = '') => http.post(`/document-import/tasks/${id}/cancel`, { reason }),
   retry: (id, options = {}) => http.post(`/document-import/tasks/${id}/retry`, { options }),
   undo: (id) => http.post(`/document-import/tasks/${id}/undo`),
