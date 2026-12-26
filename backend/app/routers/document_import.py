@@ -6,6 +6,7 @@ HTTP 请求不会被大文件解析阻塞；前端通过任务列表轮询真实
 from __future__ import annotations
 
 import mimetypes
+import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
@@ -28,7 +29,7 @@ from ..models import (
 )
 from ..services import access_control
 from ..services.doc_import import aliases as alias_service
-from ..services.doc_import import dispatcher, registry, security, tasks, templates as template_service
+from ..services.doc_import import dedup, dispatcher, registry, security, tasks, templates as template_service
 
 router = APIRouter(prefix="/api/document-import", tags=["智能文档导入"])
 
@@ -53,6 +54,11 @@ class CommitIn(BaseModel):
 
 
 class CancelIn(BaseModel):
+    reason: str = ""
+
+
+class DuplicateDecisionIn(BaseModel):
+    decision: str = ""  # confirm_continue / mark_different
     reason: str = ""
 
 
@@ -186,33 +192,86 @@ async def upload_documents(
             detail="一次最多上传 %d 个文件" % settings.DOC_IMPORT_MAX_FILES,
         )
     target_module = _ensure_target_module(db, user, module)
+    tenant = dedup.tenant_of(user)
+    upload_started = time.perf_counter()
+    max_bytes = settings.DOC_IMPORT_MAX_MB * 1024 * 1024
 
     payloads = []
+    sha256_ms = 0.0
     for upload in files:
+        # 读取前先按声明大小拦截超大文件，避免无谓占用内存/磁盘
+        declared_size = getattr(upload, "size", None)
+        if declared_size and declared_size > max_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail="%s：单个文件不能超过 %dMB，请拆分后上传" % (upload.filename, settings.DOC_IMPORT_MAX_MB),
+            )
         content = await upload.read()
         try:
             file_type = security.detect_type(upload.filename or "", content)
         except security.DocumentRejected as exc:
             raise HTTPException(status_code=400, detail="%s：%s" % (upload.filename, exc)) from exc
-        payloads.append((upload.filename or "document", content, file_type))
+        t0 = time.perf_counter()
+        sha = security.sha256_hex(content)
+        sha256_ms += (time.perf_counter() - t0) * 1000
+        payloads.append((upload.filename or "document", content, file_type, sha))
 
-    # 幂等：同一用户重复上传同一文件时先提示历史任务，不悄悄重复导入
-    duplicates = []
+    timings: Dict[str, Any] = {
+        "sha256_ms": round(sha256_ms, 2),
+        "ocr_ms": 0.0,  # 当前支持的 Word/Excel/CSV 走结构化解析，不触发 OCR
+    }
+
+    # 第一层：企业范围内文件级重复检测（跨员工、跨时间，含失败/取消历史）
+    duplicates: List[dict] = []
     if not allow_duplicate:
-        for filename, content, _file_type in payloads:
-            previous = tasks.duplicate_task(db, security.sha256_hex(content), user.username)
+        t0 = time.perf_counter()
+        checked_sha = set()
+        for _filename, _content, _file_type, sha in payloads:
+            if sha in checked_sha:
+                continue  # 同批次内部重复交给下方同批次去重逻辑，不误报为历史重复
+            checked_sha.add(sha)
+            previous = tasks.duplicate_task(db, sha, user.username, tenant)
             if previous is not None:
-                duplicates.append(tasks.serialize_task(previous))
+                duplicates.append(dedup.duplicate_summary_for_upload(db, user, previous))
+        timings["dedup_query_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         if duplicates:
+            timings["total_upload_ms"] = round((time.perf_counter() - upload_started) * 1000, 2)
             return {
                 "tasks": [],
                 "duplicates": duplicates,
+                "batch_duplicates": [],
                 "message": "检测到历史导入任务，请选择查看历史结果，或确认创建新任务",
+                "timings": timings,
             }
+    else:
+        timings["dedup_query_ms"] = 0.0
 
     batch_no = tasks.gen_batch_no()
     created = []
-    for filename, content, _file_type in payloads:
+    batch_duplicates: List[dict] = []
+    sha_to_task: Dict[str, Any] = {}
+    for filename, content, file_type, sha in payloads:
+        if sha in sha_to_task:
+            # 同批次重复文件：保留原始文件名与顺序，关联主任务，不再创建第二个解析任务
+            primary = sha_to_task[sha]
+            dup_task = tasks.create_batch_duplicate_task(
+                db, user, filename, content, file_type, sha, batch_no, primary, tenant, target_module
+            )
+            created.append(dup_task)
+            batch_duplicates.append(
+                {
+                    "filename": dup_task.filename,
+                    "task_no": dup_task.task_no,
+                    "task_id": dup_task.id,
+                    "primary_task_no": primary.task_no,
+                    "primary_task_id": primary.id,
+                    "primary_filename": primary.filename,
+                    "file_sha256": sha,
+                    "message": "同一批次内与「%s」内容完全相同，已关联主任务 %s，只解析一次"
+                    % (primary.filename, primary.task_no),
+                }
+            )
+            continue
         try:
             task, _previous = tasks.create_task(
                 db,
@@ -220,12 +279,28 @@ async def upload_documents(
                 filename,
                 content,
                 batch_no,
-                allow_duplicate=True,
+                allow_duplicate=allow_duplicate,
                 target_module=target_module,
+                tenant_id=tenant,
             )
         except security.DocumentRejected as exc:
             db.rollback()
             raise HTTPException(status_code=400, detail="%s：%s" % (filename, exc)) from exc
+        except FileExistsError:
+            # 并发竞态：其他请求已抢先创建主任务 → 回滚本批未提交任务，返回历史重复提示
+            db.rollback()
+            winner = tasks.duplicate_task(db, sha, user.username, tenant)
+            if winner is not None:
+                duplicates.append(dedup.duplicate_summary_for_upload(db, user, winner))
+            timings["total_upload_ms"] = round((time.perf_counter() - upload_started) * 1000, 2)
+            return {
+                "tasks": [],
+                "duplicates": duplicates,
+                "batch_duplicates": [],
+                "message": "检测到历史导入任务，请选择查看历史结果，或确认创建新任务",
+                "timings": timings,
+            }
+        sha_to_task[sha] = task
         created.append(task)
 
     db.commit()
@@ -238,12 +313,16 @@ async def upload_documents(
             detail="%s（%s，%d 字节），任务 %s" % (task.filename, task.file_type, task.file_size, task.task_no),
             request=request,
         )
-        background_tasks.add_task(tasks.process_task_by_id, task.id)
+        if task.status != "DUPLICATE":
+            background_tasks.add_task(tasks.process_task_by_id, task.id)
 
+    timings["total_upload_ms"] = round((time.perf_counter() - upload_started) * 1000, 2)
     return {
         "tasks": [tasks.serialize_task(task) for task in created],
         "duplicates": [],
+        "batch_duplicates": batch_duplicates,
         "batch_no": batch_no,
+        "timings": timings,
     }
 
 
@@ -713,8 +792,68 @@ def original_file(task_id: int, db: Session = Depends(get_db), user: User = Depe
     dependencies=[Depends(require_perm("document:view"))],
 )
 def find_duplicates(sha256: str = Query(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    previous = tasks.duplicate_task(db, sha256, user.username)
-    return {"duplicate": tasks.serialize_task(previous) if previous else None}
+    previous = tasks.duplicate_task(db, sha256, user.username, dedup.tenant_of(user))
+    if previous is None:
+        return {"duplicate": None, "check": None}
+    entry = dedup.duplicate_summary_for_upload(db, user, previous)
+    return {
+        "duplicate": entry if entry.get("restricted") else tasks.serialize_task(previous),
+        "check": entry,
+    }
+
+
+@router.post(
+    "/tasks/{task_id}/duplicate-decision",
+    summary="记录重复单据的人工处理结果（继续导入 / 标记为不同单据）",
+    dependencies=[Depends(require_perm("document:import"))],
+)
+def duplicate_decision(
+    task_id: int,
+    payload: DuplicateDecisionIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_perm("document:import")),
+):
+    task = _task_or_404(db, task_id, user)
+    decision = (payload.decision or "").strip()
+    if decision not in ("confirm_continue", "mark_different"):
+        raise HTTPException(status_code=400, detail="处理结果只能是确认继续导入或标记为不同单据")
+    if task.status in ("IMPORTING", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED", "DUPLICATE"):
+        raise HTTPException(status_code=400, detail="当前任务状态不允许记录重复处理结果")
+    options = tasks._loads(task.options_json, {})
+    options["duplicate_decision"] = decision
+    options["duplicate_decision_reason"] = (payload.reason or "")[:200]
+    task.options_json = tasks._dumps(options)
+    task.dedup_state = "confirmed_new" if decision == "mark_different" else "confirmed_continue"
+    label = "确认继续导入" if decision == "confirm_continue" else "标记为不同单据"
+    tasks._append_audit(
+        task,
+        "duplicate_decision",
+        "人工处理重复提示：%s%s" % (label, ("（%s）" % payload.reason) if payload.reason else ""),
+        user.username,
+    )
+    db.add(task)
+    db.commit()
+    record(
+        username=user.username,
+        role=user.role,
+        action="重复单据人工处理",
+        resource="智能文档导入",
+        detail="任务 %s：%s" % (task.task_no, label),
+        request=request,
+    )
+    return {"task": tasks.serialize_task(task), "decision": decision}
+
+
+@router.get(
+    "/tasks/{task_id}/duplicate-check",
+    summary="查看重复识别依据与候选对比",
+    dependencies=[Depends(require_perm("document:view"))],
+)
+def duplicate_check(task_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    task = _task_or_404(db, task_id, user)
+    decision = dedup.evaluate_task_dedup(db, task, viewer=user, persist=False)
+    return {"task_id": task.id, "dedup": decision}
 
 
 @router.get(

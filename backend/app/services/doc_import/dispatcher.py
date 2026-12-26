@@ -36,7 +36,7 @@ from ...models import (
 from ...scoping import own_scope
 from ...utils import gen_order_no
 from .. import access_control
-from . import mapping, matching, normalize, registry, validation
+from . import dedup, mapping, matching, normalize, registry, validation
 from .. import units as unit_service
 from ..stock import apply_stock_change, default_location, default_warehouse
 
@@ -865,6 +865,59 @@ def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[d
     db.add(task)
     db.flush()
 
+    # ---- 统一重复判定引擎：确定重复始终阻止；疑似重复必须人工确认；数据库唯一锁保证幂等 ----
+    guard = dedup.check_commit_duplicate(db, task, user, options)
+    if guard.get("blocked"):
+        return _block_task_by_duplicate(db, task, guard.get("decision") or {}, options)
+    if guard.get("requires_confirmation"):
+        decision = guard.get("decision") or {}
+        task.status = "PREVIEW_READY"
+        task.finished_at = None
+        task.error_message = ""
+        db.add(task)
+        db.flush()
+        return {
+            "status": task.status,
+            "imported": 0,
+            "skipped": 0,
+            "failed": 0,
+            "failures": [],
+            "results": [],
+            "requires_confirmation": True,
+            "duplicate_check": decision,
+        }
+    conflict = dedup.acquire_commit_key(db, task)
+    if conflict is not None:
+        decision = {
+            "level": dedup.LEVEL_DUPLICATE,
+            "label": dedup.LEVEL_LABELS[dedup.LEVEL_DUPLICATE],
+            "match_type": "commit_key",
+            "match_label": dedup.MATCH_TYPE_LABELS["commit_key"],
+            "message": "确定重复：相同业务指纹的任务 %s 已存在或正在导入，不能重复创建"
+            % (conflict.get("conflict_task_no") or ""),
+            "reasons": ["数据库提交幂等锁命中：同一业务指纹已有任务正在或已经导入"],
+            "matched_fingerprint_type": "commit_key",
+            "algorithm_version": {"content": dedup.CONTENT_FP_VERSION, "business": dedup.BUSINESS_FP_VERSION},
+            "confidence": 1.0,
+            "extract_confidence": float(task.extract_confidence or 0.0),
+            "ocr_confidence": None,
+            "matched_fields": ["business_fingerprint"],
+            "diff_fields": [],
+            "comparison": [],
+            "historical": None,
+            "restricted": False,
+            "evidence": {
+                "commit_key": dedup.commit_lock_key(task),
+                "conflict_task_id": conflict.get("conflict_task_id"),
+                "conflict_task_no": conflict.get("conflict_task_no"),
+                "conflict_status": conflict.get("status"),
+            },
+            "checked_at": dt.datetime.now().isoformat(timespec="seconds"),
+        }
+        task.dedup_state = dedup.LEVEL_DUPLICATE
+        task.dedup_decision_json = json.dumps(decision, ensure_ascii=False, default=str)
+        return _block_task_by_duplicate(db, task, decision, options)
+
     stock_ready = None
     if module == "product" and any(
         _loads(row.normalized_json, {}).get("opening_stock") for row in task.rows if not row.excluded
@@ -1034,6 +1087,9 @@ def commit_task(db: Session, task: DocumentImportTask, user, options: Optional[d
         ensure_ascii=False,
     )
     task.error_message = "" if failed == 0 else "%d 行导入失败，可在预览中查看原因" % failed
+    if not imported:
+        # 本次没有写入任何正式记录：释放提交幂等锁，修正数据后仍可安全重试
+        task.commit_key = None
     db.add(task)
 
     # 真实成功的映射才沉淀为学习规则与模板版本
@@ -1064,6 +1120,59 @@ def _apply_row_result(row, status: str, info: dict) -> None:
     row.entity_id = info.get("entity_id")
     row.entity_no = str(info.get("entity_no") or "")
     row.error = str(info.get("error") or "")
+
+
+def _block_task_by_duplicate(
+    db: Session, task: DocumentImportTask, decision: dict, options: dict
+) -> dict:
+    """确定重复：不写入任何正式业务记录，逐行标记失败原因并返回可读统计。"""
+    reason = str(decision.get("message") or "确定重复，不能重复创建正式业务记录")
+    rows = [
+        row
+        for row in task.rows
+        if not row.excluded and row.status not in ("imported", "excluded")
+    ]
+    failures: List[dict] = []
+    results: List[dict] = []
+    for row in rows:
+        row.status = "failed"
+        row.error = reason
+        row.entity_type = ""
+        row.entity_id = None
+        row.entity_no = ""
+        db.add(row)
+        failures.append({"row": row.row_no, "reason": reason})
+        results.append({"row_no": row.row_no, "status": "failed", "error": reason})
+    task.status = "FAILED"
+    task.success_count = 0
+    task.skipped_count = 0
+    task.failed_count = len(rows)
+    task.finished_at = dt.datetime.now()
+    task.error_message = reason[:500]
+    task.commit_key = None
+    task.result_json = json.dumps(
+        {
+            "results": results[:200],
+            "failures": failures[:200],
+            "options": options,
+            "duplicate_check": decision,
+            "finished_at": task.finished_at.isoformat(timespec="seconds"),
+        },
+        ensure_ascii=False,
+        default=str,
+    )
+    db.add(task)
+    db.flush()
+    return {
+        "status": task.status,
+        "imported": 0,
+        "skipped": 0,
+        "failed": len(rows),
+        "failures": failures[:50],
+        "results": results[:200],
+        "blocked_by_duplicate": True,
+        "duplicate_check": decision,
+    }
 
 
 def retry_failed(db: Session, task: DocumentImportTask, user, options: Optional[dict] = None) -> dict:
@@ -1242,6 +1351,7 @@ def undo_task(db: Session, task: DocumentImportTask, user) -> dict:
     db.add(task)
     if undone and not blocked:
         task.status = "CANCELLED"
+        task.commit_key = None  # 撤销后释放业务提交幂等锁，允许合法重新导入
     result = _loads(task.result_json, {})
     result["undo"] = {"undone": undone, "blocked": blocked, "details": details}
     task.result_json = json.dumps(result, ensure_ascii=False)

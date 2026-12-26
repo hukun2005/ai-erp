@@ -8,17 +8,19 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import time
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import delete as sa_delete, select
+from sqlalchemy import delete as sa_delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...config import settings
 from ...database import SessionLocal
 from ...models import DocumentImportRow, DocumentImportTask, User
-from . import classifier, dispatcher, mapping, matching, normalize, parsers, registry, security, templates, validation
+from . import classifier, dedup, dispatcher, mapping, matching, normalize, parsers, registry, security, templates, validation
 
 logger = logging.getLogger(__name__)
 
@@ -65,14 +67,34 @@ def gen_batch_no() -> str:
     return "B%s%s" % (dt.datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:4].upper())
 
 
-def duplicate_task(db: Session, sha256: str, username: str) -> Optional[DocumentImportTask]:
-    return db.scalar(
+def duplicate_task(
+    db: Session,
+    sha256: str,
+    username: Optional[str] = None,
+    tenant_id: Optional[str] = None,
+) -> Optional[DocumentImportTask]:
+    """企业范围内按文件 SHA-256 查找历史任务（跨员工、跨时间，含取消/失败记录）。
+
+    ``username`` 参数仅为兼容旧调用保留；实际范围由租户（企业）决定，
+    返回给用户前必须再做数据权限过滤，不能绕过任务归属与 document:manage 权限。
+    """
+    if not sha256:
+        return None
+    tenant = tenant_id or "default"
+    stmt = (
         select(DocumentImportTask)
+        .where(DocumentImportTask.tenant_id == tenant)
         .where(DocumentImportTask.file_sha256 == sha256)
-        .where(DocumentImportTask.username == username)
-        .where(DocumentImportTask.status != "CANCELLED")
-        .order_by(DocumentImportTask.id.desc())
+        .where(DocumentImportTask.status != "DUPLICATE")
     )
+    primary = db.scalars(
+        stmt.where(DocumentImportTask.dedup_lock_key.is_not(None))
+        .order_by(DocumentImportTask.id.asc())
+        .limit(1)
+    ).first()
+    if primary is not None:
+        return primary
+    return db.scalars(stmt.order_by(DocumentImportTask.id.asc()).limit(1)).first()
 
 
 def create_task(
@@ -83,35 +105,119 @@ def create_task(
     batch_no: str,
     allow_duplicate: bool = False,
     target_module: str = "",
+    tenant_id: Optional[str] = None,
 ) -> Tuple[DocumentImportTask, Optional[DocumentImportTask]]:
-    """校验并落盘，返回 (新任务, 命中的历史任务)；历史任务非空且不允许重复时抛出 409。
+    """校验并落盘，返回 (新任务, 命中的历史任务)；历史任务非空且不允许重复时抛出 FileExistsError。
 
-    ``target_module`` 是调用方（全局入口/业务中心上下文）显式预选的业务类型；
-    解析完成后按该类型映射，而不是采用自动识别结果。空值保持原有自动识别行为。
+    并发保护：主任务携带唯一锁键 ``tenant:sha256``，依赖数据库唯一索引保证
+    同一企业同一文件并发上传只会有一个请求成功创建主解析任务，其余请求转为
+    历史重复提示或（显式允许重复时）关联到主任务的审计任务。
     """
     file_type = security.detect_type(filename, content)
     sha = security.sha256_hex(content)
-    previous = duplicate_task(db, sha, user.username)
+    tenant = tenant_id or dedup.tenant_of(user)
+    previous = duplicate_task(db, sha, user.username, tenant)
     if previous is not None and not allow_duplicate:
         raise FileExistsError(previous.task_no)
     relative, _ = security.store_file(content, filename, file_type, batch_no)
+    options: Dict[str, object] = {}
+    if target_module:
+        options["target_module"] = target_module
+    if allow_duplicate:
+        options["allow_duplicate"] = True
+
+    def _build_task(linked: Optional[DocumentImportTask], lock_key: Optional[str]) -> DocumentImportTask:
+        return DocumentImportTask(
+            task_no=gen_task_no(),
+            batch_no=batch_no,
+            tenant_id=tenant,
+            username=user.username,
+            role=user.role,
+            filename=security.safe_filename(filename),
+            stored_path=relative,
+            file_sha256=sha,
+            file_size=len(content),
+            file_type=file_type,
+            status="UPLOADED",
+            options_json=_dumps(options) if options else "",
+            duplicate_of=linked.id if linked is not None else None,
+            dedup_lock_key=lock_key,
+        )
+
+    lock_key = None if previous is not None else ("%s:%s" % (tenant, sha))[:120]
+    task = _build_task(previous, lock_key)
+    savepoint = db.begin_nested()
+    try:
+        db.add(task)
+        db.flush()
+        savepoint.commit()
+        return task, previous
+    except IntegrityError:
+        savepoint.rollback()
+        # 并发竞态：另一个请求已抢先创建主任务，按历史重复处理，不创建第二个解析任务
+        winner = duplicate_task(db, sha, user.username, tenant)
+        if winner is None:
+            raise
+        if not allow_duplicate:
+            raise FileExistsError(winner.task_no)
+        linked = _build_task(winner, None)
+        db.add(linked)
+        db.flush()
+        return linked, winner
+
+
+def create_batch_duplicate_task(
+    db: Session,
+    user: User,
+    filename: str,
+    content: bytes,
+    file_type: str,
+    sha256: str,
+    batch_no: str,
+    primary: DocumentImportTask,
+    tenant_id: str,
+    target_module: str = "",
+) -> DocumentImportTask:
+    """同批次重复文件：保留审计记录与原始文件名/顺序，关联主任务，不再重复解析。"""
+    options: Dict[str, object] = {}
+    if target_module:
+        options["target_module"] = target_module
     task = DocumentImportTask(
         task_no=gen_task_no(),
         batch_no=batch_no,
+        tenant_id=tenant_id,
         username=user.username,
         role=user.role,
         filename=security.safe_filename(filename),
-        stored_path=relative,
-        file_sha256=sha,
+        stored_path=primary.stored_path,
+        file_sha256=sha256,
         file_size=len(content),
         file_type=file_type,
-        status="UPLOADED",
-        options_json=_dumps({"target_module": target_module}) if target_module else "",
-        duplicate_of=previous.id if previous is not None else None,
+        status="DUPLICATE",
+        options_json=_dumps(options) if options else "",
+        duplicate_of=primary.id,
+        dedup_lock_key=None,
+        module=primary.module or "",
+        module_label=primary.module_label or "",
+        error_message="同一批次内重复文件，已关联主任务 %s，不再重复解析" % primary.task_no,
+        finished_at=dt.datetime.now(),
     )
+    decision = dedup.batch_duplicate_decision(db, task, primary, viewer=None)
+    task.dedup_state = dedup.LEVEL_DUPLICATE
+    task.dedup_decision_json = _dumps(decision)
+    task.content_fingerprint = primary.content_fingerprint or ""
+    task.content_fp_version = primary.content_fp_version or ""
     db.add(task)
     db.flush()
-    return task, previous
+    return task
+
+
+def refresh_dedup(db: Session, task: DocumentImportTask) -> Optional[dict]:
+    """行数据 / 映射 / 模块变化后刷新业务指纹与重复判定（供预览与提交前展示）。"""
+    if task.status in ("UPLOADED", "PARSING", "CLASSIFYING", "MAPPING", "DUPLICATE"):
+        return None
+    dedup.apply_fingerprints(db, task, content_result=None)
+    return dedup.evaluate_task_dedup(db, task, viewer=None)
 
 
 def _segment_pairs(document: dict) -> List[Tuple[dict, dict]]:
@@ -425,17 +531,103 @@ def _task_parse_summary(task: DocumentImportTask, document: dict) -> dict:
     }
 
 
+def _content_duplicate_target(
+    db: Session, task: DocumentImportTask, content_fp: dict
+) -> Optional[DocumentImportTask]:
+    """查找同企业内已解析的相同规范化内容任务（只向前看，保证最早上传者为主任务）。"""
+    fingerprint = str(content_fp.get("fingerprint") or "")
+    if not fingerprint:
+        return None
+    rows = db.scalars(
+        select(DocumentImportTask)
+        .where(DocumentImportTask.tenant_id == dedup.tenant_of(task))
+        .where(DocumentImportTask.content_fingerprint == fingerprint)
+        .where(DocumentImportTask.content_fp_version == str(content_fp.get("version") or ""))
+        .where(DocumentImportTask.id < task.id)
+        .where(DocumentImportTask.stored_path != task.stored_path)
+        .where(DocumentImportTask.status != "DUPLICATE")
+        .order_by(DocumentImportTask.id.asc())
+        .limit(10)
+    ).all()
+    if not rows:
+        return None
+    rows.sort(key=lambda item: (0 if item.dedup_lock_key else 1, item.id))
+    return rows[0]
+
+
 def process_uploaded_task(db: Session, task: DocumentImportTask) -> List[DocumentImportTask]:
-    """解析上传文件并按业务类型拆分任务；返回本批次全部任务。"""
+    """解析上传文件并按业务类型拆分任务；返回本批次全部任务。
+
+    幂等保护：通过条件更新原子抢占 UPLOADED → PARSING，后台任务被重复投递
+    或并发执行时只有一个执行者能继续解析，不会重复生成预览行或重复触发导入。
+    """
     if task.status not in ("UPLOADED", "PARSING"):
         return [task]
+    started = dt.datetime.now()
+    claimed = db.execute(
+        update(DocumentImportTask)
+        .where(DocumentImportTask.id == task.id)
+        .where(DocumentImportTask.status == "UPLOADED")
+        .values(status="PARSING", started_at=started)
+    )
+    if claimed.rowcount != 1:
+        db.expire(task, ["status", "started_at"])
+        return [task]
+    db.expire(task, ["status", "started_at"])
     task.status = "PARSING"
-    task.started_at = dt.datetime.now()
+    task.started_at = started
     db.add(task)
     db.flush()
 
+    options = _loads(task.options_json, {})
+    allow_reimport = bool(options.get("allow_duplicate"))
+    timings: Dict[str, float] = {}
+
     path = security.absolute_path(task.stored_path)
+    t0 = time.perf_counter()
     document = parsers.parse_document(path, task.file_type)
+    timings["parse_ms"] = round((time.perf_counter() - t0) * 1000, 2)
+    t0 = time.perf_counter()
+    content_fp = dedup.compute_content_fingerprint(document, task.file_type)
+    timings["content_fp_ms"] = round((time.perf_counter() - t0) * 1000, 2)
+    # 智能单据导入支持的 Word/Excel/CSV 均走结构化解析，无需 OCR；图片/PDF 不在此导入入口
+    timings["ocr_ms"] = 0.0
+
+    # 内容级去重：非显式允许重复时，命中历史相同内容直接标记重复，不再生成相同预览
+    if content_fp.get("fingerprint") and not allow_reimport:
+        duplicate_target = _content_duplicate_target(db, task, content_fp)
+        if duplicate_target is not None:
+            dedup.apply_fingerprints(
+                db,
+                task,
+                content_result=content_fp,
+                profile={"fingerprint": "", "key": "", "summary": {}},
+            )
+            decision = dedup.evaluate_task_dedup(db, task, viewer=None)
+            historical = decision.get("historical") or {}
+            task.duplicate_of = historical.get("id") or duplicate_target.id
+            task.status = "DUPLICATE"
+            task.module = task.module or duplicate_target.module
+            task.module_label = task.module_label or duplicate_target.module_label
+            task.finished_at = dt.datetime.now()
+            task.error_message = "内容与历史任务 %s 重复，已跳过重复解析" % duplicate_target.task_no
+            task.result_json = _dumps(
+                {
+                    "parse": {
+                        "file_type": task.file_type,
+                        "kind": document.get("kind"),
+                        "warnings": document.get("warnings") or [],
+                        "segments": [],
+                    },
+                    "classification": {"duplicate_of": task.duplicate_of},
+                    "timings": timings,
+                }
+            )
+            db.add(task)
+            db.flush()
+            logger.info("doc_import content duplicate task=%s -> %s timings=%s", task.task_no, duplicate_target.task_no, timings)
+            return [task]
+
     task.status = "CLASSIFYING"
     db.add(task)
     db.flush()
@@ -513,6 +705,30 @@ def process_uploaded_task(db: Session, task: DocumentImportTask) -> List[Documen
         target.finished_at = dt.datetime.now()
         db.add(target)
         db.flush()
+
+        # 第二/三层：内容指纹 + 业务指纹 + 统一重复判定（复用本次解析结果，不重复解析）
+        t_fp = time.perf_counter()
+        dedup.apply_fingerprints(db, target, content_result=content_fp)
+        timings["business_fp_ms"] = round((time.perf_counter() - t_fp) * 1000, 2)
+        t_query = time.perf_counter()
+        decision = dedup.evaluate_task_dedup(db, target, viewer=None)
+        timings["dedup_query_ms"] = round((time.perf_counter() - t_query) * 1000, 2)
+        result_payload = _loads(target.result_json, {})
+        result_payload["timings"] = timings
+        target.result_json = _dumps(result_payload)
+        if decision.get("level") == dedup.LEVEL_DUPLICATE and not target.duplicate_of:
+            historical = decision.get("historical") or {}
+            target.duplicate_of = historical.get("id")
+        db.add(target)
+        db.flush()
+        logger.info(
+            "doc_import dedup task=%s module=%s level=%s match=%s timings=%s",
+            target.task_no,
+            module,
+            decision.get("level"),
+            decision.get("match_type"),
+            timings,
+        )
         created.append(target)
 
     return created
@@ -522,6 +738,7 @@ def _clone_task(db: Session, source: DocumentImportTask, module: str) -> Documen
     clone = DocumentImportTask(
         task_no=gen_task_no(),
         batch_no=source.batch_no,
+        tenant_id=source.tenant_id,
         username=source.username,
         role=source.role,
         filename=source.filename,
@@ -531,6 +748,8 @@ def _clone_task(db: Session, source: DocumentImportTask, module: str) -> Documen
         file_type=source.file_type,
         status="MAPPING",
         duplicate_of=source.duplicate_of,
+        # 同一文件拆分的多条任务共用文件锁，但锁键只由原主任务持有，避免唯一索引冲突
+        dedup_lock_key=None,
     )
     db.add(clone)
     db.flush()
@@ -624,6 +843,7 @@ def remap_task(db: Session, task: DocumentImportTask, overrides: Dict[str, Dict[
     templates.learn_from_task(db, task, user.username, source="user")
     db.add(task)
     db.flush()
+    refresh_dedup(db, task)
     return {"changed": changed, "status": task.status, "row_total": task.row_total}
 
 
@@ -639,6 +859,7 @@ def reclassify_task(db: Session, task: DocumentImportTask, module: str, user: Us
     db.add(task)
     db.flush()
     _rebuild_from_rows(db, task)
+    refresh_dedup(db, task)
     return {"module": module, "status": task.status, "row_total": task.row_total}
 
 
@@ -708,6 +929,7 @@ def validate_again(db: Session, task: DocumentImportTask, options: Optional[dict
     task.error_message = ""
     db.add(task)
     db.flush()
+    refresh_dedup(db, task)
     return {"status": task.status}
 
 
@@ -774,6 +996,8 @@ def update_row(
         )
         db.add(task)
     db.flush()
+    if changed_fields:
+        refresh_dedup(db, task)
     return _serialize_row(row)
 
 
@@ -919,6 +1143,7 @@ def update_row_match(
     _append_audit(task, "manual_match", "第 %d 行人工匹配：%s" % (row.row_no, alias_detail), username)
     db.add(task)
     db.flush()
+    refresh_dedup(db, task)
     return _serialize_row(row)
 
 
@@ -1013,6 +1238,7 @@ def update_document_metadata(
     )
     db.add(task)
     db.flush()
+    refresh_dedup(db, task)
     return {"document_metadata": doc_meta}
 
 
@@ -1060,6 +1286,7 @@ def serialize_task(task: DocumentImportTask, include_rows: bool = False) -> dict
         "id": task.id,
         "task_no": task.task_no,
         "batch_no": task.batch_no,
+        "tenant_id": task.tenant_id,
         "username": task.username,
         "filename": task.filename,
         "file_type": task.file_type,
@@ -1076,6 +1303,7 @@ def serialize_task(task: DocumentImportTask, include_rows: bool = False) -> dict
         "failed_count": task.failed_count,
         "skipped_count": task.skipped_count,
         "duplicate_of": task.duplicate_of,
+        "allow_reimport": bool(_loads(task.options_json, {}).get("allow_duplicate")),
         "error_message": task.error_message,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
@@ -1085,8 +1313,22 @@ def serialize_task(task: DocumentImportTask, include_rows: bool = False) -> dict
         "document_metadata": mapping_snapshot.get("document_metadata") or {},
         "audit_log": mapping_snapshot.get("audit_log") or [],
         "parse": result.get("parse") or {},
-        "result": {key: result.get(key) for key in ("failures", "undo", "options", "finished_at") if key in result},
+        "result": {key: result.get(key) for key in ("failures", "undo", "options", "finished_at", "timings") if key in result},
         "supported": registry.is_supported(task.module),
+        # ---- 智能重复单据识别 7.0 ----
+        "content_fingerprint": task.content_fingerprint,
+        "content_fp_version": task.content_fp_version,
+        "content_kind": task.content_kind,
+        "extract_method": task.extract_method,
+        "extract_confidence": task.extract_confidence,
+        "fingerprint_at": task.fingerprint_at,
+        "fingerprint_summary": _loads(task.fingerprint_summary, {}),
+        "business_fingerprint": task.business_fingerprint,
+        "business_fp_version": task.business_fp_version,
+        "business_key": task.business_key,
+        "business_summary": _loads(task.business_summary_json, {}).get("summary") or {},
+        "dedup_state": task.dedup_state,
+        "dedup": dedup.serialize_decision(task),
     }
     if include_rows:
         data["rows"] = [_serialize_row(row) for row in task.rows]
