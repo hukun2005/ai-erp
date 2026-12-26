@@ -14,11 +14,13 @@ def test_money_field_audit_classifies_float_columns():
 
     # PR #81 新增 production_step_reports.std_hours / actual_hours 两列（工时测量值）。
     # 已核对模型列类型和工序报工业务含义，归入 rate_or_measurement，不是金额。
-    assert summary["total"] == 253
+    # 智能重复单据识别 7.0 新增 document_import_tasks.extract_confidence（内容提取置信度 0~1），
+    # 属于比率/测量值，不是金额字段。
+    assert summary["total"] == 254
     assert summary["counts"] == {
         "money": 108,
         "quantity": 82,
-        "rate_or_measurement": 59,
+        "rate_or_measurement": 60,
         "ambiguous": 4,
         "other_float": 0,
     }
