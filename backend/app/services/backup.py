@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -30,6 +31,25 @@ MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024
 
 _restore_lock = threading.Lock()
 _maintenance = {"active": False, "reason": ""}
+_last_status: Dict[str, str] = {"name": "", "error": "", "mirror_error": "", "at": ""}
+logger = logging.getLogger("erp.backup")
+
+
+def last_backup_error() -> str:
+    """最近一次备份失败原因（供运维告警/状态接口观察，成功后清空）。"""
+    return _last_status.get("error", "")
+
+
+def backup_status() -> dict:
+    return {
+        "last_backup_at": last_backup_at().strftime("%Y-%m-%d %H:%M:%S") if last_backup_at() else None,
+        "last_error": _last_status.get("error", ""),
+        "mirror_error": _last_status.get("mirror_error", ""),
+        "last_backup_name": _last_status.get("name", ""),
+        "mirror_dir": getattr(settings, "BACKUP_MIRROR_DIR", ""),
+        "retention_count": int(getattr(settings, "BACKUP_RETENTION_COUNT", 30) or 0),
+        "maintenance": is_maintenance(),
+    }
 
 
 def is_maintenance() -> bool:
@@ -182,15 +202,75 @@ def create_backup() -> dict:
             if temp_zip.exists():
                 temp_zip.unlink()
 
+    archive_sha = _sha256_file(target)
+    mirror_error = ""
+    try:
+        _mirror_backup(target, archive_sha)
+    except Exception as exc:  # noqa: BLE001 镜像失败不影响主备份，但必须记录告警
+        mirror_error = str(exc)
+        logger.error("备份镜像复制失败（主备份已成功）：%s", exc)
+    try:
+        prune_backups(int(getattr(settings, "BACKUP_RETENTION_COUNT", 30) or 0))
+    except Exception:  # noqa: BLE001 保留策略失败不破坏已生成备份
+        logger.exception("备份保留策略清理失败")
+    _last_status.update(
+        {"name": target.name, "error": "", "mirror_error": mirror_error, "at": now.isoformat()}
+    )
     return {
         "name": target.name,
         "size": target.stat().st_size,
         "created_at": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "sha256": _sha256_file(target),
+        "sha256": archive_sha,
         "format_version": BACKUP_FORMAT_VERSION,
         "db_sha256": manifest["db_sha256"],
         "file_count": manifest["file_count"],
+        "mirrored": not mirror_error,
+        "mirror_error": mirror_error,
     }
+
+
+def _mirror_target(path: Path) -> Optional[Path]:
+    mirror = (getattr(settings, "BACKUP_MIRROR_DIR", "") or "").strip()
+    if not mirror:
+        return None
+    target_dir = Path(mirror)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    return target_dir / path.name
+
+
+def _mirror_backup(path: Path, sha256_value: str) -> None:
+    target = _mirror_target(path)
+    if target is None:
+        return
+    temp = target.with_suffix(".zip.tmp")
+    shutil.copy2(path, temp)
+    os.replace(temp, target)
+    (target.parent / f"{target.name}.sha256").write_text(
+        f"{sha256_value}  {target.name}\n", encoding="utf-8"
+    )
+
+
+def prune_backups(keep: int) -> int:
+    """只保留最近 keep 个备份（按修改时间），同步清理镜像与 .sha256 旁文件。"""
+    if keep <= 0:
+        return 0
+    files = sorted(
+        backup_dir().glob("*.zip"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True
+    )
+    removed = 0
+    for old in files[keep:]:
+        sidecar = old.parent / f"{old.name}.sha256"
+        if sidecar.exists():
+            sidecar.unlink()
+        mirror = _mirror_target(old)
+        if mirror is not None and mirror.exists():
+            mirror.unlink()
+            mirror_sidecar = mirror.parent / f"{mirror.name}.sha256"
+            if mirror_sidecar.exists():
+                mirror_sidecar.unlink()
+        old.unlink()
+        removed += 1
+    return removed
 
 
 def _safe_name(name: str) -> Path:
@@ -430,4 +510,13 @@ def restore_backup(name: str) -> str:
 
 def delete_backup(name: str) -> None:
     path = _safe_name(name)
+    sidecar = path.parent / f"{path.name}.sha256"
+    if sidecar.exists():
+        sidecar.unlink()
+    mirror = _mirror_target(path)
+    if mirror is not None and mirror.exists():
+        mirror.unlink()
+        mirror_sidecar = mirror.parent / f"{mirror.name}.sha256"
+        if mirror_sidecar.exists():
+            mirror_sidecar.unlink()
     path.unlink()

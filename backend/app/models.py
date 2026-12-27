@@ -4711,6 +4711,20 @@ class ApiClient(Base):
     error_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ApiRateLimitCounter(Base):
+    """开放 API 共享限流计数器（按密钥哈希 + 分钟窗口）。
+
+    使用数据库唯一主键 + 原子 UPSERT 自增，多进程/多实例共享同一数据库时
+    限流仍然准确；旧库由 ensure_schema 的 create_all 自动补建。
+    """
+
+    __tablename__ = "api_rate_limit_counters"
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_start: Mapped[int] = mapped_column(Integer, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class ApiIdempotencyKey(Base):
     """开放 API 写入幂等：同一客户端 + 同一幂等键只执行一次，返回首次结果。"""
 

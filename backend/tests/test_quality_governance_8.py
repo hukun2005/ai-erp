@@ -417,6 +417,27 @@ def test_restore_maintenance_mode_blocks_business_writes(api):
         backup._set_maintenance(False)
 
 
+def test_backup_mirror_sha256_and_retention(backup_env, tmp_path, monkeypatch):
+    mirror = tmp_path / "mirror"
+    monkeypatch.setattr(backup.settings, "BACKUP_MIRROR_DIR", str(mirror), raising=False)
+    monkeypatch.setattr(backup.settings, "BACKUP_RETENTION_COUNT", 2, raising=False)
+    infos = [backup.create_backup() for _ in range(3)]
+    assert all(info["mirrored"] for info in infos)
+    primary = [p.name for p in backup.backup_dir().glob("*.zip")]
+    mirrored = [p.name for p in mirror.glob("*.zip")]
+    # 主目录与镜像目录都只保留最近 2 份，最旧一份同步清理
+    assert len(primary) == 2 and len(mirrored) == 2
+    assert infos[0]["name"] not in primary
+    assert infos[0]["name"] not in mirrored
+    latest = infos[-1]
+    sidecar = (mirror / f"{latest['name']}.sha256").read_text(encoding="utf-8")
+    assert latest["sha256"] in sidecar
+    status = backup.backup_status()
+    assert status["mirror_dir"] == str(mirror)
+    assert status["last_error"] == ""
+    assert status["last_backup_name"] == latest["name"]
+
+
 # ================= Webhook：幂等唯一键、原子领取、签名防重放 =================
 class _FakeResponse:
     status_code = 200
@@ -462,6 +483,47 @@ def test_webhook_dedupe_unique_and_replay_protected_signature(api, monkeypatch):
         assert not webhooks.verify_signature(
             "wrong", calls[0]["content"], headers["X-ERP-Signature-V2"], ts
         )
+    finally:
+        db.close()
+
+
+def test_open_api_rate_limit_shared_across_db_sessions(api):
+    from app.models import ApiClient, ApiRateLimitCounter
+    from app.services import open_api
+
+    db = api.session()
+    try:
+        client, _raw = open_api.create_client(db, "共享限流客户端", ["stock:read"], 2, "admin")
+        db.commit()
+        client_id = client.id
+    finally:
+        db.close()
+
+    # 模拟两个进程/实例：每次清空进程内桶，仅共享数据库计数
+    for _ in range(2):
+        open_api._rate_buckets.clear()
+        session = api.session()
+        try:
+            row = session.get(ApiClient, client_id)
+            open_api._check_rate_limit(session, row)
+        finally:
+            session.close()
+
+    open_api._rate_buckets.clear()
+    session = api.session()
+    try:
+        row = session.get(ApiClient, client_id)
+        with pytest.raises(HTTPException) as exc:
+            open_api._check_rate_limit(session, row)
+        assert exc.value.status_code == 429
+    finally:
+        session.close()
+
+    db = api.session()
+    try:
+        counter = db.scalar(select(ApiRateLimitCounter))
+        assert counter is not None
+        assert counter.count == 3
     finally:
         db.close()
 

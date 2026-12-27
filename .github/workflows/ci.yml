@@ -34,6 +34,10 @@ jobs:
       - name: 依赖一致性检查
         working-directory: backend
         run: python -m pip check
+      - name: 依赖漏洞检查
+        working-directory: backend
+        # pillow 13.0.0 的 CVE-2026-137940 暂无上游修复版本，显式登记忽略，其余漏洞阻断
+        run: python -m pip_audit -r requirements.txt --progress-spinner off --ignore-vuln CVE-2026-137940
       - name: 数据库迁移与灾备/一致性质量门禁
         working-directory: backend
         run: python -m pytest -q tests/test_schema_migration.py tests/test_bom_custom_migration.py tests/test_quality_governance_8.py tests/test_backup_restore.py tests/test_consistency.py

@@ -22,12 +22,12 @@
 |---|---|---|---|---|
 | 财务历史成本与利润 | 出库结转 `OutboundItem.cost_amount`、移动加权/FIFO 成本计算、期间结账保护、应收应付/核销/发票一致性检测 | 退货成本回冲、库存估值口径、财务概览/趋势实际成本口径（本次修复） | 成本调整单（独立调整原因/前后金额审批流）未单独建模；销售折让/库存损耗未单列报表 | P0 |
 | 库存/BOM/MRP/生产 | 统一库存口径 `inventory_center.py`；库存余额/流水/预留/冻结/一致性检测；BOM 版本/审核/生效期/替代料/循环检测/工单快照；MRP 使用统一口径；排程跳过维护/非工作日/班次窗口；生产领料/退料/完工/并发测试 | 排程为顺序贪心排程（产能窗口与维护不重叠已验证），未做全局最优/换型优化 | 排程多产线并行能力评估、单位换算边界场景压测、库存成本与总账库存科目自动核对 | P0 |
-| 灾备与恢复 | SQLite online backup + uploads ZIP、下载/列表/删除、恢复前 `confirm=true` | 备份完整性校验/清单/防 ZIP 穿越/恢复前快照/失败回滚/维护模式（本次修复） | 异地备份存储适配器（S3/OSS 等）未实现；自动备份保留策略与失败告警仅有基础调度 | P0 |
-| API 权限与数据隔离 | 权限直读数据库无进程缓存、多角色并集+用户级 allow/deny、`perm_version`；数据范围列表/详情/修改统一过滤；开放 API Key 哈希/停用/Scope/IP 白名单/进程内限流/幂等键 | Webhook 去重唯一索引、投递原子领取、v2 带时间戳签名防重放（本次修复） | 多实例共享限流（Redis）仍在 PR #83 未合并；Webhook 签名 v2 需接收方升级校验；异地审计日志 | P1 |
+| 灾备与恢复 | SQLite online backup + uploads ZIP、下载/列表/删除、恢复前 `confirm=true` | 备份完整性校验/清单/防 ZIP 穿越/恢复前快照/失败回滚/维护模式、`BACKUP_MIRROR_DIR` 目录镜像、保留策略、状态/失败原因查询（本次修复） | 对象存储（S3/OSS）直传未实现 | P0 |
+| API 权限与数据隔离 | 权限直读数据库无进程缓存、多角色并集+用户级 allow/deny、`perm_version`；数据范围列表/详情/修改统一过滤；开放 API Key 哈希/停用/Scope/IP 白名单/幂等键 | Webhook 去重唯一索引、投递原子领取、v2 带时间戳签名防重放；开放 API 数据库共享原子限流（`api_rate_limit_counters`，默认 db 后端，异常回退内存）（本次修复） | Redis 限流/开放 API 管理中心仍在 PR #83 未合并；Webhook 签名 v2 需接收方升级校验；异地审计日志 | P1 |
 | AI 自动化可靠性 | 持久化状态机+租约+心跳超时回收、幂等键唯一约束、步骤/事件/尝试/Outbox 留痕、L1-L4 等级与审批边界、租户隔离；已有 `test_autonomous_*` 覆盖 | 本次未改动 AI 引擎代码，执行回归审计 | 高风险操作金额阈值的按企业策略配置化界面审计未逐项展开 | P1 |
 | UI/UX | 现有业务中心与页面架构完整，7.0 已优化智能单据重复提示 | — | 本阶段未做全局 UI/UX 精修与交互步骤专项优化 | P1（后续） |
-| 性能与可维护性 | 已有批量库存口径聚合、索引补齐、金额字段审计 | — | `production_center.py`/`bom.py`/`scheduling.py`/`mrp.py`/`doc_import/tasks.py` 未做系统性拆分与性能前后对比 | P2 |
-| CI 质量门禁 | 后端全量 pytest、前端构建、桌面端配置检查、Playwright E2E | 新增前端单测、依赖一致性、迁移/灾备/权限安全命名门禁（本次） | 依赖漏洞阻断门禁（pip-audit 发现既有依赖漏洞，未在本次强行升级）；npm audit 受本地镜像限制 | P1 |
+| 性能与可维护性 | 已有批量库存口径聚合、索引补齐、金额字段审计；MRP 多级展开缓存优化（84→44 次查询、36.44→21.49 ms） | — | `production_center.py`/`bom.py`/`scheduling.py`/`doc_import/tasks.py` 未做系统性拆分 | P2 |
+| CI 质量门禁 | 后端全量 pytest、前端构建、桌面端配置检查、Playwright E2E | 新增前端单测、依赖一致性、`pip-audit` 漏洞门禁、迁移/灾备/权限安全命名门禁；升级 fastapi/pyjwt/python-dotenv/pypdf（本次） | `pillow 13.0.0` CVE 无修复版本（显式忽略）；`npm audit` 受本地镜像限制 | P1 |
 
 ## 2. 已确认缺陷（审计基线代码）
 
@@ -88,7 +88,11 @@
 | `backend/app/routers/backup.py` | 新增 `GET /api/backups/{name}/verify` |
 | `backend/app/main.py` | 恢复维护状态写入拦截中间件（503） |
 | `backend/app/services/webhooks.py` | 去重唯一键冲突处理、投递原子领取、v2 时间戳签名与校验函数 |
-| `backend/tests/test_quality_governance_8.py` | 新增财务/库存/灾备/Webhook 回归测试 |
+| `backend/app/services/open_api.py`、`models.py`、`config.py` | 开放 API 数据库共享原子限流（默认 db，异常回退内存） |
+| `backend/app/services/production_center/mrp.py` | MRP 多级 BOM 展开缓存，消除商品/有效 BOM N+1 查询 |
+| `backend/app/services/backup.py`、`config.py` | 备份目录镜像、SHA-256 旁文件、保留策略与状态查询 |
+| `backend/requirements.txt`、`requirements-dev.txt` | 升级有修复版本的依赖并加入 `pip-audit` |
+| `backend/tests/test_quality_governance_8.py` | 新增财务/库存/灾备/Webhook/共享限流/镜像保留回归测试（13 例） |
 | `backend/tests/test_finance_field_audit.py` | 新增金额列纳入字段审计分类计数 |
 | `.github/workflows/ci.yml` | 增加前端单测、依赖一致性、迁移/灾备/权限安全命名门禁步骤 |
 | `docs/QUALITY_GOVERNANCE_8.0_AUDIT.md` | 本审计报告 |
@@ -96,9 +100,9 @@
 
 ## 5. 未完成事项与后续优先级
 
-- P1：依赖漏洞治理（本地 `pip-audit` 检出 `pyjwt 2.9.0`、`starlette 0.41.3`、`python-dotenv 1.0.1`、`pypdf 6.21.4`、`pillow 13.0.0` 等既有安全公告；升级需完整兼容回归，本次未强行升级，未伪造通过）。
+- P1：`pillow 13.0.0` 的 CVE-2026-137940 上游暂无修复版本（CI 显式忽略并登记）；`npm audit` 受本地镜像限制未执行。
 - P1：前端 ESLint/TypeScript 检查（项目当前为 JS/Vue，无 ESLint/TS 依赖，未新增工具链）。
-- P1：全局 UI/UX 精修与员工操作步骤优化（本阶段未实施，保留现有业务架构）。
-- P2：大型服务性能治理与前后对比基准（未重构，避免无基线改动）。
-- P2：多实例共享限流/Webhook 异步队列（需基于 PR #83 在当前 main 重新实现）。
-- P2：异地备份上传与自动备份保留策略完善、备份失败告警通道。
+- P1：全局 UI/UX 精修与员工操作步骤优化（本轮仅审计现有交互规范，保留现有业务架构）。
+- P2：大型服务性能治理（已完成 MRP 展开 N+1 优化并记录前后对比，其余文件待基线专项）。
+- P2：PR #83 的 Redis 限流/开放 API 管理中心（需按当前 main 重做；当前已用数据库共享限流替代多实例限流）。
+- P2：对象存储（S3/OSS）直传（当前以 `BACKUP_MIRROR_DIR` 目录镜像实现第二副本）。

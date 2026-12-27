@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import threading
 import time
@@ -18,10 +19,12 @@ from datetime import datetime
 from typing import Deque, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..audit import record
+from ..config import settings
 from ..models import (
     ApiClient,
     ApiIdempotencyKey,
@@ -97,9 +100,10 @@ def ip_allowlist_of(client: ApiClient) -> List[str]:
 
 _rate_lock = threading.Lock()
 _rate_buckets: Dict[str, Deque[float]] = {}
+logger = logging.getLogger(__name__)
 
 
-def _check_rate_limit(client: ApiClient, now: Optional[float] = None) -> None:
+def _check_rate_limit_memory(client: ApiClient, now: Optional[float] = None) -> None:
     limit = max(1, int(client.rate_limit_per_min or 60))
     current = now if now is not None else time.monotonic()
     with _rate_lock:
@@ -113,6 +117,52 @@ def _check_rate_limit(client: ApiClient, now: Optional[float] = None) -> None:
                 detail=f"调用频率超过限制（{limit} 次/分钟）",
             )
         bucket.append(current)
+
+
+def _check_rate_limit_db(db: Session, client: ApiClient, now: Optional[float] = None) -> None:
+    """数据库共享固定窗口限流：唯一主键 + 原子 UPSERT 自增，多实例共享同一库时准确。"""
+    limit = max(1, int(client.rate_limit_per_min or 60))
+    current = now if now is not None else time.time()
+    window = int(current // 60) * 60
+    count = db.execute(
+        text(
+            "INSERT INTO api_rate_limit_counters (key_hash, window_start, count) "
+            "VALUES (:key_hash, :window_start, 1) "
+            "ON CONFLICT (key_hash, window_start) "
+            "DO UPDATE SET count = api_rate_limit_counters.count + 1 "
+            "RETURNING count"
+        ),
+        {"key_hash": client.key_hash, "window_start": window},
+    ).scalar()
+    # 顺手清理两分钟前的旧窗口，避免计数表无限增长
+    if int(count or 0) == 1:
+        db.execute(
+            text("DELETE FROM api_rate_limit_counters WHERE window_start < :old"),
+            {"old": window - 120},
+        )
+    db.commit()
+    if int(count or 0) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"调用频率超过限制（{limit} 次/分钟）",
+        )
+
+
+def _check_rate_limit(
+    db: Session, client: ApiClient, now: Optional[float] = None
+) -> None:
+    backend = (getattr(settings, "OPEN_API_RATE_LIMIT_BACKEND", "db") or "db").lower()
+    if backend == "memory":
+        _check_rate_limit_memory(client, now)
+        return
+    try:
+        _check_rate_limit_db(db, client, now)
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:  # 共享计数存储异常时退回进程内限流，避免完全失去保护
+        db.rollback()
+        logger.warning("共享限流存储异常，回退进程内限流：%s", exc)
+        _check_rate_limit_memory(client, now)
 
 
 def authenticate(db: Session, raw_key: str, required_scope: str, client_ip: str = "") -> ApiClient:
@@ -145,7 +195,7 @@ def authenticate(db: Session, raw_key: str, required_scope: str, client_ip: str 
         _count_error(db, client)
         raise HTTPException(status_code=403, detail=f"该 API Key 无 {required_scope} 权限")
     try:
-        _check_rate_limit(client)
+        _check_rate_limit(db, client)
     except HTTPException:
         _count_error(db, client)
         raise

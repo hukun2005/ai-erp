@@ -161,6 +161,12 @@ class Settings:
     # 数据备份：默认关闭；开启后由调度器按间隔（小时）自动生成完整备份
     BACKUP_AUTO_ENABLED: bool = os.getenv("BACKUP_AUTO_ENABLED", "0") not in ("0", "false", "False", "")
     BACKUP_AUTO_INTERVAL_HOURS: int = int(os.getenv("BACKUP_AUTO_INTERVAL_HOURS", "24"))
+    # 异地/第二存储目录：配置后每次备份同步复制 ZIP 与 .sha256 校验文件，避免只有唯一本地副本
+    BACKUP_MIRROR_DIR: str = os.getenv("BACKUP_MIRROR_DIR", "")
+    # 备份保留数量（主目录与镜像目录同时清理最旧备份，<=0 表示不自动清理）
+    BACKUP_RETENTION_COUNT: int = int(os.getenv("BACKUP_RETENTION_COUNT", "30"))
+    # 开放 API 限流后端：db（默认，多实例共享数据库原子计数）或 memory（单进程滑动窗口）
+    OPEN_API_RATE_LIMIT_BACKEND: str = os.getenv("OPEN_API_RATE_LIMIT_BACKEND", "db").strip().lower()
 
     @property
     def llm_enabled(self) -> bool:
