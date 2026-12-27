@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -1035,6 +1035,9 @@ class SalesReturnItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     unit_price: Mapped[float] = mapped_column(Float, default=0.0)
     amount: Mapped[float] = mapped_column(Float, default=0.0)
+    # 退货成本：确认退货时按原销售出库结转成本回冲，历史退货无此字段时为 0
+    unit_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_amount: Mapped[float] = mapped_column(Float, default=0.0)
 
     ret: Mapped[SalesReturn] = relationship(back_populates="items")
     product: Mapped["Product"] = relationship()
@@ -4807,6 +4810,17 @@ class WebhookDelivery(Base):
     """Webhook 投递记录：失败按指数退避重试，超过上限进入死信（status=dead）。"""
 
     __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        # 同一订阅端同一业务去重键只允许一条投递；空 dedupe_key 不参与唯一约束
+        Index(
+            "ux_webhook_deliveries_dedupe",
+            "endpoint_id",
+            "dedupe_key",
+            unique=True,
+            sqlite_where=text("dedupe_key <> ''"),
+            postgresql_where=text("dedupe_key <> ''"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     endpoint_id: Mapped[int] = mapped_column(ForeignKey("webhook_endpoints.id"), index=True)

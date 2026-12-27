@@ -28,6 +28,8 @@ from ..models import (
     InboundItem,
     InboundOrder,
     Invoice,
+    OutboundItem,
+    OutboundOrder,
     Payment,
     PaymentAllocation,
     Product,
@@ -43,6 +45,7 @@ from ..models import (
     StockReservation,
     SupplierPayment,
     SupplierPaymentAllocation,
+    Voucher,
 )
 from . import inventory_center
 
@@ -489,6 +492,69 @@ def check_finance(db: Session) -> dict:
                     key_extra=invoice.invoice_no,
                 )
             )
+
+    # 凭证借贷平衡核对：已记账凭证借贷合计必须一致
+    vouchers = db.scalars(select(Voucher).where(Voucher.status == "posted")).all()
+    scanned += len(vouchers)
+    for voucher in vouchers:
+        diff = round(float(voucher.total_debit or 0) - float(voucher.total_credit or 0), 2)
+        if abs(diff) > 0.01:
+            issues.append(
+                _item(
+                    issue_type="voucher_imbalance",
+                    module="finance",
+                    severity="high",
+                    summary=f"凭证 {voucher.voucher_no} 借贷不平衡",
+                    detail=(
+                        f"借方合计 {float(voucher.total_debit or 0):.2f}，"
+                        f"贷方合计 {float(voucher.total_credit or 0):.2f}，差额 {diff:.2f}"
+                    ),
+                    suggestion="核对该凭证分录金额与来源单据；禁止直接覆盖原始凭证，按财务制度走冲销/更正凭证。",
+                    doc_type="voucher",
+                    doc_id=voucher.id,
+                    doc_no=voucher.voucher_no,
+                    expected=f"{float(voucher.total_debit or 0):.2f}",
+                    actual=f"{float(voucher.total_credit or 0):.2f}",
+                    risk_amount=abs(diff),
+                    key_extra=voucher.period,
+                )
+            )
+
+    # 销售出库成本可追溯核对：已出库/已签收行必须结转成本（商品有成本口径时）
+    cost_basis = func.coalesce(func.nullif(Product.avg_cost, 0), Product.cost_price, 0)
+    outbound_rows = db.execute(
+        select(OutboundOrder.outbound_no, OutboundOrder.id, OutboundItem, Product)
+        .join(OutboundItem, OutboundItem.outbound_id == OutboundOrder.id)
+        .join(Product, Product.id == OutboundItem.product_id)
+        .where(OutboundOrder.status.in_(("shipped", "signed")))
+        .where(OutboundItem.quantity > 0)
+        .where(func.coalesce(OutboundItem.cost_amount, 0) <= 0)
+        .where(cost_basis > 0)
+    ).all()
+    scanned += len(outbound_rows)
+    for outbound_no, outbound_id, item, product in outbound_rows:
+        basis = float(product.avg_cost or 0) or float(product.cost_price or 0)
+        issues.append(
+            _item(
+                issue_type="outbound_cost_missing",
+                module="finance",
+                severity="medium",
+                summary=f"出库单 {outbound_no} 商品「{product.name}」未结转成本",
+                detail=(
+                    f"出库数量 {item.quantity}，cost_amount={float(item.cost_amount or 0):.2f}，"
+                    f"商品成本口径 {basis:.4f}"
+                ),
+                suggestion="核对出库确认时成本计算与库存成本层；按成本调整流程补记，不得直接改写历史凭证。",
+                doc_type="outbound",
+                doc_id=outbound_id,
+                doc_no=outbound_no,
+                product=product,
+                expected=f"{basis * int(item.quantity or 0):.2f}",
+                actual=f"{float(item.cost_amount or 0):.2f}",
+                risk_amount=basis * int(item.quantity or 0),
+                key_extra=str(item.id),
+            )
+        )
     return {"issues": issues, "scanned": scanned}
 
 

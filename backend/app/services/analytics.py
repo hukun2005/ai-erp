@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Customer, Product, PurchaseOrder, SalesOrder, SalesOrderItem
+from ..models import Customer, Product, PurchaseOrder, SalesOrder, SalesOrderItem, StockBalance
 
 VALID_SALES_STATUS = ("confirmed", "completed")
 
@@ -94,8 +94,30 @@ def low_stock_products(db: Session) -> List[Product]:
 
 
 def inventory_value(db: Session) -> float:
-    value = db.scalar(select(func.sum(Product.cost_price * Product.stock_qty)))
-    return round(float(value or 0), 2)
+    """库存商品金额：优先按批次成本层 unit_cost，缺失时回退移动均价/参考成本。
+
+    与库存余额表同源，避免只看商品当前 cost_price 而忽略历史入库成本。
+    """
+    products = {p.id: p for p in db.scalars(select(Product)).all()}
+    balances = db.scalars(select(StockBalance)).all()
+    value = 0.0
+    covered: set[int] = set()
+    for balance in balances:
+        product = products.get(balance.product_id)
+        if product is None:
+            continue
+        covered.add(product.id)
+        unit_cost = float(balance.unit_cost or 0)
+        if unit_cost <= 0:
+            unit_cost = float(product.avg_cost or 0) or float(product.cost_price or 0)
+        value += int(balance.quantity or 0) * unit_cost
+    # 没有余额行但商品档案有库存的旧数据，按移动均价/参考成本兜底
+    for product in products.values():
+        if product.id in covered:
+            continue
+        unit_cost = float(product.avg_cost or 0) or float(product.cost_price or 0)
+        value += int(product.stock_qty or 0) * unit_cost
+    return round(value, 2)
 
 
 def customer_stats(db: Session, days: int = 30, username: Optional[str] = None) -> List[dict]:

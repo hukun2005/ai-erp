@@ -3,9 +3,9 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
@@ -13,6 +13,7 @@ from .audit import AuditMiddleware
 from .database import SessionLocal, backup_before_upgrade, ensure_schema
 from .scheduler import scheduler
 from .seed import seed
+from .services import backup as backup_service
 from .services import gl as gl_service
 # 导入即注册 Session.before_flush：金额语义列写入前统一按分舍入（PR-15）
 from .services import money_guard  # noqa: F401
@@ -145,6 +146,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(AuditMiddleware)
+
+
+@app.middleware("http")
+async def maintenance_write_guard(request: Request, call_next):
+    """灾备恢复期间阻止新的业务写入，避免并发请求修改正在恢复的数据库。"""
+    path = request.url.path
+    if (
+        backup_service.is_maintenance()
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and not path.startswith("/api/backups")
+    ):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "系统正在执行数据恢复，暂时禁止业务写入，请稍后重试"},
+        )
+    return await call_next(request)
+
 
 settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")

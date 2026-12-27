@@ -20,6 +20,15 @@ def create_backup():
     return backup.create_backup()
 
 
+@router.get("/{name}/verify", dependencies=[Depends(require_perm("user:manage"))])
+def verify_backup(name: str):
+    """校验备份 ZIP、数据库完整性与 SHA-256；不修改任何运行数据。"""
+    try:
+        return backup.verify_backup(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.get("/{name}/download", dependencies=[Depends(require_perm("user:manage"))])
 def download_backup(name: str):
     try:

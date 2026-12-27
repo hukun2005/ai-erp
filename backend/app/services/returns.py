@@ -292,6 +292,30 @@ def own_order_blocked(db: Session, order, user) -> bool:
 
 
 # ---------------- 确认 / 取消 ----------------
+def _original_outbound_unit_cost(db: Session, order_id: int, product_id: int, product) -> float:
+    """按原订单已出库（shipped/signed）成本加权平均计算退货单位成本。
+
+    没有实际出库成本记录的历史订单，退回商品移动均价/参考成本作为兜底，
+    保证不会因为当前 cost_price 变动而改变历史业务口径。
+    """
+    from ..models import OutboundItem, OutboundOrder
+
+    rows = db.execute(
+        select(OutboundItem.quantity, OutboundItem.cost_amount)
+        .join(OutboundOrder, OutboundOrder.id == OutboundItem.outbound_id)
+        .where(OutboundOrder.sales_order_id == order_id)
+        .where(OutboundOrder.status.in_(("shipped", "signed")))
+        .where(OutboundItem.product_id == product_id)
+    ).all()
+    total_qty = sum(int(row[0] or 0) for row in rows)
+    total_cost = sum(float(row[1] or 0) for row in rows)
+    if total_qty > 0 and total_cost > 0:
+        return total_cost / total_qty
+    if product is not None:
+        return float(product.avg_cost or 0) or float(product.cost_price or 0)
+    return 0.0
+
+
 def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
     if ret.status != "draft":
         raise HTTPException(status_code=400, detail="只有草稿退货单可以确认")
@@ -323,6 +347,10 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
         raise HTTPException(status_code=400, detail="退货数量超过可退数量：" + "；".join(shortages))
 
     for item in ret.items:
+        # 退货按原销售出库的结转成本入库与冲减 COGS，不能按当前商品成本价重算
+        unit_cost = _original_outbound_unit_cost(db, order.id, item.product_id, item.product)
+        item.unit_cost = round(unit_cost, 4)
+        item.cost_amount = round(unit_cost * int(item.quantity or 0), 2)
         apply_stock_change(
             db,
             item.product,
@@ -334,6 +362,7 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
             biz_type="销售退货入库",
             ref_no=ret.return_no,
             username=user.username,
+            unit_cost=item.unit_cost or None,
         )
     ret.confirmed_at = datetime.now()
     # 确认后建立「原订单/原出库 → 销售退货单」追溯关联，数量金额按退货明细累计
