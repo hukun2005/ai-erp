@@ -237,6 +237,8 @@ def explode(
     override_bom: Optional[BillOfMaterials] = None,
     as_of: Optional[datetime] = None,
     bom_chain: Optional[List[dict]] = None,
+    _bom_cache: Optional[Dict[tuple, Optional[BillOfMaterials]]] = None,
+    _product_cache: Optional[Dict[int, Optional[Product]]] = None,
 ) -> dict:
     """按有效 BOM 递归展开，返回叶级原料需求与缺 BOM 提示。
 
@@ -251,6 +253,9 @@ def explode(
     result = result if result is not None else {}
     warnings = warnings if warnings is not None else []
     chain = bom_chain or []
+    # 单次展开内的查询缓存：避免多级 BOM 每个子件重复查商品与有效 BOM（N+1）
+    bom_cache = _bom_cache if _bom_cache is not None else {}
+    product_cache = _product_cache if _product_cache is not None else {}
     if product_id in path:
         start = path.index(product_id)
         cycle = path[start:] + [product_id]
@@ -265,12 +270,19 @@ def explode(
         warnings.append(f"BOM 层级超过 {MAX_BOM_DEPTH} 层，已停止继续展开")
         return {"items": list(result.values()), "warnings": warnings}
 
-    bom = (
-        override_bom
-        if (level == 1 and override_bom is not None)
-        else active_bom(db, product_id, as_of=as_of)
-    )
-    product = db.get(Product, product_id)
+    bom_key = (product_id, as_of)
+    if level == 1 and override_bom is not None:
+        bom = override_bom
+    elif bom_key in bom_cache:
+        bom = bom_cache[bom_key]
+    else:
+        bom = active_bom(db, product_id, as_of=as_of)
+        bom_cache[bom_key] = bom
+    if product_id in product_cache:
+        product = product_cache[product_id]
+    else:
+        product = db.get(Product, product_id)
+        product_cache[product_id] = product
     if not bom or not bom.items:
         warnings.append(
             f"{product.name if product else product_id} 没有启用的 BOM，无法计算其下属用料"
@@ -291,7 +303,11 @@ def explode(
     }
     next_chain = chain + [chain_node]
     for item in bom.items:
-        child = db.get(Product, item.product_id)
+        if item.product_id in product_cache:
+            child = product_cache[item.product_id]
+        else:
+            child = db.get(Product, item.product_id)
+            product_cache[item.product_id] = child
         if child is not None and not child.is_active:
             warnings.append(
                 f"子件 {child.sku} {child.name} 已停用，已跳过该子件需求计算"
@@ -315,11 +331,14 @@ def explode(
             continue
         # 物料供应属性：原料（采购件）即使维护了 BOM 也按采购件作为叶节点，不再向下展开
         supply_type = "purchase" if (child and child.product_type == "raw_material") else "manufacture"
-        child_bom = (
-            None
-            if supply_type == "purchase"
-            else active_bom(db, item.product_id, as_of=as_of)
-        )
+        child_key = (item.product_id, as_of)
+        if supply_type == "purchase":
+            child_bom = None
+        elif child_key in bom_cache:
+            child_bom = bom_cache[child_key]
+        else:
+            child_bom = active_bom(db, item.product_id, as_of=as_of)
+            bom_cache[child_key] = child_bom
         if child_bom and child_bom.items and level < MAX_BOM_DEPTH:
             explode(
                 db,
@@ -331,6 +350,8 @@ def explode(
                 warnings=warnings,
                 as_of=as_of,
                 bom_chain=next_chain,
+                _bom_cache=bom_cache,
+                _product_cache=product_cache,
             )
             continue
         row = result.setdefault(

@@ -16,9 +16,10 @@ def test_money_field_audit_classifies_float_columns():
     # 已核对模型列类型和工序报工业务含义，归入 rate_or_measurement，不是金额。
     # 智能重复单据识别 7.0 新增 document_import_tasks.extract_confidence（内容提取置信度 0~1），
     # 属于比率/测量值，不是金额字段。
-    assert summary["total"] == 254
+    # 质量治理 8.0 新增 sales_return_items.unit_cost / cost_amount（销售退货成本回冲），属于金额字段。
+    assert summary["total"] == 256
     assert summary["counts"] == {
-        "money": 108,
+        "money": 110,
         "quantity": 82,
         "rate_or_measurement": 60,
         "ambiguous": 4,

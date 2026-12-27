@@ -20,6 +20,21 @@ def create_backup():
     return backup.create_backup()
 
 
+@router.get("/status", dependencies=[Depends(require_perm("user:manage"))])
+def backup_status():
+    """备份健康状态：最近备份时间、失败原因、镜像配置与保留数量。"""
+    return backup.backup_status()
+
+
+@router.get("/{name}/verify", dependencies=[Depends(require_perm("user:manage"))])
+def verify_backup(name: str):
+    """校验备份 ZIP、数据库完整性与 SHA-256；不修改任何运行数据。"""
+    try:
+        return backup.verify_backup(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.get("/{name}/download", dependencies=[Depends(require_perm("user:manage"))])
 def download_backup(name: str):
     try:

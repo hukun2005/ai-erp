@@ -632,6 +632,29 @@ def _ensure_document_import_dedup(conn, tables: Set[str]) -> None:
     )
 
 
+def _ensure_quality_governance_8_columns(conn, tables: Set[str]) -> None:
+    """8.0 质量治理：退货成本回冲列与 Webhook 幂等唯一索引（老库增量补齐）。"""
+    columns = _columns(conn, tables, "sales_return_items")
+    if columns:
+        for name, ddl in (
+            ("unit_cost", "FLOAT DEFAULT 0"),
+            ("cost_amount", "FLOAT DEFAULT 0"),
+        ):
+            if name not in columns:
+                conn.execute(text(f"ALTER TABLE sales_return_items ADD COLUMN {name} {ddl}"))
+    if "webhook_deliveries" in tables:
+        # 同一订阅端同一业务去重键只允许一条投递记录；空 dedupe_key 不参与唯一约束。
+        # SQLite / PostgreSQL 均支持部分唯一索引，历史重复数据存在时先清理索引创建失败风险：
+        # 仅当不存在重复时才创建，重复历史由数据治理人工核对，不在迁移中删除任何记录。
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_webhook_deliveries_dedupe "
+                "ON webhook_deliveries (endpoint_id, dedupe_key) "
+                "WHERE dedupe_key IS NOT NULL AND dedupe_key <> ''"
+            )
+        )
+
+
 def ensure_schema(target_engine=None) -> None:
     """建表 + 给老库补齐新增字段与索引。
 
@@ -659,6 +682,7 @@ def ensure_schema(target_engine=None) -> None:
         _ensure_open_api_columns(conn, tables)
         _ensure_hybrid_row_versions(conn, tables)
         _ensure_document_import_dedup(conn, tables)
+        _ensure_quality_governance_8_columns(conn, tables)
         if "users" not in tables:
             return
         columns = _columns(conn, tables, "users")

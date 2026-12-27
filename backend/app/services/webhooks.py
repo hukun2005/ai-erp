@@ -14,12 +14,14 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from datetime import datetime, timedelta
 from typing import Dict, Iterable, List, Optional
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import WebhookDelivery, WebhookEndpoint
@@ -41,12 +43,48 @@ EVENTS = (
 RETRY_BACKOFF_MINUTES = (1, 5, 15, 60, 180)
 MAX_ATTEMPTS = len(RETRY_BACKOFF_MINUTES) + 1
 TIMEOUT_SECONDS = 5.0
+# 投递领取租约：领取后 5 分钟内其他 worker 不重复投递；进程崩溃后租约过期自动回收
+DELIVERY_LEASE_SECONDS = 300
+# 签名时间戳允许的偏差（秒），用于接收方防重放
+SIGNATURE_TOLERANCE_SECONDS = 300
 
 
-def signature(secret: str, body: bytes) -> str:
-    """`sha256=<hex>`，接收方用同一密钥与原始报文校验。"""
+def signature(secret: str, body: bytes, timestamp: str = "") -> str:
+    """兼容 v1 签名；传入 timestamp 时生成绑定时间戳的 v2 签名（防重放）。"""
+    if timestamp:
+        payload = timestamp.encode("utf-8") + b"." + body
+        digest = hmac.new((secret or "").encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        return f"v2=sha256={digest}"
     digest = hmac.new((secret or "").encode("utf-8"), body, hashlib.sha256).hexdigest()
     return f"sha256={digest}"
+
+
+def verify_signature(
+    secret: str,
+    body: bytes,
+    signature_value: str,
+    timestamp: str = "",
+    *,
+    now: Optional[float] = None,
+    tolerance: int = SIGNATURE_TOLERANCE_SECONDS,
+) -> bool:
+    """接收方校验签名：v2 同时校验时间戳窗口，超出窗口视为重放。"""
+    if not signature_value:
+        return False
+    if signature_value.startswith("v2="):
+        if not timestamp:
+            return False
+        try:
+            ts = float(timestamp)
+        except (TypeError, ValueError):
+            return False
+        current = now if now is not None else time.time()
+        if abs(current - ts) > tolerance:
+            return False
+        expected = signature(secret, body, timestamp)
+    else:
+        expected = signature(secret, body)
+    return hmac.compare_digest(expected, signature_value)
 
 
 def normalize_events(events: Iterable[str]) -> List[str]:
@@ -162,14 +200,46 @@ def emit(db: Session, event: str, payload: Dict, dedupe_key: str = "", deliver_n
         created.append(delivery)
     if not created:
         return {"event": event, "queued": 0}
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发 emit 同一 dedupe_key 时唯一索引兜底，回滚本次重复投递记录
+        db.rollback()
+        return {"event": event, "queued": 0}
     if deliver_now:
         for delivery in created:
             try:
-                _attempt(db, delivery, endpoint=db.get(WebhookEndpoint, delivery.endpoint_id))
+                delivery_id = delivery.id
+                # 领取成功才投递，避免并发 worker 重复发送同一事件
+                if not _claim_delivery(db, delivery_id):
+                    continue
+                claimed = db.get(WebhookDelivery, delivery_id)
+                _attempt(db, claimed, endpoint=db.get(WebhookEndpoint, claimed.endpoint_id))
             except Exception:  # pragma: no cover - 投递失败已在 _attempt 内记录
                 logger.exception("Webhook 即时投递异常：%s", delivery.id)
     return {"event": event, "queued": len(created)}
+
+
+def _claim_delivery(db: Session, delivery_id: int) -> bool:
+    """原子领取待投递记录（pending/retrying 或租约过期的 sending），保证幂等不重复发送。"""
+    now = datetime.now()
+    lease_until = now + timedelta(seconds=DELIVERY_LEASE_SECONDS)
+    result = db.execute(
+        update(WebhookDelivery)
+        .where(WebhookDelivery.id == delivery_id)
+        .where(WebhookDelivery.status.in_(("pending", "retrying", "sending")))
+        .where(
+            (WebhookDelivery.next_retry_at == None)  # noqa: E711
+            | (WebhookDelivery.next_retry_at <= now)
+        )
+        .values(status="sending", next_retry_at=lease_until)
+    )
+    db.commit()
+    if result.rowcount == 0:
+        db.expire_all()
+        return False
+    db.expire_all()
+    return True
 
 
 def _attempt(db: Session, delivery: WebhookDelivery, endpoint: Optional[WebhookEndpoint]) -> None:
@@ -180,11 +250,15 @@ def _attempt(db: Session, delivery: WebhookDelivery, endpoint: Optional[WebhookE
         return
     delivery.attempts = int(delivery.attempts or 0) + 1
     body = (delivery.payload or "{}").encode("utf-8")
+    timestamp = str(int(time.time()))
     headers = {
         "Content-Type": "application/json",
         "X-ERP-Event": delivery.event,
         "X-ERP-Delivery": str(delivery.id),
+        # 兼容旧接收方：保留 v1 签名；同时提供带时间戳的 v2 签名用于防重放
         "X-ERP-Signature": signature(endpoint.secret, body),
+        "X-ERP-Timestamp": timestamp,
+        "X-ERP-Signature-V2": signature(endpoint.secret, body, timestamp),
     }
     try:
         response = httpx.post(endpoint.url, content=body, headers=headers, timeout=TIMEOUT_SECONDS)
@@ -214,23 +288,34 @@ def _attempt(db: Session, delivery: WebhookDelivery, endpoint: Optional[WebhookE
 
 
 def deliver_pending(db: Session, limit: int = 20) -> Dict:
-    """重试到期投递；进程重启后由调度器继续推进。"""
+    """重试到期投递；进程重启后由调度器继续推进。
+
+    通过条件 UPDATE 原子领取（含崩溃后租约过期的 sending 记录），多 worker
+    同时调度时同一投递只会被一个 worker 发送。
+    """
     now = datetime.now()
     rows = db.scalars(
         select(WebhookDelivery)
-        .where(WebhookDelivery.status.in_(("pending", "retrying")))
-        .where((WebhookDelivery.next_retry_at == None) | (WebhookDelivery.next_retry_at <= now))  # noqa: E711,E712
+        .where(WebhookDelivery.status.in_(("pending", "retrying", "sending")))
+        .where(
+            (WebhookDelivery.next_retry_at == None)  # noqa: E711
+            | (WebhookDelivery.next_retry_at <= now)
+        )
         .order_by(WebhookDelivery.id)
         .limit(max(1, limit))
     ).all()
+    delivery_ids = [row.id for row in rows]
     ok = failed = 0
-    for delivery in rows:
+    for delivery_id in delivery_ids:
+        if not _claim_delivery(db, delivery_id):
+            continue
+        delivery = db.get(WebhookDelivery, delivery_id)
         _attempt(db, delivery, db.get(WebhookEndpoint, delivery.endpoint_id))
         if delivery.status == "success":
             ok += 1
         else:
             failed += 1
-    return {"checked": len(rows), "success": ok, "failed": failed}
+    return {"checked": len(delivery_ids), "success": ok, "failed": failed}
 
 
 def retry_delivery(db: Session, delivery: WebhookDelivery) -> WebhookDelivery:
