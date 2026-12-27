@@ -1456,12 +1456,12 @@ defineExpose({
     <div ref="scrollRef" class="spreadsheet-scroll" :style="{ minHeight }" @scroll="onVirtualScroll">
       <table class="spreadsheet-table" :style="{ width: `${Math.max(totalWidth, 100)}px` }">
         <colgroup>
-          <col v-for="(col, index) in columns" :key="col.key" :style="{ width: `${colWidths[index]}px` }" />
+          <col v-for="(col, index) in visibleColumns" :key="col.key" :style="{ width: `${colWidths[index]}px` }" />
         </colgroup>
         <thead>
           <tr role="row">
             <th
-              v-for="(col, index) in columns"
+              v-for="(col, index) in visibleColumns"
               :key="col.key"
               role="columnheader"
               :data-col="col.key"
@@ -1497,7 +1497,7 @@ defineExpose({
           <template v-for="(row, rowIndex) in rows" :key="row._key ?? row.id ?? rowIndex">
             <tr v-if="isRowRendered(rowIndex)" role="row" :aria-rowindex="rowIndex + 2">
             <td
-              v-for="(col, colIndex) in columns"
+              v-for="(col, colIndex) in visibleColumns"
               :key="col.key"
               role="gridcell"
               :data-row="rowIndex"
