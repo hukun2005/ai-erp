@@ -154,7 +154,7 @@ function onQueryChange(next) {
   search()
 }
 
-function reset() {
+function _reset() {
   query.keyword = ''
   query.warehouse_id = null
   query.category = ''

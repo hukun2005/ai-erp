@@ -50,7 +50,7 @@ const totalOutboundAmount = computed(() =>
 )
 const errorCount = computed(() => errors.value.filter((item) => item.level === 'error').length + (headerError.value ? 1 : 0))
 
-function roundMoney(value) {
+function _roundMoney(value) {
   return Math.round((Number(value) || 0) * 100) / 100
 }
 function formatAmount(row) {

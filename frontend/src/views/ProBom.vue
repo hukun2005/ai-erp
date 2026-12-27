@@ -240,7 +240,7 @@ function onQueryChange(next) {
   search()
 }
 
-function reset() {
+function _reset() {
   query.keyword = ''
   query.bom_type = ''
   query.audit_status = ''

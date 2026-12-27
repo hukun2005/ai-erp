@@ -9,7 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { productApi, stocktakeApi } from '../../api'
+import { stocktakeApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import DocumentEntryWorkspace from '../../components/DocumentEntryWorkspace.vue'
 import ScanInput from '../../components/ScanInput.vue'
@@ -97,7 +97,7 @@ const columns = computed(() => [
     type: 'integer',
     editable: true,
     align: 'right',
-    validate: (value, row) => {
+    validate: (value, _row) => {
       if (value === '' || value === null || value === undefined) return null
       const actual = Number(value)
       if (!Number.isInteger(actual) || actual < 0) return '实盘数量必须为大于等于 0 的整数'
@@ -142,7 +142,7 @@ function snapshotCounted() {
   )
 }
 
-function currentCountedMap() {
+function _currentCountedMap() {
   const map = new Map()
   for (const row of countedRows.value) map.set(row.id, Number(row.actual_qty))
   return map

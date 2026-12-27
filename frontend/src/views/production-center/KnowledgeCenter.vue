@@ -19,7 +19,7 @@ const correction = ref(null)
 const versions = ref([])
 const versionDialog = ref(false)
 const versionModel = ref(null)
-const simulation = ref(null)
+const _simulation = ref(null)
 const simulateResult = ref(null)
 const busy = ref(false)
 

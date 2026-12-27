@@ -87,9 +87,9 @@ const orderedAllColumns = computed(() => {
     return next
   })
 })
-const columns = computed(() => orderedAllColumns.value.filter((column) => !column.hidden))
+const visibleColumns = computed(() => orderedAllColumns.value.filter((column) => !column.hidden))
 const resetWidths = () => {
-  colWidths.value = columns.value.map(defaultWidth)
+  colWidths.value = visibleColumns.value.map(defaultWidth)
 }
 
 function defaultColumnState() {
@@ -175,13 +175,13 @@ const syncColumns = () => {
       if (!(column.key in widths)) widths[column.key] = defaultWidth(column)
     }
     widthByKey.value = widths
-    colWidths.value = columns.value.map((column) =>
+    colWidths.value = visibleColumns.value.map((column) =>
       Number(widths[column.key]) || defaultWidth(column),
     )
     return
   }
   // 非列设置模式：只在列集合变化时重置宽度，保持既有工作空间行为。
-  const next = columns.value.map((column) => `${column.key}:${column.width || ''}`).join('|')
+  const next = visibleColumns.value.map((column) => `${column.key}:${column.width || ''}`).join('|')
   if (next !== columnSignature) {
     columnSignature = next
     resetWidths()
@@ -191,7 +191,7 @@ initColumnState()
 syncColumns()
 // 生产订单等工作空间会在只读 BOM 预览与可编辑领料网格之间动态切换列集合：
 // 列变化时必须同步列宽，否则新增列没有 colgroup 宽度会被挤出可视区域。
-watch(columns, () => syncColumns())
+watch(visibleColumns, () => syncColumns())
 watch(
   () => (props.columns || []).map((column) => `${column.key}:${column.width || ''}`).join('|'),
   () => {
@@ -220,8 +220,8 @@ watch(
 const leftOffsets = computed(() => {
   const offsets = []
   let left = 0
-  for (let index = 0; index < columns.value.length; index += 1) {
-    const col = columns.value[index]
+  for (let index = 0; index < visibleColumns.value.length; index += 1) {
+    const col = visibleColumns.value[index]
     offsets.push(col.fixed === true || col.fixed === 'left' ? left : null)
     if (col.fixed === true || col.fixed === 'left') left += colWidths.value[index] || defaultWidth(col)
   }
@@ -232,7 +232,7 @@ const totalWidth = computed(() =>
   colWidths.value.reduce((sum, width) => sum + Number(width || 0), 0),
 )
 const rowCount = computed(() => props.rows.length)
-const columnCount = computed(() => columns.value.length)
+const columnCount = computed(() => visibleColumns.value.length)
 const virtualScrollTop = ref(0)
 const virtualViewportHeight = ref(560)
 const virtualEnabled = computed(() => props.virtualThreshold > 0 && rowCount.value > props.virtualThreshold)
@@ -282,7 +282,7 @@ function ensureRowInVirtualWindow(rowIndex) {
 }
 
 const firstEditableColumn = () => {
-  const index = columns.value.findIndex((column) => column.readonly !== true && column.editable !== false)
+  const index = visibleColumns.value.findIndex((column) => column.readonly !== true && column.editable !== false)
   return Math.max(0, index)
 }
 const active = ref({ row: 0, col: firstEditableColumn() })
@@ -304,7 +304,7 @@ const selectionSummary = computed(() => {
   }
 })
 const activeColumnLabel = computed(() => {
-  const column = columns.value[active.value.col]
+  const column = visibleColumns.value[active.value.col]
   return column?.label || column?.key || '—'
 })
 const findText = ref('')
@@ -337,12 +337,12 @@ const isEditable = (row, column, rowIndex) => {
   if (typeof column.editable === 'function') return !!column.editable(row, rowIndex)
   return true
 }
-const columnIndex = (key) => columns.value.findIndex((column) => column.key === key)
-const cellAt = (rowIndex, colIndex) => ({
+const columnIndex = (key) => visibleColumns.value.findIndex((column) => column.key === key)
+const _cellAt = (rowIndex, colIndex) => ({
   rowIndex,
   colIndex,
   row: props.rows[rowIndex],
-  column: columns.value[colIndex],
+  column: visibleColumns.value[colIndex],
 })
 
 function coerceValue(column, raw) {
@@ -396,7 +396,7 @@ const normalizedError = (item, base) => {
 const validationErrors = computed(() => {
   const result = []
   props.rows.forEach((row, rowIndex) => {
-    columns.value.forEach((column, colIndex) => {
+    visibleColumns.value.forEach((column, colIndex) => {
       const value = rawValue(row, column.key)
       const base = { rowIndex, columnKey: column.key, columnIndex: colIndex, level: 'error' }
       const required = typeof column.required === 'function'
@@ -429,7 +429,7 @@ const validationErrors = computed(() => {
       const custom = props.rowValidator(row, rowIndex, props.rows) || []
       for (const item of Array.isArray(custom) ? custom : [custom]) {
         if (!item) continue
-        const columnKey = item.columnKey || item.key || columns.value[0]?.key
+        const columnKey = item.columnKey || item.key || visibleColumns.value[0]?.key
         const colIndex = Math.max(0, columnIndex(columnKey))
         result.push({
           ...normalizedError(item, {
@@ -513,7 +513,7 @@ function finishChanges(changes, source, extra = {}) {
   redoStack.value = []
   emit('change', { source, changes, ...extra })
 }
-function applyAndRecord(changes, source) {
+function _applyAndRecord(changes, source) {
   const staged = []
   for (const change of changes) stageChange(staged, change.row, change.key, change.newValue)
   finishChanges(staged, source)
@@ -562,7 +562,7 @@ function findNextMatch() {
   }
   if (editing.value) commitEdit()
   const totalRows = props.rows.length
-  const totalCols = columns.value.length
+  const totalCols = visibleColumns.value.length
   if (!totalRows || !totalCols) {
     emit('notice', { type: 'warning', message: `未找到「${findText.value.trim()}」` })
     return
@@ -573,7 +573,7 @@ function findNextMatch() {
     const flat = (start + offset) % total
     const rowIndex = Math.floor(flat / totalCols)
     const colIndex = flat % totalCols
-    const column = columns.value[colIndex]
+    const column = visibleColumns.value[colIndex]
     const text = String(displayValue(props.rows[rowIndex], column) ?? '').toLowerCase()
     if (!text.includes(query)) continue
     active.value = { row: rowIndex, col: colIndex }
@@ -604,8 +604,8 @@ const suggestions = ref([])
 const suggestionIndex = ref(-1)
 let suggestionSeq = 0
 
-const editorColumn = computed(() =>
-  editing.value ? columns.value[editing.value.colIndex] : null,
+const _editorColumn = computed(() =>
+  editing.value ? visibleColumns.value[editing.value.colIndex] : null,
 )
 
 const normalizeSuggestions = (list) =>
@@ -628,7 +628,7 @@ const normalizeSuggestions = (list) =>
 async function fetchSuggestions(query) {
   const ed = editing.value
   if (!ed) return
-  const col = columns.value[ed.colIndex]
+  const col = visibleColumns.value[ed.colIndex]
   if (!col?.autocomplete) return
   if (String(query || '').length < (col.autocompleteMinChars || 0)) {
     suggestions.value = []
@@ -651,7 +651,7 @@ async function fetchSuggestions(query) {
 
 function beginEdit(rowIndex, colIndex, initial, selectAll = false) {
   const row = props.rows[rowIndex]
-  const col = columns.value[colIndex]
+  const col = visibleColumns.value[colIndex]
   if (!row || !col || !isEditable(row, col, rowIndex)) return
   if (editing.value) commitEdit()
   editing.value = { rowIndex, colIndex, row, key: col.key }
@@ -689,7 +689,7 @@ function cancelEdit() {
 function commitEdit(move = null) {
   if (!editing.value) return
   const ed = editing.value
-  const col = columns.value[ed.colIndex]
+  const col = visibleColumns.value[ed.colIndex]
   const value = coerceValue(col, editValue.value)
   const changes = []
   stageChange(changes, ed.row, ed.key, value)
@@ -705,7 +705,7 @@ function commitEdit(move = null) {
 function chooseSuggestion(candidate) {
   const ed = editing.value
   if (!ed || !candidate) return
-  const col = columns.value[ed.colIndex]
+  const col = visibleColumns.value[ed.colIndex]
   const changes = []
   const value = candidate.value === undefined ? editValue.value : candidate.value
   stageChange(changes, ed.row, ed.key, value)
@@ -756,7 +756,7 @@ function onEditorKeydown(event) {
 
 function onEditorInput() {
   if (!editing.value) return
-  const col = columns.value[editing.value.colIndex]
+  const col = visibleColumns.value[editing.value.colIndex]
   if (!col?.autocomplete) return
   clearTimeout(onEditorInput.timer)
   onEditorInput.timer = setTimeout(() => fetchSuggestions(editValue.value), 120)
@@ -810,7 +810,7 @@ function clearSelectedCells() {
   for (let rowIndex = top; rowIndex <= bottom; rowIndex += 1) {
     const row = props.rows[rowIndex]
     for (let colIndex = left; colIndex <= right; colIndex += 1) {
-      const col = columns.value[colIndex]
+      const col = visibleColumns.value[colIndex]
       if (!isEditable(row, col, rowIndex)) continue
       stageChange(changes, row, col.key, '')
       applyClearPatch(changes, row, col)
@@ -847,7 +847,7 @@ async function copySelection() {
     const row = props.rows[rowIndex]
     const line = []
     for (let colIndex = left; colIndex <= right; colIndex += 1) {
-      line.push(displayValue(row, columns.value[colIndex]))
+      line.push(displayValue(row, visibleColumns.value[colIndex]))
     }
     matrix.push(line)
   }
@@ -865,7 +865,7 @@ const matchesCandidate = (candidate, raw) => {
 const headerKeyFor = (text) => {
   const normalized = String(text || '').trim().toLowerCase()
   if (!normalized) return null
-  const found = columns.value.find(
+  const found = visibleColumns.value.find(
     (column) =>
       String(column.label || '').trim().toLowerCase() === normalized ||
       String(column.key || '').trim().toLowerCase() === normalized,
@@ -877,6 +877,7 @@ function ensureRows(needed) {
   if (props.maxRows > 0 && needed > props.maxRows) return false
   while (props.rows.length < needed) {
     if (typeof props.createRow !== 'function') return false
+    // eslint-disable-next-line vue/no-mutating-props -- 既有受控表格扩展行约定，父组件通过 rows 响应式数组同步
     props.rows.push(props.createRow())
   }
   return true
@@ -901,8 +902,8 @@ async function applyPaste(text) {
   } else {
     const editableKeys = props.pasteColumns?.length
       ? props.pasteColumns
-      : columns.value.filter((column) => column.readonly !== true).map((column) => column.key)
-    const startColumn = columns.value[selectionRect.value.left]
+      : visibleColumns.value.filter((column) => column.readonly !== true).map((column) => column.key)
+    const startColumn = visibleColumns.value[selectionRect.value.left]
     const start = Math.max(0, editableKeys.indexOf(startColumn?.key))
     keys = editableKeys.slice(start, start + maxCols)
     if (!keys.length) {
@@ -936,7 +937,7 @@ async function applyPaste(text) {
     if (!row) continue
     for (let c = 0; c < keys.length; c += 1) {
       const colIndex = columnIndex(keys[c])
-      const col = columns.value[colIndex]
+      const col = visibleColumns.value[colIndex]
       if (!col || !isEditable(row, col, startRow + r)) continue
       const raw = dataRows[r]?.[c] ?? ''
       let value = raw
@@ -1070,7 +1071,7 @@ function getColumnState() {
   const widths = {}
   for (const key of orderedKeys) {
     const column = source.find((entry) => entry.key === key)
-    const visibleIndex = columns.value.findIndex((entry) => entry.key === key)
+    const visibleIndex = visibleColumns.value.findIndex((entry) => entry.key === key)
     const width = hasColumnSettings.value
       ? widthByKey.value[key]
       : visibleIndex >= 0
@@ -1161,7 +1162,7 @@ function columnWidthFor(key) {
     const column = (props.columns || []).find((entry) => entry.key === key)
     return defaultWidth(column)
   }
-  const visibleIndex = columns.value.findIndex((entry) => entry.key === key)
+  const visibleIndex = visibleColumns.value.findIndex((entry) => entry.key === key)
   return visibleIndex >= 0 ? colWidths.value[visibleIndex] : 0
 }
 
@@ -1244,7 +1245,7 @@ const openColumnSettings = () => {
   drawerVisible.value = true
 }
 
-const activeView = computed(
+const _activeView = computed(
   () => (props.views || []).find((view) => String(view.id) === String(props.activeViewId)) || null,
 )
 
@@ -1309,7 +1310,7 @@ function toggleDefault(view) {
 }
 
 function startResize(event, index) {
-  const col = columns.value[index]
+  const col = visibleColumns.value[index]
   if (!col || col.resizable === false) return
   event.preventDefault()
   resizeState.value = {
@@ -1327,7 +1328,7 @@ function onResizeMove(event) {
   const width = Math.max(state.minWidth, state.startWidth + event.clientX - state.startX)
   colWidths.value[state.index] = width
   if (hasColumnSettings.value) {
-    const col = columns.value[state.index]
+    const col = visibleColumns.value[state.index]
     if (col) widthByKey.value = { ...widthByKey.value, [col.key]: Math.round(width) }
   }
 }

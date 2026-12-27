@@ -35,7 +35,6 @@ const {
   canView,
   canImport,
   moduleAvailability,
-  loadStatus,
 } = useDocumentImportAccess()
 
 const availability = computed(() => {

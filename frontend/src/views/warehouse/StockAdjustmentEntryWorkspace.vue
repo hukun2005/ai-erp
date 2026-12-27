@@ -95,7 +95,7 @@ function makeRow(overrides = {}) {
   }
 }
 
-function hydrateRow(item) {
+function _hydrateRow(item) {
   const product = products.value.find((p) => p.id === item.product_id)
   return makeRow({
     id: item.id,
@@ -111,7 +111,7 @@ function hydrateRow(item) {
   })
 }
 
-function applyProduct(row, product) {
+function _applyProduct(row, product) {
   if (!row || !product) return
   row.product_id = product.id
   row.product_sku = product.sku || ''
@@ -133,8 +133,6 @@ function impactOf(row) {
   const amount = roundMoney(quantity * cost)
   return form.adjust_type === 'loss' ? -amount : amount
 }
-
-function validateDate() { return null }
 
 const baseColumns = [
   {
@@ -202,7 +200,7 @@ const pasteColumns = computed(() =>
     : ['product_sku', 'quantity'],
 )
 
-function autocompleteProduct(query, row) {
+function autocompleteProduct(query, _row) {
   const needle = String(query || '').trim().toLowerCase()
   return products.value
     .filter((product) => !needle || `${product.sku || ''} ${product.name || ''} ${product.barcode || ''}`.toLowerCase().includes(needle))

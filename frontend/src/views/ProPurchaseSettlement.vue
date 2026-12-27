@@ -167,7 +167,7 @@ function onQueryChange(next) {
   search()
 }
 
-function reset() {
+function _reset() {
   query.keyword = ''
   query.supplier_id = null
   query.inbound_status = ''

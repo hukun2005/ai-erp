@@ -123,7 +123,7 @@ function closeDetail() {
 async function submit() {
   await formRef.value.validate()
   if (editing.value) {
-    const { id, created_at, ...payload } = form
+    const { id: _id, created_at: _createdAt, ...payload } = form
     await productApi.update(form.id, payload)
     ElMessage.success('商品已更新')
   } else {

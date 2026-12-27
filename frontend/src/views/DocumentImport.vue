@@ -406,7 +406,7 @@ function displayValue(value) {
   return String(value)
 }
 
-function rowErrorText(row) {
+function _rowErrorText(row) {
   const errors = (row.issues || []).filter((issue) => issue.level === 'error')
   return errors.length ? errors.map((issue) => issue.message).join('；') : row.error || ''
 }
@@ -2194,7 +2194,7 @@ onBeforeUnmount(() => {
                 </template>
               </el-table-column>
               <el-table-column label="操作" width="90">
-                <template #default="{ row }">
+                <template #default>
                   <el-button size="small" text @click="activeTab = 'preview'; loadPreview()">去处理</el-button>
                 </template>
               </el-table-column>

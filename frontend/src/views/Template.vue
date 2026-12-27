@@ -200,7 +200,7 @@ const editing = reactive({
 })
 
 const typeLabel = (value) => DOC_TYPES.find((item) => item.value === value)?.label || value
-const currentDefs = computed(() => COLUMN_DEFS[editing.doc_type] || [])
+const _currentDefs = computed(() => COLUMN_DEFS[editing.doc_type] || [])
 
 async function load() {
   loading.value = true
@@ -373,7 +373,6 @@ async function removeWord(row) {
 }
 
 function printByTemplate(template, docType = editing.doc_type) {
-  const cfg = template.config || {}
   const rows = [SAMPLE_ROWS[docType] || {}]
   if (!printDocument({
     title: typeLabel(docType),

@@ -93,7 +93,7 @@ function money(value) {
   return '¥' + Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
 }
 
-function datetime(value) {
+function _datetime(value) {
   return String(value || '').replace('T', ' ').slice(0, 16)
 }
 

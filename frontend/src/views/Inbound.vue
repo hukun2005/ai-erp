@@ -214,9 +214,9 @@ onMounted(async () => {
           <span class="muted">随货单据照片（点击可放大）</span>
           <div class="detail-photo-list">
             <el-image
-              v-for="(page, index) in (detail.photo_paths?.length ? detail.photo_paths : [{ path: detail.photo_path }])"
+              v-for="(photo, index) in (detail.photo_paths?.length ? detail.photo_paths : [{ path: detail.photo_path }])"
               :key="index"
-              :src="page.path"
+              :src="photo.path"
               :preview-src-list="(detail.photo_paths?.length ? detail.photo_paths : [{ path: detail.photo_path }]).map((item) => item.path)"
               :initial-index="index"
               fit="cover"

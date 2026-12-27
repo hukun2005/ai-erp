@@ -15,7 +15,7 @@ import DocumentEntryWorkspace from '../../components/DocumentEntryWorkspace.vue'
 import ScanInput from '../../components/ScanInput.vue'
 import EnterpriseSpreadsheetGrid from '../../components/spreadsheet/EnterpriseSpreadsheetGrid.vue'
 
-const props = defineProps({
+defineProps({
   approvalEnabled: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close', 'changed'])
@@ -435,7 +435,7 @@ function removeRow(index) {
   dirty.value = hasMeaningfulDraft()
 }
 
-function duplicateRow(index) {
+function _duplicateRow(index) {
   if (savedOrder.value) return
   if (rows.value.length >= 50) {
     ElMessage.warning('当前调拨单最多支持 50 行明细')

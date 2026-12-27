@@ -79,6 +79,12 @@ jobs:
       - name: 安装依赖
         working-directory: frontend
         run: npm ci
+      - name: 前端代码规范检查（ESLint）
+        working-directory: frontend
+        run: npm run lint
+      - name: 前端类型检查（vue-tsc）
+        working-directory: frontend
+        run: npm run typecheck
       - name: 前端单元测试
         working-directory: frontend
         run: npm run test:unit

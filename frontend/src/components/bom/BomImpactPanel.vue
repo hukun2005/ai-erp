@@ -107,7 +107,7 @@ const displayMaterials = computed(() => {
   if (leaf.length) return leaf
   return data.value?.materials || []
 })
-const stageCounts = computed(() => {
+const _stageCounts = computed(() => {
   const counts = { pending: 0, executing: 0, history: 0 }
   for (const row of stageOptions.value) {
     if (row.group in counts) counts[row.group] += Number(row.count || 0)

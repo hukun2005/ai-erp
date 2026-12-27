@@ -66,7 +66,7 @@ const providerOptions = computed(() => catalog.value.providers || [])
 const currentProvider = computed(
   () => providerOptions.value.find((item) => item.key === form.provider_key) || null
 )
-const needBaseUrl = computed(() => !currentProvider.value || form.provider_key === 'custom')
+const _needBaseUrl = computed(() => !currentProvider.value || form.provider_key === 'custom')
 const modeLabel = computed(() => {
   const mode = status.value?.mode
   if (mode === 'dual') return `双模型（主力 + 备用）`

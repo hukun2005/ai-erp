@@ -62,6 +62,7 @@ const emit = defineEmits([
   'row-click',
   'update:keyword',
   'query-change',
+  'export',
 ])
 
 const userStore = useUserStore()
