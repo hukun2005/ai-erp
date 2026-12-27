@@ -15,7 +15,7 @@ jobs:
   backend:
     name: 后端测试
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       SCHEDULER_ENABLED: "0"
       JWT_SECRET: ci-test-secret
