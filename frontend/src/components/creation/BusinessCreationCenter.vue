@@ -217,7 +217,7 @@ async function openCenter() {
   searchInput.value?.focus?.()
 }
 
-function closeCenter() {
+function _closeCenter() {
   open.value = false
 }
 

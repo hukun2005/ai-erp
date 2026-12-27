@@ -63,7 +63,7 @@ test.describe.serial('UI/UX 2.0 业务工作台与企业表格', () => {
     expect(params.get('keyword')).toContain(orderNo)
   })
 
-  test('ProTable 服务端高级筛选、方案持久化与恢复可用', async ({ page, request }) => {
+  test('ProTable 服务端高级筛选、方案持久化与恢复可用', async ({ page }) => {
     await login(page)
 
     await page.goto('/#/inventory-center?tab=detail')

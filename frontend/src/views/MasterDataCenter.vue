@@ -1,6 +1,6 @@
 <script setup>
 /** 页面 6：企业基础资料中心（左侧分类树 + 右侧主数据 + 商品 360）。 */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { proDataApi } from '../api'
@@ -116,7 +116,7 @@ const treeData = computed(() =>
   })),
 )
 
-const currentGroup = computed(() => tree.value.groups.find((group) => group.kind === activeKind.value))
+const _currentGroup = computed(() => tree.value.groups.find((group) => group.kind === activeKind.value))
 
 async function loadTree() {
   treeLoading.value = true

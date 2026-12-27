@@ -116,7 +116,7 @@ async function refreshPreview() {
   }
 }
 
-function pick(payload) {
+function pick(_payload) {
   return {
     module_key: props.moduleKey,
     biz_id: props.bizId,

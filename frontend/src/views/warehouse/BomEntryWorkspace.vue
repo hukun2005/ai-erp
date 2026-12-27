@@ -32,9 +32,7 @@ const acting = ref(false)
 const errors = ref([])
 const headerError = ref('')
 const dirty = ref(false)
-let suppressWatch = false
 let rowSeq = 0
-let serverSnapshot = ''
 let customValuesByItemId = {}
 
 const customFields = ref([])
@@ -127,7 +125,7 @@ function hydrateRow(item) {
   })
 }
 
-function applyProduct(row, product) {
+function _applyProduct(row, product) {
   if (!row || !product) return
   row.product_id = product.id
   row.product_sku = product.sku || ''
@@ -136,7 +134,7 @@ function applyProduct(row, product) {
   row.unit_cost = Number(product.cost_price || 0)
 }
 
-function autocompleteProduct(query, row) {
+function autocompleteProduct(query, _row) {
   const needle = String(query || '').trim().toLowerCase()
   return products.value
     .filter((product) => !needle || `${product.sku || ''} ${product.name || ''} ${product.barcode || ''}`.toLowerCase().includes(needle))
@@ -394,27 +392,14 @@ function serializeItem(item) {
     substitutes: (item.substitutes || []).map((sub) => ({
       product_id: sub.product_id,
       usage_ratio: Number(sub.usage_ratio) || 1,
-      priority: Number(sub.priority) ?? 100,
+      priority: Number.isFinite(Number(sub.priority)) ? Number(sub.priority) : 100,
       is_active: sub.is_active !== false,
       remark: sub.remark || '',
     })),
   }
 }
 
-function snapshot() {
-  return JSON.stringify({
-    product_id: form.product_id,
-    name: form.name || '',
-    version: form.version || '',
-    base_qty: Number(form.base_qty) || 0,
-    remark: form.remark || '',
-    change_reason: form.change_reason || '',
-    items: form.items.map(serializeItem),
-  })
-}
-
 function applyServerDetail(data) {
-  suppressWatch = true
   detail.value = data
   currentId.value = data.id
   Object.assign(form, {
@@ -426,11 +411,9 @@ function applyServerDetail(data) {
     change_reason: '',
     items: (data.items || []).map(hydrateRow),
   })
-  serverSnapshot = snapshot()
   dirty.value = false
   headerError.value = ''
   nextTick(() => {
-    suppressWatch = false
     gridRef.value?.clearHistory()
   })
 }
@@ -539,7 +522,6 @@ async function loadAll() {
       applyServerDetail(detail)
     } else {
       resetBlankForm()
-      serverSnapshot = snapshot()
       dirty.value = false
     }
   } catch (error) {

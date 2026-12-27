@@ -779,6 +779,56 @@ html[data-density] .el-table .el-table__row {
   height: var(--erp-table-row-height);
 }
 
+/* 键盘无障碍：跳转到主要内容（仅聚焦时显示，不干扰视觉布局） */
+.skip-to-content {
+  position: fixed;
+  top: var(--erp-space-2);
+  left: var(--erp-space-2);
+  z-index: 3000;
+  padding: 8px 14px;
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-primary);
+  color: #fff;
+  font-size: var(--erp-font-size-sm);
+  text-decoration: none;
+  transform: translateY(-160%);
+  transition: transform 0.15s ease;
+}
+
+.skip-to-content:focus,
+.skip-to-content:focus-visible {
+  transform: translateY(0);
+  outline: var(--erp-focus-outline);
+  outline-offset: 2px;
+}
+
+main.content:focus {
+  outline: none;
+}
+
+/* 表单字段错误态统一加强：标签与控件边框同时提示，错误定位更直观 */
+.el-form-item.is-error .el-form-item__label {
+  color: var(--erp-danger);
+  font-weight: var(--erp-font-weight-medium);
+}
+
+.el-form-item.is-error .el-input__wrapper,
+.el-form-item.is-error .el-textarea__inner,
+.el-form-item.is-error .el-select__wrapper {
+  box-shadow: 0 0 0 1px var(--erp-danger) inset;
+}
+
+/* 表格空数据与加载态统一留白，避免矮表格在空数据时抖动 */
+.el-table__empty-block {
+  min-height: 96px;
+}
+
+.el-table__empty-text {
+  color: var(--erp-text-tertiary);
+  font-size: var(--erp-font-size-sm);
+  line-height: 1.6;
+}
+
 @media (max-width: 900px) {
   .page {
     padding: var(--erp-space-4);
@@ -840,6 +890,45 @@ html[data-density] .el-table .el-table__row {
   .el-form-item__label {
     white-space: normal;
     line-height: 1.3;
+  }
+
+  /* 移动端操作区换行左对齐，主按钮不被挤出屏幕 */
+  .header-actions {
+    justify-content: flex-start;
+  }
+
+  .erp-page-header .header-actions {
+    width: 100%;
+  }
+
+  /* 弹窗/抽屉在手机上占满可用高度并可内部滚动，长表单不会撑出屏幕 */
+  .el-dialog {
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .el-dialog__body {
+    overflow-y: auto;
+    max-height: calc(88vh - 120px);
+  }
+
+  .el-drawer {
+    width: 100% !important;
+    max-width: 100vw;
+  }
+
+  .el-message-box {
+    max-width: 92vw;
+  }
+
+  /* 触控目标不小于 36px，减少误触（保留表格内小按钮为 32px 紧凑操作） */
+  .el-button:not(.is-text):not(.is-link) {
+    min-height: 36px;
+  }
+
+  .el-table .el-button--small {
+    min-height: 32px;
   }
 }
 

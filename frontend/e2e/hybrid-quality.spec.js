@@ -4,7 +4,6 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ADMIN = { username: 'admin', password: 'admin123' }
-const FINANCE = { username: 'fin01', password: '123456' }
 const QA_DIR = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../docs/qa/HYBRID_ERP')
 
 async function login(page, account, { fresh = true } = {}) {
@@ -15,7 +14,7 @@ async function login(page, account, { fresh = true } = {}) {
   await expect(page).toHaveURL(/dashboard/, { timeout: 30_000 })
 }
 
-async function relogin(page, account) {
+async function _relogin(page, account) {
   await page.evaluate(() => localStorage.clear())
   await page.goto('/#/login')
   await page.reload({ waitUntil: 'domcontentloaded' })

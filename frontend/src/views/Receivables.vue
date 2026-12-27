@@ -8,7 +8,7 @@ function toggleDynMode() {
   dynMode.value = !dynMode.value
   localStorage.setItem('dyn-mode:receivable', dynMode.value ? '1' : '0')
 }
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { receivablesApi } from '../api'
 
 const loading = ref(false)

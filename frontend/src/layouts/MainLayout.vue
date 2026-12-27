@@ -452,6 +452,7 @@ async function handleLogout() {
       </div>
     </template>
 
+    <a class="skip-to-content" href="#erp-main-content">跳到主要内容</a>
     <div class="workspace" :class="{ 'with-mobile-tabbar': isMobile }">
       <header class="topbar" data-testid="topbar">
         <div class="topbar-left" data-testid="topbar-left">
@@ -662,7 +663,7 @@ async function handleLogout() {
         @close-all="closeAllTabs"
       />
 
-      <main class="content">
+      <main id="erp-main-content" class="content" tabindex="-1">
         <div v-if="!menuUsable" class="shell-state" data-testid="menu-state" role="status">
           <template v-if="navState === 'error'">
             <el-icon class="shell-state-icon"><WarningFilled /></el-icon>

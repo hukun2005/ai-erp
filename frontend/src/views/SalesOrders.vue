@@ -1247,9 +1247,9 @@ onBeforeUnmount(() => {
             <span class="muted">订单照片（点击可放大）</span>
             <div class="detail-photo-list">
               <el-image
-                v-for="(page, index) in (current.photo_paths?.length ? current.photo_paths : [{ path: current.photo_path }])"
+                v-for="(photo, index) in (current.photo_paths?.length ? current.photo_paths : [{ path: current.photo_path }])"
                 :key="index"
-                :src="page.path"
+                :src="photo.path"
                 :preview-src-list="(current.photo_paths?.length ? current.photo_paths : [{ path: current.photo_path }]).map((item) => item.path)"
                 :initial-index="index"
                 fit="cover"

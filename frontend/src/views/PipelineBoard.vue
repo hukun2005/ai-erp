@@ -7,7 +7,7 @@ const total = ref(0)
 const stuck = ref({ order: 0, outbound: 0, invoice: 0, receipt: 0 })
 const items = ref([])
 
-const STATUS_TEXT = {
+const _STATUS_TEXT = {
   order: '订单',
   outbound: '出库',
   invoice: '开票',
@@ -16,7 +16,7 @@ const STATUS_TEXT = {
 
 const STAGE_CLASS = { done: 'done', partial: 'partial', pending: 'pending', none: 'none' }
 
-const stuckCount = computed(() => stuck.value.order + stuck.value.outbound + stuck.value.invoice + stuck.value.receipt)
+const _stuckCount = computed(() => stuck.value.order + stuck.value.outbound + stuck.value.invoice + stuck.value.receipt)
 
 function fmtMoney(v) {
   return Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 0 })

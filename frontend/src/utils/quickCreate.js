@@ -13,7 +13,7 @@ export function useQuickCreate(openCreate) {
   function consumeQuickCreate() {
     if (route.query.new !== '1') return
     openCreate()
-    const { new: created, ...rest } = route.query
+    const { new: _created, ...rest } = route.query
     router.replace({ path: route.path, query: rest })
   }
   onMounted(consumeQuickCreate)

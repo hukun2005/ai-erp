@@ -53,7 +53,7 @@ const editableForm = computed(() => canManage.value && !detail.value)
 const editableIssue = computed(() => canManage.value && issueMode.value && issueReady.value)
 const finishedProducts = computed(() => products.value.filter((product) => product.product_type === 'finished_good'))
 const selectedProduct = computed(() => products.value.find((product) => product.id === form.product_id))
-const statusCount = computed(() => detail.value?.processes?.filter((step) => step.status !== 'completed').length || 0)
+const _statusCount = computed(() => detail.value?.processes?.filter((step) => step.status !== 'completed').length || 0)
 const nextProcess = computed(() => detail.value?.processes?.find((step) => step.status !== 'completed') || null)
 const plannedDemandRows = computed(() => {
   if (!preview.value) return []

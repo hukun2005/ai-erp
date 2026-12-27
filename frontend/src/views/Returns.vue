@@ -77,7 +77,7 @@ function switchKind(value) {
   load()
 }
 
-async function loadOrderOptions() {
+async function _loadOrderOptions() {
   const statuses = kind.value === 'sales' ? ['confirmed', 'completed'] : ['received']
   const api = kind.value === 'sales' ? salesApi : purchaseApi
   const pages = await Promise.all(statuses.map((status) => api.list({ status, page_size: 200 })))
