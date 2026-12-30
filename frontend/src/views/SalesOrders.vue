@@ -1,7 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import DynamicTableView from '../components/DynamicTableView.vue'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
 const dynMode = ref(localStorage.getItem('dyn-mode:sales_order') === '1')
@@ -33,6 +35,7 @@ import {
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()
+const router = useRouter()
 
 const loading = ref(false)
 const list = ref([])
@@ -51,6 +54,36 @@ const sortOptions = [
   { value: 'amount_desc', label: '金额（高→低）' },
   { value: 'amount_asc', label: '金额（低→高）' },
 ]
+useListViewState({
+  key: 'sales-orders',
+  capture: () => ({
+    query: { ...query },
+    page: page.value,
+    pageSize: pageSize.value,
+    dateRange: dateRange.value ? [...dateRange.value] : null,
+    amountRange: { min: amountRange.min, max: amountRange.max },
+  }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+    if ([10, 20, 50, 100].includes(Number(state.pageSize))) pageSize.value = Number(state.pageSize)
+    dateRange.value = Array.isArray(state.dateRange) ? [...state.dateRange] : null
+    amountRange.min = state.amountRange?.min ?? null
+    amountRange.max = state.amountRange?.max ?? null
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    query.customer_id = null
+    query.sort = 'created_desc'
+    dateRange.value = null
+    amountRange.min = null
+    amountRange.max = null
+    page.value = 1
+    pageSize.value = 20
+  },
+  reload: () => load(),
+})
 const route = useRouteKeyword(query, () => {
   page.value = 1
   load()
@@ -250,6 +283,21 @@ const dispatching = ref(false)
 const requestingOverride = ref(false)
 const printVisible = ref(false)
 const printIds = ref([])
+const lastCreatedOutbound = ref(null)
+
+function openOutboundList(keyword = '') {
+  router.push({
+    path: '/sales-center',
+    query: { tab: 'outbounds', ...(keyword ? { keyword } : {}) },
+  })
+}
+
+function openReturn(orderId) {
+  router.push({
+    path: '/returns',
+    query: { tab: 'returns', kind: 'sales', new: '1', order_id: orderId },
+  })
+}
 
 function openPrint(ids) {
   const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean)
@@ -386,19 +434,32 @@ async function batchAction(action) {
 
   batchBusy.value = true
   let success = 0
+  const failed = []
   for (const row of rows) {
     try {
       if (action === 'submit') await salesApi.changeStatus(row.id, 'submit')
       else await salesApi.remove(row.id)
       success += 1
-    } catch {
-      // 单条失败不阻断其余订单
+    } catch (error) {
+      failed.push({ row, reason: errorMessageOf(error, '处理失败') })
     }
   }
   batchBusy.value = false
-  ElMessage[success === rows.length ? 'success' : 'warning'](`已${label} ${success} / ${rows.length} 张订单`)
+  await load()
   clearSelection()
-  load()
+  if (failed.length) {
+    // 保留失败记录选中，便于直接定位重试；成功与失败分别明确反馈。
+    await nextTick()
+    for (const item of failed) tableRef.value?.toggleRowSelection(item.row, true)
+    const detail = failed.map((item) => `${item.row.order_no}：${item.reason}`).join('；')
+    ElMessage.warning(`已${label} ${success} / ${rows.length} 张，${failed.length} 张失败，失败记录已保留选中`)
+    await ElMessageBox.alert(detail, `部分订单${label}失败`, {
+      type: 'warning',
+      confirmButtonText: '知道了',
+    }).catch(() => {})
+  } else {
+    ElMessage.success(`已${label} ${success} / ${rows.length} 张订单`)
+  }
 }
 
 function search() {
@@ -648,6 +709,7 @@ async function createOutbound(row) {
   dispatching.value = true
   try {
     const outbound = await outboundApi.create({ sales_order_id: row.id })
+    lastCreatedOutbound.value = outbound
     ElMessage.success(`已生成出库单 ${outbound.outbound_no}，到「销售出库」确认出库后扣库存`)
     await load()
     current.value = await salesApi.detail(row.id)
@@ -658,6 +720,7 @@ async function createOutbound(row) {
 
 async function viewDetail(row) {
   captureListScroll()
+  lastCreatedOutbound.value = null
   detailLoading.value = true
   detailVisible.value = true
   current.value = null
@@ -1323,6 +1386,11 @@ onBeforeUnmount(() => {
             <el-progress :percentage="current.shipment.progress_percent" :stroke-width="10" />
             <el-table v-if="current.outbounds && current.outbounds.length" :data="current.outbounds" size="small" class="ship-table">
               <el-table-column prop="outbound_no" label="出库单号" width="150" />
+              <el-table-column label="关联业务" width="110">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openOutboundList(row.outbound_no)">查看出库单</el-button>
+                </template>
+              </el-table-column>
               <el-table-column label="状态" width="92">
                 <template #default="{ row }">{{ row.status_text || row.status }}</template>
               </el-table-column>
@@ -1338,6 +1406,12 @@ onBeforeUnmount(() => {
                 <template #default="{ row }">{{ formatTime(row.shipped_at) }}</template>
               </el-table-column>
             </el-table>
+            <div v-if="lastCreatedOutbound" class="created-outbound-tip" data-test="sales-created-outbound-tip">
+              <span>最近生成出库单：<b>{{ lastCreatedOutbound.outbound_no }}</b>，确认出库后才会扣减库存。</span>
+              <el-button link type="primary" @click="openOutboundList(lastCreatedOutbound.outbound_no)">
+                前往销售出库处理
+              </el-button>
+            </div>
           </div>
 
           <h4 class="detail-section">商品明细</h4>
@@ -1382,6 +1456,13 @@ onBeforeUnmount(() => {
         </el-button>
         <el-button v-if="current" @click="openPrint(current.id)">
           <el-icon><Printer /></el-icon>&nbsp;PDF 打印
+        </el-button>
+        <el-button
+          v-if="current && canManage && ['confirmed', 'completed'].includes(current.status)"
+          data-test="sales-open-return"
+          @click="openReturn(current.id)"
+        >
+          发起退货
         </el-button>
         <el-button
           v-if="canRequestOverride"
@@ -1431,6 +1512,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.created-outbound-tip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--erp-radius-md, 8px);
+  background: var(--erp-success-soft, #ecfdf5);
+  color: var(--erp-text-secondary, #475569);
+  font-size: 13px;
+}
+
 .card {
   min-width: 0;
   padding: 14px 16px;

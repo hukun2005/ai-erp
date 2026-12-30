@@ -1,12 +1,26 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, productionCenterApi } from '../../api'
 
+const route = useRoute()
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const query = reactive({ kind: '', keyword: '', page: 1, page_size: 20 })
+if (typeof route.query.keyword === 'string' && route.query.subtab === 'trace') {
+  query.keyword = route.query.keyword
+}
+watch(
+  () => route.query.keyword,
+  (value) => {
+    if (route.name !== 'production-center' || route.query.subtab !== 'trace') return
+    query.keyword = typeof value === 'string' ? value : ''
+    query.page = 1
+    load()
+  },
+)
 const products = ref([])
 const current = ref(null)
 const trace = ref(null)

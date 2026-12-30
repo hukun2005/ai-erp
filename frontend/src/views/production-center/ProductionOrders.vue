@@ -1,14 +1,31 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, productionCenterApi, warehouseApi } from '../../api'
 import { useLatestRequest } from '../../composables/useLatestRequest'
+import { useListViewState } from '../../composables/useListViewState'
 
+const router = useRouter()
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
+useListViewState({
+  key: 'production-orders',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const products = ref([])
 const warehouses = ref([])
 
@@ -84,20 +101,32 @@ async function openDetail(id) {
 }
 
 async function createOrder() {
+  if (busy.value) return
   if (!createForm.product_id || !createForm.quantity) {
     ElMessage.warning('请选择产品并填写数量')
     return
   }
-  await productionCenterApi.createOrder({ ...createForm })
-  ElMessage.success('工单已创建，请下达后领料')
-  createVisible.value = false
-  await load()
+  busy.value = true
+  try {
+    await productionCenterApi.createOrder({ ...createForm })
+    ElMessage.success('工单已创建，请下达后领料')
+    createVisible.value = false
+    await load()
+  } finally {
+    busy.value = false
+  }
 }
 
 async function release(row) {
-  await productionCenterApi.releaseOrder(row.id)
-  ElMessage.success(`工单 ${row.order_no} 已下达，用料已固化`)
-  await load()
+  if (busy.value) return
+  busy.value = true
+  try {
+    await productionCenterApi.releaseOrder(row.id)
+    ElMessage.success(`工单 ${row.order_no} 已下达，用料已固化`)
+    await load()
+  } finally {
+    busy.value = false
+  }
 }
 
 async function cancelOrder(row) {
@@ -164,57 +193,91 @@ function openReport() {
 }
 
 async function submitReport() {
+  if (busy.value) return
   const totalQty =
     reportForm.good_qty + reportForm.defect_qty + reportForm.rework_qty + reportForm.scrap_qty + reportForm.loss_qty
   if (!totalQty) {
     ElMessage.warning('请填写产出数量')
     return
   }
-  await productionCenterApi.report(detail.value.id, { ...reportForm, input_qty: totalQty })
-  ElMessage.success('报工成功')
-  reportVisible.value = false
-  await openDetail(detail.value.id)
-  await load()
+  busy.value = true
+  try {
+    await productionCenterApi.report(detail.value.id, { ...reportForm, input_qty: totalQty })
+    ElMessage.success('报工成功')
+    reportVisible.value = false
+    await openDetail(detail.value.id)
+    await load()
+  } finally {
+    busy.value = false
+  }
 }
 
 async function consume() {
-  await productionCenterApi.consume(detail.value.id, {})
-  ElMessage.success('已按实际投产与 BOM 登记消耗')
-  await openDetail(detail.value.id)
+  if (busy.value) return
+  busy.value = true
+  try {
+    await productionCenterApi.consume(detail.value.id, {})
+    ElMessage.success('已按实际投产与 BOM 登记消耗')
+    await openDetail(detail.value.id)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function complete() {
-  await ElMessageBox.confirm('确认完工？合格品将按良品数量入库，剩余材料自动退回。', '完工入库', {
-    type: 'warning',
-  })
-  const data = await productionCenterApi.complete(detail.value.id, { ...completeForm })
-  if (data.duplicate) {
-    ElMessage.info('该工单已完工入库，未重复入库')
-  } else {
-    ElMessage.success(`完工入库成功，良品 ${data.receipt.good_qty}，总成本 ${data.cost.total_cost}`)
+  if (busy.value) return
+  try {
+    await ElMessageBox.confirm('确认完工？合格品将按良品数量入库，剩余材料自动退回。', '完工入库', {
+      type: 'warning',
+    })
+  } catch {
+    return
   }
-  await openDetail(detail.value.id)
-  await load()
+  busy.value = true
+  try {
+    const data = await productionCenterApi.complete(detail.value.id, { ...completeForm })
+    if (data.duplicate) {
+      ElMessage.info('该工单已完工入库，未重复入库')
+    } else {
+      ElMessage.success(`完工入库成功，良品 ${data.receipt.good_qty}，总成本 ${data.cost.total_cost}`)
+    }
+    await openDetail(detail.value.id)
+    await load()
+  } finally {
+    busy.value = false
+  }
 }
 
 async function partialComplete() {
-  const { value } = await ElMessageBox.prompt(
-    `累计报工良品 ${detail.value.good_qty}，请输入本次完工入库数量（小于剩余量为部分完工）`,
-    '部分完工入库',
-    { inputPattern: /^\d+(\.\d+)?$/, inputErrorMessage: '请输入大于 0 的数量' }
-  )
-  const data = await productionCenterApi.complete(detail.value.id, {
-    ...completeForm,
-    good_qty: Number(value),
-    idempotency_key: `complete:${detail.value.id}:${Date.now()}`,
-  })
-  ElMessage.success(
-    data.final
-      ? `最终完工入库 ${data.receipt.good_qty}，工单已完成`
-      : `部分完工入库 ${data.receipt.good_qty}，剩余待入库 ${data.progress?.remaining_reported_qty ?? 0}`
-  )
-  await openDetail(detail.value.id)
-  await load()
+  if (busy.value) return
+  let value = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `累计报工良品 ${detail.value.good_qty}，请输入本次完工入库数量（小于剩余量为部分完工）`,
+      '部分完工入库',
+      { inputPattern: /^\d+(\.\d+)?$/, inputErrorMessage: '请输入大于 0 的数量' }
+    )
+    value = result.value
+  } catch {
+    return
+  }
+  busy.value = true
+  try {
+    const data = await productionCenterApi.complete(detail.value.id, {
+      ...completeForm,
+      good_qty: Number(value),
+      idempotency_key: `complete:${detail.value.id}:${Date.now()}`,
+    })
+    ElMessage.success(
+      data.final
+        ? `最终完工入库 ${data.receipt.good_qty}，工单已完成`
+        : `部分完工入库 ${data.receipt.good_qty}，剩余待入库 ${data.progress?.remaining_reported_qty ?? 0}`
+    )
+    await openDetail(detail.value.id)
+    await load()
+  } finally {
+    busy.value = false
+  }
 }
 
 async function openChain() {
@@ -225,6 +288,21 @@ async function openChain() {
 async function openCostAnalysis() {
   costAnalysis.value = await productionCenterApi.costAnalysis(detail.value.id)
   costAnalysisVisible.value = true
+}
+
+function openBatchTrace() {
+  if (!detail.value) return
+  const batchNo = detail.value.receipts?.[0]?.batch_no || detail.value.order_no
+  router.push({
+    path: '/production-center',
+    query: { tab: 'collab', subtab: 'trace', keyword: batchNo },
+  })
+}
+
+function pendingIssueQty(row) {
+  const required = Number(row.required_qty || 0)
+  const issued = Number(row.issued_qty || 0) + Number(row.overissue_issued_qty || 0)
+  return Math.max(Math.round((required - issued) * 10000) / 10000, 0)
 }
 
 onMounted(async () => {
@@ -363,6 +441,7 @@ onMounted(async () => {
             部分完工
           </el-button>
           <el-button @click="openChain">全流程追溯</el-button>
+          <el-button @click="openBatchTrace">查看批次追溯</el-button>
           <el-button @click="openCostAnalysis">成本分析</el-button>
           <el-button @click="toggleFreeze(detail)">{{ detail.frozen ? '解冻计划' : '冻结计划' }}</el-button>
           <span class="hint">冻结后自动重排不会移动本工单</span>
@@ -376,6 +455,13 @@ onMounted(async () => {
               <el-table-column prop="required_qty" label="BOM 需求" width="100" />
               <el-table-column prop="issued_qty" label="正常领料" width="100" />
               <el-table-column prop="overissue_issued_qty" label="超领发料" width="100" />
+              <el-table-column label="待领数量" width="100" align="right">
+                <template #default="{ row }">
+                  <span :class="{ 'shortage-qty': pendingIssueQty(row) > 0 }">
+                    {{ pendingIssueQty(row) }}
+                  </span>
+                </template>
+              </el-table-column>
               <el-table-column prop="consumed_qty" label="实际消耗" width="100" />
               <el-table-column prop="damaged_qty" label="损坏" width="80" />
               <el-table-column prop="returned_qty" label="已退" width="80" />
@@ -584,6 +670,10 @@ onMounted(async () => {
 }
 .section {
   margin-top: 16px;
+}
+.shortage-qty {
+  color: var(--erp-danger, #dc2626);
+  font-weight: 600;
 }
 .hint {
   color: var(--el-text-color-secondary);

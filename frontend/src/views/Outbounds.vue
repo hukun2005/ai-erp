@@ -7,6 +7,7 @@ import PrintDialog from '../components/PrintDialog.vue'
 import ScanInput from '../components/ScanInput.vue'
 import { useUserStore } from '../stores/user'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 import { useQuickCreate } from '../utils/quickCreate'
 import OutboundEntryWorkspace from './warehouse/OutboundEntryWorkspace.vue'
 
@@ -20,11 +21,14 @@ const page = ref(1)
 const pageSize = ref(20)
 const query = reactive({ keyword: '', status: '', sort: 'created_desc' })
 const route = useRoute()
+const ownTab = typeof route.query.tab === 'string' ? route.query.tab : ''
 if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
 if (typeof route.query.status === 'string') query.status = route.query.status
 watch(
   () => [route.query.keyword, route.query.status],
   ([keyword, status]) => {
+    const currentTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+    if (ownTab && currentTab && currentTab !== ownTab) return
     query.keyword = typeof keyword === 'string' ? keyword : ''
     query.status = typeof status === 'string' ? status : ''
     page.value = 1
@@ -32,6 +36,32 @@ watch(
   },
 )
 const dateRange = ref(null)
+useListViewState({
+  key: 'outbounds',
+  capture: () => ({
+    query: { ...query },
+    page: page.value,
+    pageSize: pageSize.value,
+    dateRange: dateRange.value ? [...dateRange.value] : null,
+  }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+    if ([10, 20, 50, 100].includes(Number(state.pageSize))) pageSize.value = Number(state.pageSize)
+    dateRange.value = Array.isArray(state.dateRange) ? [...state.dateRange] : null
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    query.sort = 'created_desc'
+    dateRange.value = null
+    page.value = 1
+    pageSize.value = 20
+  },
+  reload: () => load(),
+})
+if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
+if (typeof route.query.status === 'string') query.status = route.query.status
 const busyId = ref(null)
 const printVisible = ref(false)
 const printIds = ref([])

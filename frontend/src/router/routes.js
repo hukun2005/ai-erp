@@ -121,7 +121,7 @@ export const workspaceRoutes = [
       title: '销售中心',
       icon: 'Sell',
       group: '销售管理',
-      permAny: ['quote:view', 'sales:view', 'outbound:view', 'return:view'],
+      permAny: ['quote:view', 'sales:view', 'outbound:view', 'return:view', 'return:manage'],
       desc: '报价、订单、出库与退货统一入口',
     },
   },

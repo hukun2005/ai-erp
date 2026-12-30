@@ -8,6 +8,7 @@ import { useUserStore } from '../stores/user'
 import { useQuickCreate } from '../utils/quickCreate'
 import ReturnEntryWorkspace from './warehouse/ReturnEntryWorkspace.vue'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -22,6 +23,26 @@ const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
+const busyId = ref(null)
+const workspaceOrderId = ref(null)
+useListViewState({
+  key: 'returns',
+  capture: () => ({ kind: kind.value, query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.kind === 'sales' || state.kind === 'purchase') kind.value = state.kind
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    kind.value = canSales.value ? 'sales' : 'purchase'
+    query.keyword = ''
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
+if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
+if (typeof route.query.status === 'string') query.status = route.query.status
 
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
@@ -88,11 +109,12 @@ async function openCreate() {
   if (!canSales.value && kind.value === 'sales') return ElMessage.warning('当前角色无销售订单查看权限')
   if (!canPurchase.value && kind.value === 'purchase') return ElMessage.warning('当前角色无采购订单查看权限')
   workspaceKind.value = kind.value
+  workspaceOrderId.value = route.query.order_id ? Number(route.query.order_id) || route.query.order_id : null
   workspaceVisible.value = true
 }
 
 // 顶栏统一创建中心带 ?new=1（采购退货附带 kind=purchase）时直接打开原退货工作区，
-// 并按 query.kind 切换到销售/采购退货，不改变页面内「新建」按钮的现有行为。
+// 并按 query.kind 切换到销售/采购退货；从订单详情「发起退货」携带 order_id 时自动预选原订单。
 function openCreateFromQuick() {
   const wanted = String(route.query.kind || '')
   if (wanted === 'purchase' && canPurchase.value && kind.value !== 'purchase') switchKind('purchase')
@@ -155,6 +177,7 @@ async function viewDetail(row) {
 }
 
 async function changeStatus(row, action) {
+  if (busyId.value) return
   const label = {
     confirm: '确认退货',
     submit: '提交审批',
@@ -169,21 +192,40 @@ async function changeStatus(row, action) {
     reject: '驳回后退回草稿，可修改后重新提交。',
     cancel: '取消已确认的退货会回滚库存，确定继续吗？',
   }[action]
-  await ElMessageBox.confirm(detail, `${label} · ${row.return_no}`, { type: 'warning' })
-  const api = kind.value === 'sales' ? returnsApi.salesStatus : returnsApi.purchaseStatus
-  const result = await api(row.id, action)
-  ElMessage.success(
-    action === 'approve' && result?.status === 'pending' ? '本级已通过，等待下一级审批' : `${label}成功`
-  )
-  load()
+  try {
+    await ElMessageBox.confirm(detail, `${label} · ${row.return_no}`, { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    const api = kind.value === 'sales' ? returnsApi.salesStatus : returnsApi.purchaseStatus
+    const result = await api(row.id, action)
+    ElMessage.success(
+      action === 'approve' && result?.status === 'pending' ? '本级已通过，等待下一级审批' : `${label}成功`
+    )
+    await load()
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function remove(row) {
-  await ElMessageBox.confirm(`确定删除草稿退货单 ${row.return_no} 吗？`, '删除确认', { type: 'warning' })
-  const api = kind.value === 'sales' ? returnsApi.salesRemove : returnsApi.purchaseRemove
-  await api(row.id)
-  ElMessage.success('已删除')
-  load()
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除草稿退货单 ${row.return_no} 吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    const api = kind.value === 'sales' ? returnsApi.salesRemove : returnsApi.purchaseRemove
+    await api(row.id)
+    ElMessage.success('已删除')
+    await load()
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function printReturn(row) {
@@ -279,14 +321,14 @@ onMounted(() => {
           <template #default="{ row }">
             <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
             <el-button link type="primary" @click="printReturn(row)">打印</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="success" @click="changeStatus(row, 'confirm')">确认</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="warning" @click="changeStatus(row, 'submit')">提交审批</el-button>
+            <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'confirm')">确认</el-button>
+            <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="warning" :loading="busyId === row.id" @click="changeStatus(row, 'submit')">提交审批</el-button>
             <template v-if="row.status === 'pending'">
-              <el-button link type="success" @click="changeStatus(row, 'approve')">通过</el-button>
-              <el-button link type="danger" @click="changeStatus(row, 'reject')">驳回</el-button>
+              <el-button link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'approve')">通过</el-button>
+              <el-button link type="danger" :loading="busyId === row.id" @click="changeStatus(row, 'reject')">驳回</el-button>
             </template>
-            <el-button v-if="row.status !== 'cancelled'" v-perm="'return:manage'" link type="warning" @click="changeStatus(row, 'cancel')">取消</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="danger" @click="remove(row)">删除</el-button>
+            <el-button v-if="row.status !== 'cancelled'" v-perm="'return:manage'" link type="warning" :loading="busyId === row.id" @click="changeStatus(row, 'cancel')">取消</el-button>
+            <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="danger" :loading="busyId === row.id" @click="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -375,7 +417,8 @@ onMounted(() => {
     <ReturnEntryWorkspace
       v-if="workspaceVisible"
       :kind="workspaceKind"
-      @close="workspaceVisible = false; load()"
+      :initial-order-id="workspaceOrderId"
+      @close="workspaceVisible = false; workspaceOrderId = null; load()"
       @changed="load"
     />
   </div>
