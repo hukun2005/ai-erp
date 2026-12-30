@@ -6,12 +6,27 @@ import { printDocument } from '../utils/print'
 import StocktakeEntryWorkspace from './warehouse/StocktakeEntryWorkspace.vue'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ warehouse_id: null, status: '' })
+useListViewState({
+  key: 'stocktakes',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.warehouse_id = null
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const warehouses = ref([])
 const printTemplate = ref(null)
 

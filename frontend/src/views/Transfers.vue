@@ -6,12 +6,27 @@ import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 import TransferEntryWorkspace from './warehouse/TransferEntryWorkspace.vue'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
+useListViewState({
+  key: 'transfers',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const stats = ref({ in_transit_orders: 0, in_transit_qty: 0 })
 // 后端配置了调拨审批规则时，草稿单必须走“提交审批”，不能直接发出。
 const approvalEnabled = ref(false)

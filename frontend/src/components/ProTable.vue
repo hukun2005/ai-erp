@@ -499,6 +499,45 @@ function normalizeOptions(field) {
   )
 }
 
+function filterDisplay(field) {
+  if (field.type === 'numberrange') {
+    const min = filterValues[field.key]
+    const max = filterValues[`${field.key}__max`]
+    if (isBlank(min) && isBlank(max)) return ''
+    return `${isBlank(min) ? '不限' : min} ~ ${isBlank(max) ? '不限' : max}`
+  }
+  const value = filterValues[field.key]
+  if (isBlank(value)) return ''
+  if (field.type === 'daterange' && Array.isArray(value)) return value.filter(Boolean).join(' ~ ')
+  if (field.type === 'select') {
+    const hit = normalizeOptions(field).find((option) => option.value === value)
+    return hit ? hit.label : String(value)
+  }
+  return String(value)
+}
+
+const activeFilterChips = computed(() => {
+  const chips = []
+  if (keyword.value.trim()) {
+    chips.push({ key: '__keyword', label: '关键词', value: keyword.value.trim() })
+  }
+  for (const field of props.filterFields) {
+    const display = filterDisplay(field)
+    if (display) chips.push({ key: field.key, label: field.label || field.key, value: display, field })
+  }
+  return chips
+})
+
+function removeFilterChip(chip) {
+  if (chip.key === '__keyword') {
+    keyword.value = ''
+  } else if (chip.field) {
+    delete filterValues[chip.field.key]
+    delete filterValues[`${chip.field.key}__max`]
+  }
+  emitQuery()
+}
+
 function syncFilterFields() {
   for (const key of Object.keys(filterValues)) {
     if (!props.filterFields.some((field) => field.key === key)) delete filterValues[key]
@@ -770,6 +809,22 @@ defineExpose({
       </template>
     </TableToolbar>
 
+    <div v-if="activeFilterChips.length" class="filter-chips" aria-label="当前筛选条件">
+      <span class="filter-chips-label">当前筛选</span>
+      <span v-for="chip in activeFilterChips" :key="chip.key" class="filter-chip">
+        {{ chip.label }}：{{ chip.value }}
+        <button
+          type="button"
+          class="filter-chip-remove"
+          :aria-label="`移除筛选 ${chip.label}`"
+          @click="removeFilterChip(chip)"
+        >
+          ×
+        </button>
+      </span>
+      <el-button link type="primary" size="small" @click="clearFilters">清空全部</el-button>
+    </div>
+
     <div v-if="selectedRows.length" class="batch-bar">
       <span>已选 {{ selectedRows.length }} 条</span>
       <slot name="batch-actions" :rows="selectedRows" />
@@ -1015,6 +1070,42 @@ defineExpose({
 </template>
 
 <style scoped>
+.filter-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  font-size: var(--erp-font-size-sm);
+  color: var(--erp-text-secondary);
+}
+
+.filter-chips-label {
+  color: var(--erp-text-tertiary);
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border: 1px solid var(--erp-primary-border);
+  border-radius: var(--erp-radius-pill);
+  background: var(--erp-primary-soft);
+  color: var(--erp-primary);
+  line-height: 1.5;
+}
+
+.filter-chip-remove {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+}
+
 .filter-panel {
   padding: 12px;
   border: 1px solid var(--erp-border-base);

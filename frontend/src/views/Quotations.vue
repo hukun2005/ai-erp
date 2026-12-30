@@ -4,12 +4,27 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { customerApi, productApi, quoteApi } from '../api'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
+useListViewState({
+  key: 'quotations',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const customers = ref([])
 const products = ref([])
 
