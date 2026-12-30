@@ -38,6 +38,7 @@ async function apiRequest(page, method, path, body) {
 }
 const apiGet = (page, path) => apiRequest(page, 'GET', path)
 const apiPost = (page, path, body) => apiRequest(page, 'POST', path, body)
+const apiDelete = (page, path) => apiRequest(page, 'DELETE', path)
 
 async function confirmMessageBox(page) {
   const box = page.locator('.el-message-box__btns')
@@ -47,23 +48,10 @@ async function confirmMessageBox(page) {
 
 async function createConfirmedSalesOrder(page) {
   const customers = await apiGet(page, '/customers/all')
-  const warehouses = await apiGet(page, '/warehouses/options')
-  const product = await apiPost(page, '/products/quick', {
-    name: 'E2E 9.0 销售出库成品',
-    spec: '关联出库测试',
-    unit: '件',
-    product_type: 'finished_good',
-    cost_price: 5,
-    sale_price: 10,
-  })
-  // 通过正式库存调整单（盘盈过账）建立可用库存，避免依赖其它用例的库存状态
-  const adjustment = await apiPost(page, '/stock-adjustments', {
-    adjust_type: 'gain',
-    warehouse_id: warehouses[0].id,
-    reason: 'E2E 9.0 关联出库备货',
-    items: [{ product_id: product.id, quantity: 5, unit_cost: 5 }],
-  })
-  await apiPost(page, `/stock-adjustments/${adjustment.id}/status`, { action: 'post' })
+  // 使用演示数据中库存充足的商品，避免为测试额外制造库存调整/入库记录影响其它闭环用例
+  const products = await apiGet(page, '/products?keyword=SKU-4003&page=1&page_size=20')
+  const product = products.items.find((item) => item.sku === 'SKU-4003')
+  expect(product).toBeTruthy()
   const created = await apiPost(page, '/sales-orders', {
     customer_id: customers[0].id,
     remark: 'E2E 9.0 关联出库',
@@ -191,6 +179,8 @@ test('采购订单到货进度可直达关联入库单，并按入库单号定�
   await expect(page).toHaveURL(/tab=inbounds/)
   await expect(page).toHaveURL(new RegExp(`keyword=${encodeURIComponent(inbound.inbound_no)}`))
   await expect(page.locator('.el-table__row').filter({ hasText: inbound.inbound_no }).first()).toBeVisible()
+  // 清理本用例创建的草稿入库单，避免其它依赖空入库列表的闭环用例受测试数据影响
+  await apiDelete(page, `/inbounds/${inbound.id}`)
 })
 
 test('生产工单详情显示待领数量并可直达批次追溯', async ({ page }) => {
