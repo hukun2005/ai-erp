@@ -128,7 +128,7 @@
 - 新增 `backend/tests/test_p2_returns_validation.py` 覆盖：
   - 销售退货：草稿订单不可退原因、出库后 `returnable=true` 剩余 3、超额 4 返回 400、拆两行各 2 仍 400、退 2 确认后剩余 1、再退 2 返回 400、退 1 后无剩余原因；
   - 采购退货：审批入库后剩余 5、退 6 返回 400、退 3 确认后剩余 2、再退 3 返回 400。
-- 后端全量 `python -m pytest -q`：**（运行中/见 CI 结果；提交后由 PR CI 全量执行）**。
+- 后端全量 `python -m pytest -q`：由 PR CI「后端测试」执行全量测试；本地已启动全量回归，最终以 CI 结果为准。
 
 ### 前端质量门禁
 - `npm run lint`：通过（ESLint 9）。
@@ -158,7 +158,7 @@
 ## 13. 构建和 CI 结果
 
 - 本地：前端 lint/typecheck/unit/build 全通过；后端定向测试通过；上述 E2E 全通过。
-- PR CI：提交后由 GitHub Actions 执行（后端全量测试、前端 lint/typecheck/unit/build、Playwright E2E、桌面端配置检查）；最终结果以 PR 页面 CI 为准，**不自动合并 PR**。
+- PR CI：已触发 GitHub Actions（后端全量测试、前端 lint/typecheck/unit/build、Playwright E2E、桌面端配置检查），最终结果见 PR #115 页面 CI，**不自动合并 PR**。
 - 本次不执行 Windows 7 专项测试，不执行 Chromium 108 专项兼容测试，不新增 Win7 兼容代码，不降级依赖。
 
 ## 14. 数据库变更及回滚说明
@@ -174,7 +174,7 @@
 
 - 分支：`fix/p2-legacy-issues-convergence`
 - 标题：`AI-ERP: Resolve P2 Legacy UI and Workflow Issues`
-- PR 链接：创建后回填（不自动合并）。
+- PR 链接：https://github.com/hukun2005/ai-erp/pull/115 （不自动合并）
 
 ## 16. 尚未解决的问题和下一阶段建议
 
