@@ -7,6 +7,8 @@ import { useRoute } from 'vue-router'
  */
 export function useRouteKeyword(query, reload) {
   const route = useRoute()
+  // 业务中心多个标签共用同一路由名，记录本页所属标签，避免其它标签的 ?keyword= 污染隐藏中的列表状态。
+  const ownTab = typeof route.query.tab === 'string' ? route.query.tab : ''
   if (typeof route.query.keyword === 'string') {
     query.keyword = route.query.keyword
   }
@@ -14,6 +16,8 @@ export function useRouteKeyword(query, reload) {
     () => route.query.keyword,
     (value) => {
       if (typeof value !== 'string') return
+      const currentTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+      if (ownTab && currentTab && currentTab !== ownTab) return
       query.keyword = value
       reload()
     }

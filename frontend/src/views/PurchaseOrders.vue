@@ -1,7 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import DynamicTableView from '../components/DynamicTableView.vue'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 // 动态视图开关：默认沿用经典页面，切换后记住选择；动态视图异常不影响经典流程
 const dynMode = ref(localStorage.getItem('dyn-mode:purchase_order') === '1')
@@ -33,7 +35,9 @@ import {
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()
+const router = useRouter()
 const printingId = ref(null)
+const busyId = ref(null)
 
 const loading = ref(false)
 const list = ref([])
@@ -72,6 +76,33 @@ const hasFilter = computed(
     amountRange.min != null ||
     amountRange.max != null,
 )
+useListViewState({
+  key: 'purchase-orders',
+  capture: () => ({
+    query: { ...query },
+    page: page.value,
+    dateRange: dateRange.value ? [...dateRange.value] : null,
+    amountRange: { min: amountRange.min, max: amountRange.max },
+  }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+    dateRange.value = Array.isArray(state.dateRange) ? [...state.dateRange] : null
+    amountRange.min = state.amountRange?.min ?? null
+    amountRange.max = state.amountRange?.max ?? null
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    query.supplier_id = null
+    query.sort = 'created_desc'
+    dateRange.value = null
+    amountRange.min = null
+    amountRange.max = null
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const route = useRouteKeyword(query, () => {
   page.value = 1
   load()
@@ -501,35 +532,91 @@ function receiptTag(status) {
 }
 
 async function changeStatus(row, action, label) {
-  await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
-  await purchaseApi.changeStatus(row.id, action)
-  ElMessage.success('操作成功')
-  load()
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm(`确定要执行「${label}」吗？`, '操作确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await purchaseApi.changeStatus(row.id, action)
+    ElMessage.success(`${label}成功`)
+    await load()
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function approveOrder(row) {
-  await ElMessageBox.confirm(`审批通过后采购单将进入已下单状态，确定通过 ${row.order_no} 吗？`, '审批通过', {
-    type: 'warning',
-  })
-  await purchaseApi.changeStatus(row.id, 'approve')
-  ElMessage.success('采购单已审批通过')
-  load()
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm(`审批通过后采购单将进入已下单状态，确定通过 ${row.order_no} 吗？`, '审批通过', {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await purchaseApi.changeStatus(row.id, 'approve')
+    ElMessage.success('采购单已审批通过')
+    await load()
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function rejectOrder(row) {
-  const { value } = await ElMessageBox.prompt('请填写驳回原因，采购单会退回草稿', `驳回 ${row.order_no}`, {
-    inputValidator: (val) => (val && val.trim() ? true : '请填写驳回原因'),
-  })
-  await purchaseApi.changeStatus(row.id, 'reject', value)
-  ElMessage.success('采购单已驳回')
-  load()
+  if (busyId.value) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('请填写驳回原因，采购单会退回草稿', `驳回 ${row.order_no}`, {
+      inputValidator: (val) => (val && val.trim() ? true : '请填写驳回原因'),
+    })
+    reason = result.value
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await purchaseApi.changeStatus(row.id, 'reject', reason)
+    ElMessage.success('采购单已驳回')
+    await load()
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function remove(row) {
-  await ElMessageBox.confirm(`确定删除草稿采购单 ${row.order_no} 吗？`, '删除确认', { type: 'warning' })
-  await purchaseApi.remove(row.id)
-  ElMessage.success('已删除')
-  load()
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除草稿采购单 ${row.order_no} 吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await purchaseApi.remove(row.id)
+    ElMessage.success('已删除')
+    await load()
+  } finally {
+    busyId.value = null
+  }
+}
+
+function openInboundList(keyword = '') {
+  router.push({
+    path: '/warehouse-center',
+    query: { tab: 'inbounds', ...(keyword ? { keyword } : {}) },
+  })
+}
+
+function openReturn(orderId) {
+  router.push({
+    path: '/returns',
+    query: { tab: 'returns', kind: 'purchase', new: '1', order_id: orderId },
+  })
 }
 
 function money(value) {
@@ -668,9 +755,9 @@ onBeforeUnmount(() => {
             <div class="row-actions">
               <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
               <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="success" @click="changeStatus(row, 'submit', '提交审批')">提交审批</el-button>
-              <el-button v-if="row.status === 'pending' && userStore.hasPerm('purchase:approve')" link type="success" @click="approveOrder(row)">通过</el-button>
-              <el-button v-if="row.status === 'ordered'" v-perm="'purchase:receive'" link type="success" @click="changeStatus(row, 'receive', '确认入库并增加库存')">入库</el-button>
+              <el-button v-if="row.status === 'draft'" v-perm="'purchase:manage'" link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'submit', '提交审批')">提交审批</el-button>
+              <el-button v-if="row.status === 'pending' && userStore.hasPerm('purchase:approve')" link type="success" :loading="busyId === row.id" @click="approveOrder(row)">通过</el-button>
+              <el-button v-if="row.status === 'ordered'" v-perm="'purchase:receive'" link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'receive', '确认入库并增加库存')">入库</el-button>
               <el-dropdown trigger="click" @command="(cmd) => runRowAction(row, cmd)">
                 <el-button link type="info" data-test="purchase-row-more">
                   更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
@@ -880,6 +967,13 @@ onBeforeUnmount(() => {
       </div>
       <template #footer>
         <el-button @click="detailVisible = false">关闭</el-button>
+        <el-button
+          v-if="current && userStore.hasPerm('purchase:manage') && current.status === 'received'"
+          data-test="purchase-open-return"
+          @click="openReturn(current.id)"
+        >
+          发起退货
+        </el-button>
       </template>
     </el-drawer>
 
@@ -969,6 +1063,11 @@ onBeforeUnmount(() => {
               <template #default="{ row }">{{ money(row.total_amount) }}</template>
             </el-table-column>
             <el-table-column prop="created_by" label="制单" width="90" />
+            <el-table-column label="关联业务" width="110">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openInboundList(row.inbound_no)">查看入库单</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </template>
       </div>

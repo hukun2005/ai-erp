@@ -1,5 +1,6 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { inboundApi, supplierApi, warehouseApi } from '../api'
 import PrintDialog from '../components/PrintDialog.vue'
@@ -7,12 +8,58 @@ import { saveBlob } from '../utils/download'
 import { useQuickCreate } from '../utils/quickCreate'
 import InboundEntryWorkspace from './warehouse/InboundEntryWorkspace.vue'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
+const route = useRoute()
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '', supplier_id: null })
+const busyId = ref(null)
+useListViewState({
+  key: 'inbounds',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    query.supplier_id = null
+    page.value = 1
+  },
+  reload: () => load(),
+})
+if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
+if (typeof route.query.status === 'string') query.status = route.query.status
+if (route.query.supplier_id) query.supplier_id = Number(route.query.supplier_id) || route.query.supplier_id
+const ownTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+watch(
+  () => [route.query.keyword, route.query.status, route.query.supplier_id],
+  ([keyword, status, supplierId]) => {
+    const currentTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+    if (ownTab && currentTab && currentTab !== ownTab) return
+    let changed = false
+    if (typeof keyword === 'string' && query.keyword !== keyword) {
+      query.keyword = keyword
+      changed = true
+    }
+    if (typeof status === 'string' && query.status !== status) {
+      query.status = status
+      changed = true
+    }
+    if (supplierId && Number(query.supplier_id) !== Number(supplierId)) {
+      query.supplier_id = Number(supplierId) || supplierId
+      changed = true
+    }
+    if (changed) {
+      page.value = 1
+      load()
+    }
+  },
+)
 const suppliers = ref([])
 const warehouses = ref([])
 const printingId = ref(null)
@@ -89,26 +136,56 @@ async function openDetail(row) {
 }
 
 async function confirmInbound(row) {
-  await ElMessageBox.confirm(`确认入库单 ${row.inbound_no} 吗？确认后将增加库存。`, '确认入库', { type: 'warning' })
-  await inboundApi.changeStatus(row.id, 'confirm')
-  ElMessage.success('已确认入库，库存已增加')
-  load()
-  if (detail.value?.id === row.id) detail.value = await inboundApi.detail(row.id)
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm(`确认入库单 ${row.inbound_no} 吗？确认后将增加库存。`, '确认入库', { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await inboundApi.changeStatus(row.id, 'confirm')
+    ElMessage.success(`入库单 ${row.inbound_no} 已确认入库，库存已增加`)
+    await load()
+    if (detail.value?.id === row.id) detail.value = await inboundApi.detail(row.id)
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function cancelInbound(row) {
-  await ElMessageBox.confirm('确定取消该入库单吗？已确认的入库单会回滚库存。', '取消入库单', { type: 'warning' })
-  await inboundApi.changeStatus(row.id, 'cancel')
-  ElMessage.success('入库单已取消')
-  load()
-  if (detail.value?.id === row.id) detail.value = await inboundApi.detail(row.id)
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm('确定取消该入库单吗？已确认的入库单会回滚库存。', '取消入库单', { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await inboundApi.changeStatus(row.id, 'cancel')
+    ElMessage.success(`入库单 ${row.inbound_no} 已取消`)
+    await load()
+    if (detail.value?.id === row.id) detail.value = await inboundApi.detail(row.id)
+  } finally {
+    busyId.value = null
+  }
 }
 
 async function remove(row) {
-  await ElMessageBox.confirm(`确定删除草稿 ${row.inbound_no} 吗？`, '删除入库单', { type: 'warning' })
-  await inboundApi.remove(row.id)
-  ElMessage.success('已删除')
-  load()
+  if (busyId.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除草稿 ${row.inbound_no} 吗？`, '删除入库单', { type: 'warning' })
+  } catch {
+    return
+  }
+  busyId.value = row.id
+  try {
+    await inboundApi.remove(row.id)
+    ElMessage.success(`入库单 ${row.inbound_no} 已删除`)
+    await load()
+  } finally {
+    busyId.value = null
+  }
 }
 
 // 打印输出真实 .docx：优先套用入库单模板，没有则用系统内置版式
@@ -182,9 +259,9 @@ onMounted(async () => {
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
             <el-button link type="primary" :loading="printingId === row.id" @click="printInbound(row)">打印 Word</el-button>
             <el-button v-if="row.status === 'draft'" v-perm="'inbound:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'inbound:manage'" link type="success" @click="confirmInbound(row)">确认入库</el-button>
-            <el-button v-if="row.status !== 'cancelled'" v-perm="'inbound:manage'" link type="warning" @click="cancelInbound(row)">取消</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'inbound:manage'" link type="danger" @click="remove(row)">删除</el-button>
+            <el-button v-if="row.status === 'draft'" v-perm="'inbound:manage'" link type="success" :loading="busyId === row.id" @click="confirmInbound(row)">确认入库</el-button>
+            <el-button v-if="row.status !== 'cancelled'" v-perm="'inbound:manage'" link type="warning" :loading="busyId === row.id" @click="cancelInbound(row)">取消</el-button>
+            <el-button v-if="row.status === 'draft'" v-perm="'inbound:manage'" link type="danger" :loading="busyId === row.id" @click="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -198,7 +275,7 @@ onMounted(async () => {
           <span class="muted">{{ detail.supplier_name }} · {{ detail.warehouse_name }} · {{ String(detail.receipt_date || '').slice(0, 10) }}</span>
           <div class="spacer" />
           <el-button size="small" @click="printInbound(detail)">打印</el-button>
-          <el-button v-if="detail.status === 'draft'" v-perm="'inbound:manage'" size="small" type="success" @click="confirmInbound(detail)">确认入库</el-button>
+          <el-button v-if="detail.status === 'draft'" v-perm="'inbound:manage'" size="small" type="success" :loading="busyId === detail.id" @click="confirmInbound(detail)">确认入库</el-button>
         </div>
 
         <el-descriptions :column="3" border size="small" class="detail-meta">

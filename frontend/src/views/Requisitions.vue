@@ -6,6 +6,7 @@ import { useQuickCreate } from '../utils/quickCreate'
 import { useUserStore } from '../stores/user'
 import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 const userStore = useUserStore()
 const loading = ref(false)
@@ -13,6 +14,20 @@ const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
+useListViewState({
+  key: 'requisitions',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.keyword = ''
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const products = ref([])
 const suppliers = ref([])
 

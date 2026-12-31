@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, productionCenterApi } from '../api'
 import ProductionOrders from './production-center/ProductionOrders.vue'
@@ -18,6 +19,7 @@ import { useUserStore } from '../stores/user'
 import { filterTabsByPermissions } from '../utils/centerPermissions'
 
 const userStore = useUserStore()
+const route = useRoute()
 
 // 生产协同的 16 个标签：常用入口置顶，其余按业务域分组，全部保留原 name / label / 组件。
 const PRODUCTION_TAB_GROUPS = [
@@ -110,8 +112,18 @@ function resolveProductionTab(value) {
   return availableTabs.value.some((item) => item.name === name) ? name : availableTabs.value[0]?.name || ''
 }
 
-const tab = ref(resolveProductionTab('overview'))
+const tab = ref(resolveProductionTab(route.query.subtab || 'overview'))
 const productionCacheEpoch = ref(0)
+
+// 支持从生产工单详情等位置直接定位内部标签（?tab=collab&subtab=trace）。
+watch(
+  () => route.query.subtab,
+  (value) => {
+    if (route.name !== 'production-center') return
+    const next = resolveProductionTab(value)
+    if (next && next !== tab.value) tab.value = next
+  },
+)
 
 // 权限撤销 / 授权变化：当前标签不可用自动切到首个可用标签；无可用标签时清空，不渲染占位内容。
 watch(

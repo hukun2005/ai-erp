@@ -14,6 +14,7 @@ import EnterpriseSpreadsheetGrid from '../../components/spreadsheet/EnterpriseSp
 
 const props = defineProps({
   kind: { type: String, default: 'sales' },
+  initialOrderId: { type: [Number, String], default: null },
 })
 const emit = defineEmits(['close', 'changed'])
 const userStore = useUserStore()
@@ -226,6 +227,11 @@ function requestClose() { emit('close') }
 
 onMounted(async () => {
   await loadOrders()
+  const preset = Number(props.initialOrderId)
+  if (preset && orders.value.some((order) => order.id === preset)) {
+    form.order_id = preset
+    await onOrderChange()
+  }
   await nextTick()
   gridRef.value?.focus?.()
 })

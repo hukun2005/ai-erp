@@ -6,12 +6,28 @@ import DocDetailDrawer from '../components/DocDetailDrawer.vue'
 import StockAdjustmentEntryWorkspace from './warehouse/StockAdjustmentEntryWorkspace.vue'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useLatestRequest } from '../composables/useLatestRequest'
+import { useListViewState } from '../composables/useListViewState'
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', adjust_type: '', status: '' })
+useListViewState({
+  key: 'stock-adjustments',
+  capture: () => ({ query: { ...query }, page: page.value }),
+  restore: (state) => {
+    if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
+    if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+  },
+  reset: () => {
+    query.keyword = ''
+    query.adjust_type = ''
+    query.status = ''
+    page.value = 1
+  },
+  reload: () => load(),
+})
 const products = ref([])
 const warehouses = ref([])
 
