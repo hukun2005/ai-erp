@@ -128,7 +128,7 @@
 - 新增 `backend/tests/test_p2_returns_validation.py` 覆盖：
   - 销售退货：草稿订单不可退原因、出库后 `returnable=true` 剩余 3、超额 4 返回 400、拆两行各 2 仍 400、退 2 确认后剩余 1、再退 2 返回 400、退 1 后无剩余原因；
   - 采购退货：审批入库后剩余 5、退 6 返回 400、退 3 确认后剩余 2、再退 3 返回 400。
-- 后端全量 `python -m pytest -q`：由 PR CI「后端测试」执行全量测试；本地已启动全量回归，最终以 CI 结果为准。
+- 后端全量 `python -m pytest -q`：PR CI「后端测试」全量通过（9m51s，含依赖一致性、依赖漏洞、迁移与灾备/一致性质量门禁、API 权限与 AI 安全门禁、全量测试）。
 
 ### 前端质量门禁
 - `npm run lint`：通过（ESLint 9）。
@@ -158,7 +158,12 @@
 ## 13. 构建和 CI 结果
 
 - 本地：前端 lint/typecheck/unit/build 全通过；后端定向测试通过；上述 E2E 全通过。
-- PR CI：已触发 GitHub Actions（后端全量测试、前端 lint/typecheck/unit/build、Playwright E2E、桌面端配置检查），最终结果见 PR #115 页面 CI，**不自动合并 PR**。
+- PR CI（PR #115，run 52977533847，commit `0e3e3b0`）：四项全部通过
+  - 后端测试：pass（9m51s）
+  - 前端构建（含 ESLint、vue-tsc、单测、生产构建）：pass（55s）
+  - 端到端验收（Playwright + 真实后端）：pass（19m16s）
+  - 桌面端配置检查：pass（12s）
+- **不自动合并 PR**，未更新 Release、未生成安装包。
 - 本次不执行 Windows 7 专项测试，不执行 Chromium 108 专项兼容测试，不新增 Win7 兼容代码，不降级依赖。
 
 ## 14. 数据库变更及回滚说明
