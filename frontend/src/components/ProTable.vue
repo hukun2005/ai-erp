@@ -45,6 +45,8 @@ const props = defineProps({
    * daterange 默认映射 `${key}_start` / `${key}_end`，numberrange 默认 `${key}_min` / `${key}_max`。
    */
   filterFields: { type: Array, default: () => [] },
+  // 从列表状态恢复时回填高级筛选条件（如 status），不改变 ProTable 内部查询结构
+  initialFilters: { type: Object, default: () => ({}) },
   exportable: { type: Boolean, default: false },
   exportLoading: { type: Boolean, default: false },
   // 只有客户端确实把大数据集一次性交给表格时才自动切换；常规业务表仍由服务端分页。
@@ -688,10 +690,26 @@ watch(
   },
 )
 
+function seedInitialFilters() {
+  const initial = props.initialFilters || {}
+  if (typeof initial.keyword === 'string' && !keyword.value) keyword.value = initial.keyword
+  for (const field of props.filterFields) {
+    if (!isBlank(initial[field.key])) {
+      filterValues[field.key] = Array.isArray(initial[field.key])
+        ? [...initial[field.key]]
+        : initial[field.key]
+    }
+    if (field.type === 'numberrange' && !isBlank(initial[`${field.key}__max`])) {
+      filterValues[`${field.key}__max`] = initial[`${field.key}__max`]
+    }
+  }
+}
+
 onMounted(() => {
   readDensity()
   readSchemes()
   loadColumnConfig()
+  seedInitialFilters()
 })
 
 defineExpose({

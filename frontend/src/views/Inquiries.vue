@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { inquiryApi, productApi, supplierApi } from '../api'
+import ProTable from '../components/ProTable.vue'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useLatestRequest } from '../composables/useLatestRequest'
 import { useListViewState } from '../composables/useListViewState'
@@ -10,18 +11,21 @@ const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
+const pageSize = ref(20)
 const query = reactive({ keyword: '', status: '' })
 useListViewState({
   key: 'inquiries',
-  capture: () => ({ query: { ...query }, page: page.value }),
+  capture: () => ({ query: { ...query }, page: page.value, pageSize: pageSize.value }),
   restore: (state) => {
     if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
     if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+    if ([10, 20, 50, 100].includes(Number(state.pageSize))) pageSize.value = Number(state.pageSize)
   },
   reset: () => {
     query.keyword = ''
     query.status = ''
     page.value = 1
+    pageSize.value = 20
   },
   reload: () => load(),
 })
@@ -43,13 +47,32 @@ const statusMap = {
 
 const bestPrice = computed(() => (current.value?.quotes?.length ? current.value.quotes[0].unit_price : null))
 
+const columns = [
+  { key: 'inquiry_no', label: '询价单号', width: 175, type: 'code' },
+  { key: 'product_name', label: '商品', minWidth: 160 },
+  { key: 'quantity', label: '数量', width: 80, type: 'quantity' },
+  { key: 'deadline', label: '截止日期', width: 120, type: 'date' },
+  { key: 'quotes', label: '供应商报价', width: 120, align: 'center' },
+  { key: 'min_price', label: '最低报价', width: 120, type: 'money' },
+  { key: 'status', label: '状态', width: 110, type: 'status' },
+  { key: 'actions', label: '操作', width: 190, fixed: 'right' },
+]
+const filterFields = [
+  {
+    key: 'status',
+    label: '状态',
+    type: 'select',
+    options: Object.entries(statusMap).map(([value, item]) => ({ label: item.text, value })),
+  },
+]
+
 const latest = useLatestRequest()
 
 async function load() {
   const token = latest.begin()
   loading.value = true
   try {
-    const data = await inquiryApi.list({ ...query, page: page.value, page_size: 20 })
+    const data = await inquiryApi.list({ ...query, page: page.value, page_size: pageSize.value })
     if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
@@ -60,7 +83,9 @@ async function load() {
   }
 }
 
-function search() {
+function onQueryChange(payload) {
+  query.keyword = payload.keyword || ''
+  query.status = payload.status || ''
   page.value = 1
   load()
 }
@@ -154,48 +179,36 @@ onMounted(async () => {
       </el-button>
     </div>
 
-    <div class="card">
-      <div class="toolbar">
-        <el-input v-model="query.keyword" placeholder="搜索询价单号 / 商品" clearable style="width: 240px" @keyup.enter="search" @clear="search" />
-        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 140px" @change="search">
-          <el-option v-for="(v, k) in statusMap" :key="k" :label="v.text" :value="k" />
-        </el-select>
-        <el-button @click="search">查询</el-button>
-      </div>
-
-      <el-table :data="list" v-loading="loading">
-        <el-table-column prop="inquiry_no" label="询价单号" width="175" />
-        <el-table-column prop="product_name" label="商品" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="quantity" label="数量" width="80" align="right" />
-        <el-table-column label="截止日期" width="120">
-          <template #default="{ row }">{{ row.deadline ? String(row.deadline).slice(0, 10) : '—' }}</template>
-        </el-table-column>
-        <el-table-column label="供应商报价" width="120" align="center">
-          <template #default="{ row }">{{ row.quotes.length }} 家</template>
-        </el-table-column>
-        <el-table-column label="最低报价" width="120" align="right">
-          <template #default="{ row }">
-            <b v-if="minPrice(row) !== null" class="money">{{ money(minPrice(row)) }}</b>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="110" align="center">
-          <template #default="{ row }">
-            <el-tag :type="statusMap[row.status]?.type" size="small">{{ statusMap[row.status]?.text }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="viewDetail(row)">报价详情</el-button>
-            <el-button v-if="row.status !== 'converted'" v-perm="'purchase:manage'" link type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="pager">
-        <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
-      </div>
-    </div>
+    <ProTable
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :columns="columns"
+      :data="list"
+      :total="total"
+      :loading="loading"
+      :keyword="query.keyword"
+      :filter-fields="filterFields"
+      :initial-filters="{ status: query.status }"
+      searchable
+      search-placeholder="搜索询价单号 / 商品"
+      row-key="id"
+      @query-change="onQueryChange"
+      @change="load"
+      @refresh="load"
+    >
+      <template #cell-quotes="{ row }">{{ row.quotes.length }} 家</template>
+      <template #cell-min_price="{ row }">
+        <b v-if="minPrice(row) !== null" class="money">{{ money(minPrice(row)) }}</b>
+        <span v-else>—</span>
+      </template>
+      <template #cell-status="{ row }">
+        <el-tag :type="statusMap[row.status]?.type" size="small">{{ statusMap[row.status]?.text }}</el-tag>
+      </template>
+      <template #cell-actions="{ row }">
+        <el-button link type="primary" @click="viewDetail(row)">报价详情</el-button>
+        <el-button v-if="row.status !== 'converted'" v-perm="'purchase:manage'" link type="danger" @click="remove(row)">删除</el-button>
+      </template>
+    </ProTable>
 
     <el-dialog v-model="dialogVisible" title="新建询价单" width="520px">
       <el-form :model="form" label-width="90px">

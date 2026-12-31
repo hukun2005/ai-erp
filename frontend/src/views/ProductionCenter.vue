@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, productionCenterApi } from '../api'
 import ProductionOrders from './production-center/ProductionOrders.vue'
@@ -20,6 +20,11 @@ import { filterTabsByPermissions } from '../utils/centerPermissions'
 
 const userStore = useUserStore()
 const route = useRoute()
+const router = useRouter()
+
+function openOrderWorkspace() {
+  router.push({ path: '/production-center', query: { tab: 'orders' } })
+}
 
 // 生产协同的 16 个标签：常用入口置顶，其余按业务域分组，全部保留原 name / label / 组件。
 const PRODUCTION_TAB_GROUPS = [
@@ -467,10 +472,13 @@ onMounted(async () => {
       <div>
         <h1 class="page-title">智能生产协同中心</h1>
         <p class="page-subtitle">
-          销售驱动 → 齐套检查 → AI 排程 → 领料/超领 → 报工入库；所有库存与审批动作都有真实业务凭证
+          跨流程协同：齐套与缺料预警、AI 排程、生产异常、批次追溯与成本分析；生产订单主档、创建与状态流转请进入生产订单工作区
         </p>
       </div>
       <div class="header-actions">
+        <el-button data-testid="open-production-orders-workspace" @click="openOrderWorkspace">
+          生产订单工作区
+        </el-button>
         <GlobalDocumentImportButton
           module="bom"
           doc-type="bom"

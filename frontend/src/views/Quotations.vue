@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { customerApi, productApi, quoteApi } from '../api'
+import ProTable from '../components/ProTable.vue'
 import { useQuickCreate } from '../utils/quickCreate'
 import { useLatestRequest } from '../composables/useLatestRequest'
 import { useListViewState } from '../composables/useListViewState'
@@ -10,18 +11,21 @@ const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
+const pageSize = ref(20)
 const query = reactive({ keyword: '', status: '' })
 useListViewState({
   key: 'quotations',
-  capture: () => ({ query: { ...query }, page: page.value }),
+  capture: () => ({ query: { ...query }, page: page.value, pageSize: pageSize.value }),
   restore: (state) => {
     if (state.query && typeof state.query === 'object') Object.assign(query, state.query)
     if (Number.isFinite(Number(state.page)) && Number(state.page) > 0) page.value = Number(state.page)
+    if ([10, 20, 50, 100].includes(Number(state.pageSize))) pageSize.value = Number(state.pageSize)
   },
   reset: () => {
     query.keyword = ''
     query.status = ''
     page.value = 1
+    pageSize.value = 20
   },
   reload: () => load(),
 })
@@ -48,13 +52,31 @@ const statusMap = {
   converted: { text: '已转订单', type: 'primary' },
 }
 
+const columns = [
+  { key: 'quote_no', label: '报价单号', width: 170, type: 'code' },
+  { key: 'customer_name', label: '客户', minWidth: 160 },
+  { key: 'valid_until', label: '有效期至', width: 120, type: 'date' },
+  { key: 'total_amount', label: '报价金额', width: 130, type: 'money' },
+  { key: 'status', label: '状态', width: 100, align: 'center' },
+  { key: 'created_by', label: '报价人', width: 100 },
+  { key: 'actions', label: '操作', width: 330, fixed: 'right' },
+]
+const filterFields = [
+  {
+    key: 'status',
+    label: '状态',
+    type: 'select',
+    options: Object.entries(statusMap).map(([value, item]) => ({ label: item.text, value })),
+  },
+]
+
 const latest = useLatestRequest()
 
 async function load() {
   const token = latest.begin()
   loading.value = true
   try {
-    const data = await quoteApi.list({ ...query, page: page.value, page_size: 20 })
+    const data = await quoteApi.list({ ...query, page: page.value, page_size: pageSize.value })
     if (!latest.isCurrent(token)) return
     list.value = data.items
     total.value = data.total
@@ -65,7 +87,9 @@ async function load() {
   }
 }
 
-function search() {
+function onQueryChange(payload) {
+  query.keyword = payload.keyword || ''
+  query.status = payload.status || ''
   page.value = 1
   load()
 }
@@ -179,47 +203,40 @@ onMounted(async () => {
       </el-button>
     </div>
 
-    <div class="card">
-      <div class="toolbar">
-        <el-input v-model="query.keyword" placeholder="搜索报价单号 / 客户" clearable style="width: 240px" @keyup.enter="search" @clear="search" />
-        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 140px" @change="search">
-          <el-option v-for="(v, k) in statusMap" :key="k" :label="v.text" :value="k" />
-        </el-select>
-        <el-button @click="search">查询</el-button>
-      </div>
-
-      <el-table :data="list" v-loading="loading">
-        <el-table-column prop="quote_no" label="报价单号" width="170" />
-        <el-table-column prop="customer_name" label="客户" min-width="160" show-overflow-tooltip />
-        <el-table-column label="有效期至" width="120">
-          <template #default="{ row }">{{ row.valid_until ? String(row.valid_until).slice(0, 10) : '—' }}</template>
-        </el-table-column>
-        <el-table-column label="报价金额" width="130" align="right">
-          <template #default="{ row }"><b class="money">{{ money(row.total_amount) }}</b></template>
-        </el-table-column>
-        <el-table-column label="状态" width="100" align="center">
-          <template #default="{ row }">
-            <el-tag :type="statusMap[row.status]?.type" size="small">{{ statusMap[row.status]?.text }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="created_by" label="报价人" width="100" />
-        <el-table-column label="操作" width="330" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'quote:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'quote:manage'" link type="warning" @click="setStatus(row, 'sent', '发送')">发送</el-button>
-            <el-button v-if="row.status === 'sent'" v-perm="'quote:manage'" link type="success" @click="setStatus(row, 'accepted', '标记客户确认')">客户确认</el-button>
-            <el-button v-if="['draft', 'sent'].includes(row.status)" v-perm="'quote:manage'" link type="info" @click="setStatus(row, 'rejected', '失效')">失效</el-button>
-            <el-button v-if="['sent', 'accepted'].includes(row.status)" v-perm="'quote:manage'" link type="success" @click="convert(row)">转订单</el-button>
-            <el-button v-if="row.status === 'draft'" v-perm="'quote:manage'" link type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="pager">
-        <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
-      </div>
-    </div>
+    <ProTable
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :columns="columns"
+      :data="list"
+      :total="total"
+      :loading="loading"
+      :keyword="query.keyword"
+      :filter-fields="filterFields"
+      :initial-filters="{ status: query.status }"
+      searchable
+      search-placeholder="搜索报价单号 / 客户"
+      row-key="id"
+      @query-change="onQueryChange"
+      @change="load"
+      @refresh="load"
+    >
+      <template #cell-valid_until="{ row }">
+        {{ row.valid_until ? String(row.valid_until).slice(0, 10) : '—' }}
+      </template>
+      <template #cell-total_amount="{ row }"><b class="money">{{ money(row.total_amount) }}</b></template>
+      <template #cell-status="{ row }">
+        <el-tag :type="statusMap[row.status]?.type" size="small">{{ statusMap[row.status]?.text }}</el-tag>
+      </template>
+      <template #cell-actions="{ row }">
+        <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
+        <el-button v-if="row.status === 'draft'" v-perm="'quote:manage'" link type="primary" @click="openEdit(row)">编辑</el-button>
+        <el-button v-if="row.status === 'draft'" v-perm="'quote:manage'" link type="warning" @click="setStatus(row, 'sent', '发送')">发送</el-button>
+        <el-button v-if="row.status === 'sent'" v-perm="'quote:manage'" link type="success" @click="setStatus(row, 'accepted', '标记客户确认')">客户确认</el-button>
+        <el-button v-if="['draft', 'sent'].includes(row.status)" v-perm="'quote:manage'" link type="info" @click="setStatus(row, 'rejected', '失效')">失效</el-button>
+        <el-button v-if="['sent', 'accepted'].includes(row.status)" v-perm="'quote:manage'" link type="success" @click="convert(row)">转订单</el-button>
+        <el-button v-if="row.status === 'draft'" v-perm="'quote:manage'" link type="danger" @click="remove(row)">删除</el-button>
+      </template>
+    </ProTable>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑报价单' : '新建报价单'" width="760px" top="6vh">
       <el-form :model="form" label-width="80px">
