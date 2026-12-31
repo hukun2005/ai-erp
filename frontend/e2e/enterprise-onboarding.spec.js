@@ -73,7 +73,7 @@ async function confirmImport(page, dialog, expected = {}) {
   const box = page.locator('.el-message-box')
   await expect(box).toBeVisible()
   await box.getByRole('button', { name: '确认导入' }).click()
-  await expect(page.locator('.el-message').filter({ hasText: '导入完成' })).toBeVisible({ timeout: 45_000 })
+  await expect(page.locator('.el-message').filter({ hasText: '导入完成' }).last()).toBeVisible({ timeout: 45_000 })
   await expect(dialog.locator('.batch-summary')).toContainText('已完成', { timeout: 30_000 })
   if (expected.success !== undefined) {
     await expect(dialog.locator('.batch-summary')).toContainText(`${expected.success} / ${expected.failed || 0} / ${expected.skipped || 0}`)
@@ -177,7 +177,7 @@ test.describe.serial('企业初始化与数据迁移中心', () => {
     await page.getByPlaceholder('企业联系人').fill('王经理')
     await page.getByPlaceholder('联系电话').fill('13800002222')
     await page.getByRole('button', { name: '保存企业基础信息' }).click()
-    await expect(page.locator('.el-message').filter({ hasText: '企业基础信息已保存' })).toBeVisible()
+    await expect(page.locator('.el-message').filter({ hasText: '企业基础信息已保存' }).last()).toBeVisible()
     await expect(page.getByTestId('onboarding-hero')).toContainText(COMPANY)
 
     // 第二入口：系统管理 → 初始化与数据迁移
@@ -245,7 +245,7 @@ test.describe.serial('企业初始化与数据迁移中心', () => {
     await contactRow.locator('.el-select').click()
     await chooseSelectOption(page, '列B')
     await manualDialog.getByRole('button', { name: '保存映射并重新预览' }).click()
-    await expect(page.locator('.el-message').filter({ hasText: '字段映射已确认' })).toBeVisible()
+    await expect(page.locator('.el-message').filter({ hasText: '字段映射已确认' }).last()).toBeVisible()
     await expect(manualDialog.locator('.el-tab-pane:visible .preview-summary')).toContainText('校验成功 1')
     await confirmImport(page, manualDialog, { success: 1 })
     await closeDialog(page, manualDialog)

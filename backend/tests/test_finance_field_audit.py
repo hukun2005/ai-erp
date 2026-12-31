@@ -17,11 +17,13 @@ def test_money_field_audit_classifies_float_columns():
     # 智能重复单据识别 7.0 新增 document_import_tasks.extract_confidence（内容提取置信度 0~1），
     # 属于比率/测量值，不是金额字段。
     # 质量治理 8.0 新增 sales_return_items.unit_cost / cost_amount（销售退货成本回冲），属于金额字段。
-    assert summary["total"] == 256
+    # 企业初始化与数据迁移中心新增 opening_account_balances.debit / credit（期初余额金额，属于金额字段）
+    # 以及 enterprise_onboarding.tax_rate（默认税率，属于比率字段）。
+    assert summary["total"] == 259
     assert summary["counts"] == {
-        "money": 110,
+        "money": 112,
         "quantity": 82,
-        "rate_or_measurement": 60,
+        "rate_or_measurement": 61,
         "ambiguous": 4,
         "other_float": 0,
     }
