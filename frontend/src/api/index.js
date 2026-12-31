@@ -809,6 +809,46 @@ export const exchangeApi = {
   export: (params) => http.get('/data-exchange/export', { params, responseType: 'blob' }),
 }
 
+export const onboardingApi = {
+  status: () => http.get('/onboarding/status'),
+  report: () => http.get('/onboarding/report'),
+  start: () => http.post('/onboarding/start'),
+  updateProfile: (data) => http.post('/onboarding/profile', data),
+  skipStep: (stepKey, skipped) => http.post(`/onboarding/steps/${stepKey}`, { skipped }),
+  transitionStatus: (toStatus, reason = '') => http.post('/onboarding/status', { to_status: toStatus, reason }),
+  submitReview: () => http.post('/onboarding/submit-review'),
+  activate: (reason = '') => http.post('/onboarding/activate', { reason }),
+  templates: () => http.get('/onboarding/templates'),
+  template: (type) => http.get(`/onboarding/templates/${type}`),
+  downloadTemplate: (type) => http.get(`/onboarding/templates/${type}/download`, { responseType: 'blob' }),
+  upload: (files, data = {}) => {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    Object.entries(data).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '') return
+      form.append(key, typeof value === 'boolean' ? String(value) : String(value))
+    })
+    return http.post('/onboarding/migration/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    })
+  },
+  batches: (params) => http.get('/onboarding/migration/batches', { params }),
+  batch: (id, includeRows = false) => http.get(`/onboarding/migration/batches/${id}`, { params: { include_rows: includeRows } }),
+  batchRows: (id, params) => http.get(`/onboarding/migration/batches/${id}/rows`, { params }),
+  preview: (id, limit = 50) => http.get(`/onboarding/migration/batches/${id}/preview`, { params: { limit } }),
+  updateMapping: (id, data) => http.post(`/onboarding/migration/batches/${id}/mapping`, data),
+  importBatch: (id, payload = {}) => http.post(`/onboarding/migration/batches/${id}/import`, payload, { timeout: 300000 }),
+  resumeBatch: (id) => http.post(`/onboarding/migration/batches/${id}/resume`, {}, { timeout: 300000 }),
+  cancelBatch: (id, reason = '') => http.post(`/onboarding/migration/batches/${id}/cancel`, { reason }),
+  rollbackBatch: (id, reason) => http.post(`/onboarding/migration/batches/${id}/rollback`, { reason }),
+  errorReport: (id) => http.get(`/onboarding/migration/batches/${id}/error-report`, { responseType: 'blob' }),
+  openingAccounts: (params) => http.get('/onboarding/migration/opening-accounts', { params }),
+  confirmOpeningAccounts: (data) => http.post('/onboarding/migration/opening-accounts/confirm', data),
+  plan: () => http.get('/onboarding/migration/plan'),
+  mappingProfiles: () => http.get('/onboarding/mapping-profiles'),
+}
+
 export const documentImportApi = {
   status: () => http.get('/document-import/status'),
   list: (params) => http.get('/document-import/tasks', { params }),

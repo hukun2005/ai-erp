@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from datetime import datetime
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -155,6 +155,83 @@ def ensure_period_open(db: Session, period: str) -> None:
     """已结账期间禁止改动凭证，直接抛错，让调用方在落库前失败。"""
     if period_closed(db, period):
         raise ValueError(f"期间 {period} 已结账，请先反结账再修改凭证")
+
+
+def post_opening_voucher(db: Session, period: str, voucher_date: datetime, rows: List[dict],
+                         source_no: str, created_by: str) -> Voucher:
+    """按财务确认后的科目期初行生成正式期初凭证（借贷平衡、科目存在、期间未结账）。"""
+    ensure_period_open(db, period)
+    accts = _account_map(db)
+    lines: List[dict] = []
+    for row in rows:
+        code = str(row.get("account_code") or "").strip()
+        acct = accts.get(code)
+        if not acct:
+            raise ValueError(f"会计科目 {code} 不存在，禁止生成期初凭证")
+        debit = round(float(row.get("debit") or 0), 2)
+        credit = round(float(row.get("credit") or 0), 2)
+        if debit < 0 or credit < 0 or (debit <= 0 and credit <= 0):
+            raise ValueError(f"科目 {code} 期初金额不合法")
+        lines.append({
+            "account_code": code,
+            "_account": acct,
+            "summary": "期初余额导入",
+            "debit": debit,
+            "credit": credit,
+            "partner_name": row.get("aux_name") or "",
+        })
+    if not lines:
+        raise ValueError("没有可生成的期初余额")
+    used = {v.voucher_no for v in db.query(Voucher).filter(Voucher.period == period).all()}
+    voucher = _add_voucher(
+        db,
+        period,
+        voucher_date,
+        "企业初始化期初余额",
+        "opening",
+        source_no,
+        lines,
+        created_by,
+        used,
+    )
+    db.flush()
+    return voucher
+
+
+def reverse_opening_voucher(db: Session, voucher: Voucher, source_no: str, created_by: str) -> Voucher:
+    """冲销期初凭证：生成红字反向凭证并将原凭证标记 voided，期间结账则拒绝。"""
+    ensure_period_open(db, voucher.period)
+    if voucher.status == "voided":
+        raise ValueError("期初凭证已冲销")
+    lines = []
+    voucher_lines = db.query(VoucherLine).filter(VoucherLine.voucher_id == voucher.id).order_by(VoucherLine.id).all()
+    for line in voucher_lines:
+        acct = db.scalar(select(Account).where(Account.code == line.account_code))
+        if not acct:
+            raise ValueError(f"会计科目 {line.account_code} 不存在")
+        lines.append({
+            "account_code": line.account_code,
+            "_account": acct,
+            "summary": "冲销期初余额",
+            "debit": round(float(line.credit or 0), 2),
+            "credit": round(float(line.debit or 0), 2),
+            "partner_name": line.partner_name or "",
+        })
+    used = {v.voucher_no for v in db.query(Voucher).filter(Voucher.period == voucher.period).all()}
+    reversal = _add_voucher(
+        db,
+        voucher.period,
+        voucher.voucher_date,
+        "企业初始化期初凭证冲销",
+        "opening_reversal",
+        source_no,
+        lines,
+        created_by,
+        used,
+    )
+    voucher.status = "voided"
+    db.flush()
+    return reversal
 
 
 def _split_tax(gross: float, rate: float) -> Tuple[float, float]:

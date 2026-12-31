@@ -3,10 +3,10 @@
  * 经营看板：先给结论（KPI），再给动作（待办与快捷入口），最后给依据（趋势、洞察、明细）。
  * 卡片上的次要说明必须和主指标同源，避免“库存预警”下面写着草稿单数量这类错位信息。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
-import { aiApi, approvalApi, dashboardApi, financeApi } from '../api'
+import { aiApi, approvalApi, dashboardApi, financeApi, onboardingApi } from '../api'
 import { useUserStore } from '../stores/user'
 import WorkflowBoard from '../components/WorkflowBoard.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -38,6 +38,7 @@ const insightsError = ref('')
 const ordersError = ref('')
 const approvalError = ref('')
 const summaryError = ref('')
+const onboardingGuide = ref(null)
 let trendRequestId = 0
 let categoryRequestId = 0
 let financeRequestId = 0
@@ -453,6 +454,35 @@ function openCard(card) {
   router.push({ path: card.to, query: card.query || {} })
 }
 
+async function loadOnboardingGuide() {
+  if (!userStore.hasPerm('onboarding:view')) {
+    onboardingGuide.value = null
+    return
+  }
+  try {
+    const data = await onboardingApi.status()
+    onboardingGuide.value = data?.status === 'ACTIVE' ? null : data
+  } catch {
+    onboardingGuide.value = null
+  }
+}
+
+const onboardingStatusText = computed(() => {
+  const map = {
+    NOT_STARTED: '尚未开始',
+    IN_PROGRESS: '初始化中',
+    WAITING_REVIEW: '等待管理员审核',
+    READY: '可以正式启用',
+    FAILED: '初始化失败',
+    ROLLBACK_PENDING: '等待回滚处理',
+  }
+  return map[onboardingGuide.value?.status] || onboardingGuide.value?.status || ''
+})
+
+function openOnboarding(stage = '') {
+  router.push({ path: '/enterprise-onboarding', query: stage ? { stage } : {} })
+}
+
 async function refresh() {
   if (refreshing.value) return
   refreshing.value = true
@@ -464,8 +494,12 @@ async function refresh() {
 }
 
 onMounted(async () => {
-  await loadAll()
+  await Promise.all([loadAll(), loadOnboardingGuide()])
   window.addEventListener('resize', resize)
+})
+
+onActivated(() => {
+  loadOnboardingGuide()
 })
 
 onBeforeUnmount(() => {
@@ -497,6 +531,46 @@ onBeforeUnmount(() => {
         </el-button>
       </template>
     </PageHeader>
+
+    <section v-if="onboardingGuide" class="card onboarding-welcome" aria-labelledby="onboarding-welcome-title">
+      <div class="welcome-main">
+        <div class="welcome-icon">
+          <el-icon><Guide /></el-icon>
+        </div>
+        <div class="welcome-text">
+          <div class="welcome-title-row">
+            <h2 id="onboarding-welcome-title">欢迎使用 AI-ERP</h2>
+            <el-tag size="small" effect="light" round>{{ onboardingStatusText }}</el-tag>
+          </div>
+          <p>在正式开始使用之前，请完成企业基础信息、业务资料和历史数据初始化。</p>
+          <div class="welcome-progress">
+            <el-progress
+              :percentage="Number(onboardingGuide.progress || 0)"
+              :stroke-width="8"
+              :show-text="false"
+              :status="Number(onboardingGuide.progress || 0) >= 100 ? 'success' : undefined"
+            />
+            <span>初始化进度 {{ onboardingGuide.progress || 0 }}%</span>
+            <span>已完成 {{ (onboardingGuide.checklist || []).filter((i) => ['done', 'skipped'].includes(i.status)).length }} 项</span>
+            <span>待完成 {{ (onboardingGuide.pending || []).length }} 项</span>
+            <span>导入批次 {{ onboardingGuide.counts?.batches || 0 }} 个</span>
+            <span>风险提示 {{ (onboardingGuide.errors || []).length + (onboardingGuide.warnings || []).length }} 项</span>
+          </div>
+          <div v-if="onboardingGuide.next_actions?.length" class="welcome-next">
+            下一步：{{ onboardingGuide.next_actions[0].label }}
+          </div>
+        </div>
+        <div class="welcome-actions">
+          <el-button type="primary" @click="openOnboarding('overview')">开始企业初始化</el-button>
+          <div class="welcome-links">
+            <el-button link type="primary" @click="openOnboarding('profile')">从零开始</el-button>
+            <el-button link type="primary" @click="openOnboarding('master_data')">导入 Excel/CSV 历史资料</el-button>
+            <el-button link type="primary" @click="openOnboarding('plan')">从其他 ERP 系统迁移</el-button>
+            <el-button link type="info" @click="openOnboarding('overview')">暂时跳过部分初始化步骤</el-button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <div v-if="quickActions.length" class="quick-bar">
       <span class="quick-label">常用操作</span>
@@ -764,6 +838,91 @@ onBeforeUnmount(() => {
 .header-actions {
   display: flex;
   gap: 8px;
+}
+
+.onboarding-welcome {
+  margin-bottom: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--el-color-primary-light-7);
+  background: linear-gradient(135deg, var(--el-color-primary-light-9), var(--el-fill-color-blank));
+}
+
+.welcome-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.welcome-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--el-color-primary-light-8);
+  color: var(--el-color-primary);
+  font-size: 22px;
+  flex: none;
+}
+
+.welcome-text {
+  flex: 1;
+  min-width: 260px;
+}
+
+.welcome-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.welcome-title-row h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.welcome-text p {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.welcome-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.welcome-progress .el-progress {
+  width: 180px;
+}
+
+.welcome-next {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+
+.welcome-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.welcome-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .quick-bar {

@@ -4875,3 +4875,173 @@ class PrintTemplateUpload(Base):
     uploaded_by: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+# ---------------- 企业初始化与数据迁移中心 ----------------
+class EnterpriseOnboarding(Base):
+    """企业初始化主记录：按租户保存企业资料、状态机与启用结果。"""
+
+    __tablename__ = "enterprise_onboarding"
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_enterprise_onboarding_tenant"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    status: Mapped[str] = mapped_column(String(30), default="NOT_STARTED", index=True)
+    # NOT_STARTED / IN_PROGRESS / WAITING_REVIEW / READY / ACTIVE / FAILED / ROLLBACK_PENDING
+    company_name: Mapped[str] = mapped_column(String(120), default="")
+    company_short_name: Mapped[str] = mapped_column(String(60), default="")
+    credit_code: Mapped[str] = mapped_column(String(40), default="")
+    address: Mapped[str] = mapped_column(String(200), default="")
+    contact: Mapped[str] = mapped_column(String(60), default="")
+    contact_phone: Mapped[str] = mapped_column(String(40), default="")
+    currency: Mapped[str] = mapped_column(String(10), default="CNY")
+    timezone: Mapped[str] = mapped_column(String(40), default="Asia/Shanghai")
+    tax_rate: Mapped[float] = mapped_column(Float, default=13.0)
+    fiscal_year_start: Mapped[str] = mapped_column(String(5), default="01-01")
+    skipped_steps_json: Mapped[str] = mapped_column(Text, default="[]")
+    last_reason: Mapped[str] = mapped_column(String(300), default="")
+    started_by: Mapped[str] = mapped_column(String(50), default="")
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    activated_by: Mapped[str] = mapped_column(String(50), default="")
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    updated_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class OnboardingStatusLog(Base):
+    """初始化状态变更记录：操作人、时间、原因与前后状态全部留痕。"""
+
+    __tablename__ = "onboarding_status_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    from_status: Mapped[str] = mapped_column(String(30), default="")
+    to_status: Mapped[str] = mapped_column(String(30), default="")
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class MigrationBatch(Base):
+    """数据迁移批次：文件指纹、类型、模式、进度、结果与回滚信息。"""
+
+    __tablename__ = "migration_batches"
+    __table_args__ = (
+        UniqueConstraint("batch_no", name="uq_migration_batch_no"),
+        Index("ux_migration_batch_request", "tenant_id", "request_key", unique=True,
+              sqlite_where=text("request_key IS NOT NULL AND request_key <> ''"),
+              postgresql_where=text("request_key IS NOT NULL AND request_key <> ''")),
+        Index("ux_migration_batch_dedup", "tenant_id", "dedup_lock_key", unique=True,
+              sqlite_where=text("dedup_lock_key IS NOT NULL AND dedup_lock_key <> ''"),
+              postgresql_where=text("dedup_lock_key IS NOT NULL AND dedup_lock_key <> ''")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    batch_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    group_no: Mapped[str] = mapped_column(String(40), default="", index=True)
+    operator: Mapped[str] = mapped_column(String(50), default="")
+    role: Mapped[str] = mapped_column(String(30), default="")
+    filename: Mapped[str] = mapped_column(String(200), default="")
+    stored_path: Mapped[str] = mapped_column(String(300), default="")
+    file_sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    file_type: Mapped[str] = mapped_column(String(10), default="")
+    import_type: Mapped[str] = mapped_column(String(40), default="", index=True)
+    data_mode: Mapped[str] = mapped_column(String(20), default="archive", index=True)  # archive / connect
+    status: Mapped[str] = mapped_column(String(30), default="UPLOADED", index=True)
+    # UPLOADED / PREVIEWED / IMPORTING / PAUSED / COMPLETED / PARTIAL / FAILED / CANCELLED / DUPLICATE / ROLLED_BACK / ROLLBACK_PENDING
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    processed_rows: Mapped[int] = mapped_column(Integer, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    sheet_name: Mapped[str] = mapped_column(String(80), default="")
+    headers_json: Mapped[str] = mapped_column(Text, default="[]")
+    mapping_json: Mapped[str] = mapped_column(Text, default="{}")
+    options_json: Mapped[str] = mapped_column(Text, default="{}")
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    request_key: Mapped[str] = mapped_column(String(120), default="")
+    dedup_lock_key: Mapped[str] = mapped_column(String(120), default="")
+    duplicate_of: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    rolled_back_by: Mapped[str] = mapped_column(String(50), default="")
+    rolled_back_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    rollback_reason: Mapped[str] = mapped_column(String(300), default="")
+
+
+class MigrationBatchRow(Base):
+    """迁移批次逐行结果：成功/失败/跳过、错误原因与原始数据，用于失败重试与报告。"""
+
+    __tablename__ = "migration_batch_rows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("migration_batches.id"), index=True)
+    row_no: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # success/failed/skipped/pending
+    message: Mapped[str] = mapped_column(Text, default="")
+    entity_type: Mapped[str] = mapped_column(String(40), default="")
+    entity_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    data_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class MigrationMappingProfile(Base):
+    """租户级字段映射方案：人工确认后的映射可复用并保留版本。"""
+
+    __tablename__ = "migration_mapping_profiles"
+    __table_args__ = (UniqueConstraint("tenant_id", "import_type", "name", name="uq_migration_mapping_profile"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    import_type: Mapped[str] = mapped_column(String(40), default="", index=True)
+    name: Mapped[str] = mapped_column(String(80), default="默认方案")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    mapping_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class OpeningAccountBalance(Base):
+    """科目期初余额：先以 draft 导入核对，财务确认后才生成正式期初凭证。"""
+
+    __tablename__ = "opening_account_balances"
+    __table_args__ = (UniqueConstraint("tenant_id", "account_code", "period", name="uq_opening_account"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    account_code: Mapped[str] = mapped_column(String(20), default="", index=True)
+    account_name: Mapped[str] = mapped_column(String(80), default="")
+    period: Mapped[str] = mapped_column(String(7), default="", index=True)
+    debit: Mapped[float] = mapped_column(Float, default=0.0)
+    credit: Mapped[float] = mapped_column(Float, default=0.0)
+    aux_type: Mapped[str] = mapped_column(String(20), default="")  # customer/supplier
+    aux_name: Mapped[str] = mapped_column(String(100), default="")
+    batch_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft/confirmed/rolled_back
+    voucher_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    confirmed_by: Mapped[str] = mapped_column(String(50), default="")
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MigrationArchiveRecord(Base):
+    """历史档案记录：保存原始单号、日期与完整数据，明确标识为迁移历史，不重放业务动作。"""
+
+    __tablename__ = "migration_archive_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("migration_batches.id"), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), default="", index=True)
+    entity_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    doc_no: Mapped[str] = mapped_column(String(60), default="", index=True)
+    doc_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

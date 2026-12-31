@@ -107,6 +107,14 @@ PERMISSION_LABELS: Dict[str, str] = {
     "quality:view": "查看质量",
     "quality:manage": "质量检验处理",
     "quality:approve": "质量审批/放行",
+    "onboarding:view": "查看企业初始化与数据迁移",
+    "onboarding:import": "导入基础资料与 BOM",
+    "onboarding:inventory": "导入库存期初",
+    "onboarding:history": "迁移历史业务数据",
+    "onboarding:finance": "导入与确认财务期初",
+    "onboarding:review": "审核企业初始化",
+    "onboarding:activate": "正式启用企业",
+    "onboarding:rollback": "回滚迁移批次",
 }
 
 # 页面内操作权限：查看权限由页面 perm 控制，这里只列独立操作
@@ -174,6 +182,15 @@ PAGE_ACTIONS: Dict[str, List[str]] = {
     "feishu": ["notify:manage"],
     "warehouses": ["warehouse:manage"],
     "data-exchange": ["finance:manage"],
+    "enterprise-onboarding": [
+        "onboarding:import",
+        "onboarding:inventory",
+        "onboarding:history",
+        "onboarding:finance",
+        "onboarding:review",
+        "onboarding:activate",
+        "onboarding:rollback",
+    ],
     "master-data": ["product:manage", "customer:manage", "supplier:manage"],
     "ai-center": ["ai:insight", "ai:model:manage"],
     "ai-models": ["ai:model:manage"],
@@ -258,8 +275,9 @@ NAV_GROUPS: List[dict] = [
     },
     {
         "name": "企业管理",
-        "hint": "基础资料、仓库、模板与数据交换",
+        "hint": "企业初始化、数据迁移、基础资料与模板",
         "pages": [
+            {"name": "enterprise-onboarding", "title": "企业初始化与数据迁移", "perms_any": ["onboarding:view", "onboarding:import", "onboarding:inventory", "onboarding:history", "onboarding:finance", "onboarding:review", "onboarding:activate", "onboarding:rollback"]},
             {"name": "master-data", "title": "基础资料中心", "perm": "product:view"},
             {"name": "document-center", "title": "智能单据中心", "perm": "document:view"},
             {"name": "view-config", "title": "个性化与显示配置", "perm": "view:config:view"},

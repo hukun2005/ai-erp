@@ -105,6 +105,15 @@ ALL_PERMISSIONS = [
     "quality:approve",
     # 扩展：开放 API 客户端管理
     "api:manage",
+    # 企业初始化与数据迁移中心
+    "onboarding:view",
+    "onboarding:import",
+    "onboarding:inventory",
+    "onboarding:history",
+    "onboarding:finance",
+    "onboarding:review",
+    "onboarding:activate",
+    "onboarding:rollback",
 ]
 
 # 运行时可编辑的角色模板覆盖：由 services/access_control 在登录/权限变更时刷新。
@@ -271,6 +280,10 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "production:issue",
             "report:view",
             "consistency:view",
+            "onboarding:view",
+            "onboarding:import",
+            "onboarding:inventory",
+            "onboarding:history",
             "quality:view",
             "quality:manage",
             "inbound:view",
@@ -306,6 +319,9 @@ ROLE_DEFINITIONS: Dict[str, dict] = {
             "dashboard:view",
             "finance:view",
             "finance:manage",
+            "onboarding:view",
+            "onboarding:finance",
+            "onboarding:review",
             "product:view",
             "customer:view",
             "supplier:view",

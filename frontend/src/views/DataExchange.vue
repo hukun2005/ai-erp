@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { exchangeApi } from '../api'
 import { saveBlob } from '../utils/download'
@@ -47,6 +48,7 @@ const previewing = reactive({})
 const previews = reactive({})
 const pendingFiles = reactive({})
 
+const router = useRouter()
 const logs = ref([])
 const logsLoading = ref(false)
 
@@ -223,9 +225,14 @@ onMounted(() => {
         <h1 class="page-title">数据交换</h1>
         <p class="page-subtitle">期初导入历史底账，期末一键导出全部业务数据</p>
       </div>
-      <el-button :loading="loadingOverview || logsLoading" @click="refresh">
-        <el-icon><Refresh /></el-icon>&nbsp;刷新
-      </el-button>
+      <div class="header-actions">
+        <el-button type="primary" plain @click="router.push('/enterprise-onboarding')">
+          <el-icon><Guide /></el-icon>&nbsp;企业初始化与数据迁移中心
+        </el-button>
+        <el-button :loading="loadingOverview || logsLoading" @click="refresh">
+          <el-icon><Refresh /></el-icon>&nbsp;刷新
+        </el-button>
+      </div>
     </div>
 
     <el-alert
