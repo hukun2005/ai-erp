@@ -3,6 +3,7 @@
 - 交付日期：2026-12-31
 - 基线 main：`684ef9371120359e274d045774b29612d0e2e5a0`
 - 分支：`feature/enterprise-onboarding-migration-center`
+- PR：#116 https://github.com/hukun2005/ai-erp/pull/116
 - 详细审计：`docs/reports/ENTERPRISE_ONBOARDING_MIGRATION_CENTER_AUDIT.md`
 - 约束遵循：未重复开发 OCR/文档导入；未绕过权限；未直接改库存汇总表；未生成未经确认的财务凭证；未将历史档案当正式业务重放；未自动合并 PR；未更新 Release 或生成安装包；未执行 Win7/Chromium 108 专项。
 
@@ -180,9 +181,15 @@
 
 ## 20. PR 链接及 CI 状态
 
-- PR 链接：待创建后补充（分支 `feature/enterprise-onboarding-migration-center`）。
-- CI 状态：待 PR 创建后由 GitHub Actions 运行并补充。
-- 合并策略：遵循用户要求**不自动合并 PR**，不更新 Release，不生成安装包。
+- PR 链接：https://github.com/hukun2005/ai-erp/pull/116
+- 代码提交：`567cc03`（基线 `684ef9371120359e274d045774b29612d0e2e5a0`）
+- CI 运行：https://github.com/hukun2005/ai-erp/actions/runs/52998599960
+- CI 结果（四项全部通过）：
+  - 后端测试：pass（10m16s，全量测试包含新增单元/集成测试与金额字段审计基线更新）
+  - 端到端验收（Playwright + 真实后端）：pass（18m25s，含新增企业初始化 5 个全链路 E2E 与全部既有 E2E）
+  - 前端构建：pass（47s）
+  - 桌面端配置检查：pass（13s）
+- 合并策略：遵循用户要求**不自动合并 PR**，不更新 Release，不生成安装包；等待用户明确指令后再执行合并。
 
 ## 附：主要文件索引
 
