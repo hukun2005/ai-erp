@@ -1,0 +1,224 @@
+
+[安全提示] 未显式配置 SECRET_KEY，已使用数据目录自动生成的随机密钥（.secret_key）。
+多实例/共享部署请在 .env 中设置统一的随机 SECRET_KEY。
+C:\Users\hukun\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\_internal\_fields.py:132: UserWarning: Field "model_id" in ModelCreateIn has conflict with protected namespace "model_".
+
+You may be able to resolve this warning by setting `model_config['protected_namespaces'] = ()`.
+  warnings.warn(
+{
+  "env": {
+    "python": "3.13.15",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "db": "sqlite",
+    "db_size_mb": 26.7
+  },
+  "profile": "readiness",
+  "dataset": {
+    "products": 10000,
+    "customers": 1000,
+    "suppliers": 1000,
+    "stock_balances": 20000,
+    "stock_logs": 50000,
+    "sales_orders": 5000,
+    "purchase_orders": 5000,
+    "production_orders": 2000,
+    "finance_records": 10000,
+    "sales_items": 10000,
+    "purchase_items": 10000,
+    "total_rows": 124000,
+    "build_seconds": 13.6,
+    "admin_id": 1,
+    "warehouse_id": 1,
+    "location_id": 1
+  },
+  "sequential": [
+    {
+      "path": "/api/products?page=1&page_size=50",
+      "status": 200,
+      "bytes": 27043,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 21.9,
+      "p50_ms": 18.8,
+      "p95_ms": 34.9,
+      "p99_ms": 34.9,
+      "max_ms": 34.9
+    },
+    {
+      "path": "/api/sales-orders?page=1&page_size=50",
+      "status": 200,
+      "bytes": 54096,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 124.4,
+      "p50_ms": 125.0,
+      "p95_ms": 132.9,
+      "p99_ms": 132.9,
+      "max_ms": 132.9
+    },
+    {
+      "path": "/api/purchase-orders?page=1&page_size=50",
+      "status": 200,
+      "bytes": 30104,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 114.3,
+      "p50_ms": 112.5,
+      "p95_ms": 122.2,
+      "p99_ms": 122.2,
+      "max_ms": 122.2
+    },
+    {
+      "path": "/api/production-center/orders?page=1&page_size=50",
+      "status": 200,
+      "bytes": 41079,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 36.4,
+      "p50_ms": 34.1,
+      "p95_ms": 47.2,
+      "p99_ms": 47.2,
+      "max_ms": 47.2
+    },
+    {
+      "path": "/api/invoices?page=1&page_size=50",
+      "status": 200,
+      "bytes": 21273,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 22.9,
+      "p50_ms": 20.8,
+      "p95_ms": 33.4,
+      "p99_ms": 33.4,
+      "max_ms": 33.4
+    },
+    {
+      "path": "/api/inventory/stock?page=1&page_size=50",
+      "status": 200,
+      "bytes": 19833,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 24.3,
+      "p50_ms": 25.1,
+      "p95_ms": 41.3,
+      "p99_ms": 41.3,
+      "max_ms": 41.3
+    },
+    {
+      "path": "/api/inventory/logs?page=1&page_size=50",
+      "status": 200,
+      "bytes": 22044,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 38.3,
+      "p50_ms": 36.3,
+      "p95_ms": 45.1,
+      "p99_ms": 45.1,
+      "max_ms": 45.1
+    }
+  ],
+  "complex_sequential": [
+    {
+      "path": "/api/decision/overview?range=30d",
+      "status": 200,
+      "bytes": 8207,
+      "requests": 5,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 1148.7,
+      "p50_ms": 1052.2,
+      "p95_ms": 1340.5,
+      "p99_ms": 1340.5,
+      "max_ms": 1340.5
+    }
+  ],
+  "concurrency": [
+    {
+      "workers": 5,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50"
+      ],
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 244.9,
+      "p50_ms": 160.9,
+      "p95_ms": 502.0,
+      "p99_ms": 502.0,
+      "max_ms": 502.0
+    },
+    {
+      "workers": 10,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50"
+      ],
+      "requests": 20,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 438.6,
+      "p50_ms": 290.6,
+      "p95_ms": 1025.1,
+      "p99_ms": 1059.6,
+      "max_ms": 1059.6
+    },
+    {
+      "workers": 20,
+      "per_worker": 2,
+      "paths": [
+        "/api/products?page=1&page_size=50",
+        "/api/sales-orders?page=1&page_size=50",
+        "/api/purchase-orders?page=1&page_size=50",
+        "/api/production-center/orders?page=1&page_size=50",
+        "/api/invoices?page=1&page_size=50",
+        "/api/inventory/stock?page=1&page_size=50",
+        "/api/inventory/logs?page=1&page_size=50"
+      ],
+      "requests": 40,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 853.8,
+      "p50_ms": 508.7,
+      "p95_ms": 1940.3,
+      "p99_ms": 2152.8,
+      "max_ms": 2152.8
+    }
+  ],
+  "complex_concurrency": [
+    {
+      "workers": 5,
+      "per_worker": 2,
+      "paths": [
+        "/api/decision/overview?range=30d"
+      ],
+      "requests": 10,
+      "errors": 0,
+      "error_rate": 0.0,
+      "mean_ms": 6170.3,
+      "p50_ms": 6169.8,
+      "p95_ms": 6963.6,
+      "p99_ms": 6963.6,
+      "max_ms": 6963.6
+    }
+  ]
+}

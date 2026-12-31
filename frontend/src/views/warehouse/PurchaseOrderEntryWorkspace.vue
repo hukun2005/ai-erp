@@ -304,7 +304,8 @@ function onProductCreated(product) {
 }
 
 function onRecognized(result) {
-  if (!editable.value) return
+  // 初始加载完成前不接收识别结果：加载回填会重置空白表单并覆盖识别行
+  if (!editable.value || loading.value) return
   Object.assign(form, photoFields(result))
   form.raw_supplier_name = result.partner?.raw_name || ''
   recognizedPartner.value = result.partner || null
@@ -520,12 +521,17 @@ async function loadAll() {
       applyServerDetail(data)
       if (data.status === 'draft') readLocalDraft()
     } else {
-      suppressWatch = true
-      resetBlankForm()
-      serverSnapshot = serializeForm()
-      dirty.value = false
-      await nextTick()
-      suppressWatch = false
+      // 加载期间用户可能已经粘贴或录入，不能用空白表单覆盖刚输入的内容
+      const userEntered = form.ocr_status === 'recognized' || form.photo_path
+        || form.items.some((row) => row.product_id || row.product_sku || row.raw_name)
+      if (!userEntered) {
+        suppressWatch = true
+        resetBlankForm()
+        serverSnapshot = serializeForm()
+        dirty.value = false
+        await nextTick()
+        suppressWatch = false
+      }
       readLocalDraft()
     }
   } catch (error) {
@@ -747,7 +753,7 @@ onBeforeUnmount(() => {
         </div>
       </el-form>
       <div class="purchase-tools">
-        <DocRecognize v-if="editable" doc-type="purchase_order" @recognized="onRecognized" />
+        <DocRecognize v-if="editable" :disabled="loading" doc-type="purchase_order" @recognized="onRecognized" />
         <GlobalDocumentImportButton
           v-if="editable"
           module="purchase_order"

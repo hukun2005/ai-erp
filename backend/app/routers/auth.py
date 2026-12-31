@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import os
+import threading
+import time
+from collections import defaultdict, deque
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,6 +19,51 @@ from ..security import create_access_token, hash_password, verify_password
 from ..services import access_control, phone_verify
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
+
+# 登录暴力破解防护：同一来源 IP + 账号在窗口期内连续失败达到上限后临时锁定
+_LOGIN_WINDOW_SECONDS = float(os.getenv("LOGIN_LOCK_WINDOW_SECONDS", "300"))
+_LOGIN_MAX_FAILURES = int(os.getenv("LOGIN_MAX_FAILURES", "10"))
+_login_failures: dict = defaultdict(deque)
+_login_lock = threading.Lock()
+
+
+def _login_key(request: Request, username: str) -> str:
+    host = request.client.host if request.client else "unknown"
+    return f"{host}:{username}"
+
+
+def _prune_login_entries(entries: deque, now: float) -> None:
+    while entries and now - entries[0] > _LOGIN_WINDOW_SECONDS:
+        entries.popleft()
+
+
+def _login_locked(key: str) -> bool:
+    now = time.monotonic()
+    with _login_lock:
+        entries = _login_failures.get(key)
+        if not entries:
+            return False
+        _prune_login_entries(entries, now)
+        return len(entries) >= _LOGIN_MAX_FAILURES
+
+
+def _record_login_failure(key: str) -> None:
+    now = time.monotonic()
+    with _login_lock:
+        entries = _login_failures[key]
+        _prune_login_entries(entries, now)
+        entries.append(now)
+
+
+def _clear_login_failures(key: str) -> None:
+    with _login_lock:
+        _login_failures.pop(key, None)
+
+
+def reset_login_throttle() -> None:
+    """清空登录失败计数（测试隔离与管理员解锁使用）。"""
+    with _login_lock:
+        _login_failures.clear()
 
 
 def user_out(db: Session, user: User) -> UserOut:
@@ -41,8 +91,25 @@ def user_out(db: Session, user: User) -> UserOut:
 
 @router.post("/login", response_model=Token, summary="账号密码登录")
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    key = _login_key(request, payload.username)
+    if _login_locked(key):
+        record(
+            username=payload.username,
+            action="登录失败",
+            resource="认证",
+            detail="登录失败次数过多，已临时锁定",
+            result="failed",
+            request=request,
+            status_code=429,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="登录失败次数过多，请稍后再试",
+            headers={"Retry-After": str(int(_LOGIN_WINDOW_SECONDS))},
+        )
     user = db.scalar(select(User).where(User.username == payload.username))
     if not user or not verify_password(payload.password, user.hashed_password):
+        _record_login_failure(key)
         record(
             username=payload.username,
             action="登录失败",
@@ -65,6 +132,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             status_code=403,
         )
         raise HTTPException(status_code=403, detail="账号待审核或已被禁用，请联系管理员")
+    _clear_login_failures(key)
     record(
         username=user.username,
         role=user.role,

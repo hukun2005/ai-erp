@@ -158,8 +158,8 @@ class Settings:
     # L3 动作金额阈值（元）：超过该金额的自动执行必须转审批
     AUTONOMOUS_APPROVAL_AMOUNT: float = float(os.getenv("AUTONOMOUS_APPROVAL_AMOUNT", "50000"))
 
-    # 数据备份：默认关闭；开启后由调度器按间隔（小时）自动生成完整备份
-    BACKUP_AUTO_ENABLED: bool = os.getenv("BACKUP_AUTO_ENABLED", "0") not in ("0", "false", "False", "")
+    # 数据备份：默认开启，由调度器按间隔（小时）自动生成完整备份；显式设 0 可关闭
+    BACKUP_AUTO_ENABLED: bool = os.getenv("BACKUP_AUTO_ENABLED", "1") not in ("0", "false", "False", "")
     BACKUP_AUTO_INTERVAL_HOURS: int = int(os.getenv("BACKUP_AUTO_INTERVAL_HOURS", "24"))
     # 异地/第二存储目录：配置后每次备份同步复制 ZIP 与 .sha256 校验文件，避免只有唯一本地副本
     BACKUP_MIRROR_DIR: str = os.getenv("BACKUP_MIRROR_DIR", "")
@@ -186,13 +186,44 @@ class Settings:
         return bool(self.SMS_PROVIDER)
 
 
+def _load_or_create_secret_key() -> str:
+    """未显式配置 SECRET_KEY 时，在数据目录生成并复用随机密钥。
+
+    禁止用代码内置默认值签发 JWT：默认值是公开的，任何知道它的人都能伪造管理员令牌。
+    首次启动生成 48 字节随机密钥并持久化（仅当前系统用户可读写），后续重启复用，
+    已登录会话不会因重启失效；显式配置 SECRET_KEY 环境变量时优先使用环境变量。
+    """
+    import secrets
+
+    key_file = DATA_DIR / ".secret_key"
+    try:
+        existing = key_file.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+    except OSError:
+        pass
+    generated = secrets.token_urlsafe(48)
+    try:
+        fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # 多进程同时首次启动：以先写入者为准，保证所有进程使用同一密钥
+        return key_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        # 数据目录不可写时退回进程内随机密钥，至少不暴露公开默认值
+        return generated
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(generated)
+    return generated
+
+
 settings = Settings()
 
-# 安全加固：SECRET_KEY 仍为内置默认值时会明确告警，提醒管理员在生产环境切换到随机密钥
+# 安全加固：不再使用公开的默认 SECRET_KEY，未配置时自动生成并持久化到数据目录
 if settings.SECRET_KEY == "dev-secret-key-please-change-in-production":
+    settings.SECRET_KEY = _load_or_create_secret_key()
     print(
-        "\n[安全提醒] SECRET_KEY 仍为内置默认值，生产环境请务必修改（在 .env 中设置随机 SECRET_KEY）。\n"
-        "可通过 `python -c \"import secrets; print(secrets.token_urlsafe(48))\"` 生成。"
+        "\n[安全提示] 未显式配置 SECRET_KEY，已使用数据目录自动生成的随机密钥（.secret_key）。\n"
+        "多实例/共享部署请在 .env 中设置统一的随机 SECRET_KEY。"
     )
 
 # 配置写错要在启动时立刻失败，不能悄悄退回某个默认策略
