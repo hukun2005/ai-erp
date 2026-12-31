@@ -84,13 +84,21 @@ def sales_returnable(
     if not order:
         raise HTTPException(status_code=404, detail="销售订单不存在")
     ensure_owner(order.created_by, user, "退货")
+    items = service.sales_returnable_items(db, order)
+    blocked_reason = ""
+    if order.status not in ("confirmed", "completed"):
+        blocked_reason = "只有已确认/已完成的销售订单可以退货"
+    elif not any(float(row.get("remaining_qty") or 0) > 0 for row in items):
+        blocked_reason = "该销售订单没有可退数量（尚未出库或已全部退货）"
     return {
         "order_id": order.id,
         "order_no": order.order_no,
         "customer_id": order.customer_id,
         "customer_name": order.customer.name if order.customer else "",
         "status": order.status,
-        "items": service.sales_returnable_items(db, order),
+        "returnable": not blocked_reason,
+        "blocked_reason": blocked_reason,
+        "items": items,
     }
 
 
@@ -262,13 +270,21 @@ def purchase_returnable(
     if not order:
         raise HTTPException(status_code=404, detail="采购订单不存在")
     ensure_owner(order.created_by, user, "退货")
+    items = service.purchase_returnable_items(db, order)
+    blocked_reason = ""
+    if order.status != "received":
+        blocked_reason = "只有已入库的采购订单可以退货"
+    elif not any(float(row.get("remaining_qty") or 0) > 0 for row in items):
+        blocked_reason = "该采购订单没有可退数量（已全部退货）"
     return {
         "order_id": order.id,
         "order_no": order.order_no,
         "supplier_id": order.supplier_id,
         "supplier_name": order.supplier.name if order.supplier else "",
         "status": order.status,
-        "items": service.purchase_returnable_items(db, order),
+        "returnable": not blocked_reason,
+        "blocked_reason": blocked_reason,
+        "items": items,
     }
 
 

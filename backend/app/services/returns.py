@@ -201,6 +201,22 @@ def build_sales_return(
         raise HTTPException(status_code=403, detail="数据范围限制：只能操作本人负责的订单")
 
     warehouse = return_warehouse(db, warehouse_id)
+    returnable = {row["product_id"]: row for row in sales_returnable_items(db, order)}
+    requested = {}
+    for item in payload.items:
+        requested[item.product_id] = requested.get(item.product_id, 0) + int(item.quantity or 0)
+    for product_id, qty in requested.items():
+        if product_id not in returnable:
+            raise HTTPException(status_code=400, detail=f"商品 {product_id} 不在原订单中")
+        if qty <= 0:
+            raise HTTPException(status_code=400, detail="退货数量必须大于 0")
+        remaining = returnable[product_id]["remaining_qty"]
+        if qty > remaining:
+            name = returnable[product_id].get("product_name") or str(product_id)
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name} 可退数量为 {remaining}，本次退货 {qty} 超过可退数量",
+            )
     ret = SalesReturn(
         return_no=_next_no(db, SalesReturn, "SR"),
         order_id=order.id,
@@ -214,8 +230,6 @@ def build_sales_return(
     price_map = {item.product_id: float(item.unit_price) for item in order.items}
     total = 0.0
     for item in payload.items:
-        if item.product_id not in price_map:
-            raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不在原订单中")
         product = db.get(Product, item.product_id)
         if not product:
             raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不存在")
@@ -245,6 +259,22 @@ def build_purchase_return(
         raise HTTPException(status_code=403, detail="数据范围限制：只能操作本人负责的订单")
 
     warehouse = return_warehouse(db, warehouse_id)
+    returnable = {row["product_id"]: row for row in purchase_returnable_items(db, order)}
+    requested = {}
+    for item in payload.items:
+        requested[item.product_id] = requested.get(item.product_id, 0) + int(item.quantity or 0)
+    for product_id, qty in requested.items():
+        if product_id not in returnable:
+            raise HTTPException(status_code=400, detail=f"商品 {product_id} 不在原采购单中")
+        if qty <= 0:
+            raise HTTPException(status_code=400, detail="退货数量必须大于 0")
+        remaining = returnable[product_id]["remaining_qty"]
+        if qty > remaining:
+            name = returnable[product_id].get("product_name") or str(product_id)
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name} 可退数量为 {remaining}，本次退货 {qty} 超过可退数量",
+            )
     ret = PurchaseReturn(
         return_no=_next_no(db, PurchaseReturn, "PR"),
         order_id=order.id,
@@ -257,8 +287,6 @@ def build_purchase_return(
     price_map = {item.product_id: float(item.unit_price) for item in order.items}
     total = 0.0
     for item in payload.items:
-        if item.product_id not in price_map:
-            raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不在原采购单中")
         product = db.get(Product, item.product_id)
         if not product:
             raise HTTPException(status_code=400, detail=f"商品 {item.product_id} 不存在")
@@ -334,10 +362,21 @@ def confirm_sales_return(db: Session, ret: SalesReturn, user) -> None:
     confirmed_qty = sales_returned_qty(
         db, order.id, CONFIRMED_STATUS, exclude_id=ret.id
     )
+    from ..config import settings
+    from . import outbound as outbound_service
+
+    shipped = (
+        outbound_service.shipped_by_product(db, order.id)
+        if settings.SALES_SHIPPING_MODE == "outbound"
+        else None
+    )
     order_qty = {item.product_id: item.quantity for item in order.items}
     shortages = []
     for item in ret.items:
-        available = order_qty.get(item.product_id, 0) - confirmed_qty.get(item.product_id, 0)
+        max_returnable = order_qty.get(item.product_id, 0)
+        if shipped is not None:
+            max_returnable = min(max_returnable, shipped.get(item.product_id, 0))
+        available = max_returnable - confirmed_qty.get(item.product_id, 0)
         if item.quantity > available:
             shortages.append(
                 f"{item.product.name if item.product else item.product_id}"
