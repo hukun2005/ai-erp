@@ -708,6 +708,27 @@ export const workspaceRoutes = [
     },
   },
   {
+    path: 'enterprise-onboarding',
+    name: 'enterprise-onboarding',
+    component: () => import('../views/EnterpriseOnboarding.vue'),
+    meta: {
+      title: '企业初始化与数据迁移',
+      icon: 'Guide',
+      permAny: [
+        'onboarding:view',
+        'onboarding:import',
+        'onboarding:inventory',
+        'onboarding:history',
+        'onboarding:finance',
+        'onboarding:review',
+        'onboarding:activate',
+        'onboarding:rollback',
+      ],
+      group: '企业管理',
+      desc: '企业初始化向导、Excel/旧 ERP 数据迁移、AI 字段识别、期初库存与财务衔接',
+    },
+  },
+  {
     path: 'document-center',
     name: 'document-center',
     component: () => import('../views/DocumentCenter.vue'),

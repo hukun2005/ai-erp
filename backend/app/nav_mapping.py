@@ -400,6 +400,23 @@ STANDALONE_PAGES: List[dict] = [
     },
     {"center_key": "templates", "title": "单据模板", "menu_key": "templates", "route_key": "templates", "group": "企业管理", "permissions": {"template:view": "view", "template:manage": "manage"}},
     {"center_key": "data-exchange", "title": "数据交换", "menu_key": "data-exchange", "route_key": "data-exchange", "group": "企业管理", "permissions": {"finance:view": "view"}},
+    {
+        "center_key": "enterprise-onboarding",
+        "title": "企业初始化与数据迁移",
+        "menu_key": "enterprise-onboarding",
+        "route_key": "enterprise-onboarding",
+        "group": "企业管理",
+        "permissions": {
+            "onboarding:view": "view",
+            "onboarding:import": "manage",
+            "onboarding:inventory": "manage",
+            "onboarding:history": "manage",
+            "onboarding:finance": "manage",
+            "onboarding:review": "manage",
+            "onboarding:activate": "manage",
+            "onboarding:rollback": "manage",
+        },
+    },
 ]
 
 

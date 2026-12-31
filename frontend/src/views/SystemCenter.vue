@@ -10,6 +10,18 @@ import DataExchange from './DataExchange.vue'
 import Backup from './Backup.vue'
 import SetupCenter from './SetupCenter.vue'
 import ApprovalSettings from './ApprovalSettings.vue'
+import EnterpriseOnboarding from './EnterpriseOnboarding.vue'
+
+const onboardingPerms = [
+  'onboarding:view',
+  'onboarding:import',
+  'onboarding:inventory',
+  'onboarding:history',
+  'onboarding:finance',
+  'onboarding:review',
+  'onboarding:activate',
+  'onboarding:rollback',
+]
 
 const tabs = [
   { name: 'users', label: '用户管理', component: Users, perm: 'user:manage' },
@@ -27,6 +39,12 @@ const tabs = [
   },
   { name: 'backup', label: '备份与恢复', component: Backup, perm: 'user:manage' },
   { name: 'setup-center', label: '初始化向导', component: SetupCenter, perm: 'user:manage' },
+  {
+    name: 'enterprise-onboarding',
+    label: '初始化与数据迁移',
+    component: EnterpriseOnboarding,
+    permsAny: onboardingPerms,
+  },
 ]
 </script>
 
