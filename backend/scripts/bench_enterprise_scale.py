@@ -90,6 +90,22 @@ PROFILES = {
         "runs": 10,
         "requests_per_worker": 2,
     },
+    # 正式上线验收基线：覆盖任务书要求的最低数据量
+    # （1,000 客户、10,000 商品、10,000 订单明细、50,000 库存流水）
+    "readiness": {
+        "products": 10000,
+        "customers": 1000,
+        "suppliers": 1000,
+        "stock_balances": 20000,
+        "stock_logs": 50000,
+        "sales": 5000,
+        "purchases": 5000,
+        "production": 2000,
+        "finance": 10000,
+        "workers": [5, 10, 20],
+        "runs": 5,
+        "requests_per_worker": 2,
+    },
 }
 
 
@@ -345,6 +361,7 @@ def _stats(latencies: list[float], errors: int) -> dict:
         "errors": errors,
         "error_rate": round(errors / len(latencies), 4),
         "mean_ms": round(statistics.fmean(latencies), 1),
+        "p50_ms": round(_percentile(latencies, 0.50), 1),
         "p95_ms": round(_percentile(latencies, 0.95), 1),
         "p99_ms": round(_percentile(latencies, 0.99), 1),
         "max_ms": round(max(latencies), 1),
@@ -423,6 +440,8 @@ def main() -> int:
     token = create_access_token(meta["admin_id"], "admin")
     headers = {"Authorization": f"Bearer {token}"}
     client = TestClient(app)
+    # 普通业务查询与复杂报表分开压测：驾驶舱总览需要聚合全量订单/异常/健康评分，
+    # 混入普通列表并发会掩盖普通查询的真实延迟。
     paths = [
         "/api/products?page=1&page_size=50",
         "/api/sales-orders?page=1&page_size=50",
@@ -431,8 +450,8 @@ def main() -> int:
         "/api/invoices?page=1&page_size=50",
         "/api/inventory/stock?page=1&page_size=50",
         "/api/inventory/logs?page=1&page_size=50",
-        "/api/decision/overview?range=30d",
     ]
+    complex_paths = ["/api/decision/overview?range=30d"]
 
     result = {
         "env": {
@@ -444,6 +463,9 @@ def main() -> int:
         "profile": args.profile,
         "dataset": meta,
         "sequential": [measure(client, headers, path, values.runs) for path in paths],
+        "complex_sequential": [
+            measure(client, headers, path, values.runs) for path in complex_paths
+        ],
         "concurrency": [
             measure_concurrency(
                 client,
@@ -453,6 +475,16 @@ def main() -> int:
                 values.requests_per_worker,
             )
             for workers in values.workers
+        ],
+        "complex_concurrency": [
+            measure_concurrency(
+                client,
+                headers,
+                complex_paths,
+                workers,
+                values.requests_per_worker,
+            )
+            for workers in [5]
         ],
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))

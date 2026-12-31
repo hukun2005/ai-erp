@@ -980,3 +980,13 @@ html[data-theme='dark'] kbd {
   border-color: var(--erp-border-base);
   color: var(--erp-text-primary);
 }
+
+/* ── 全局提示消息不拦截鼠标：顶部成功/提示消息可能覆盖业务工作区主按钮，
+ * 鼠标停在消息上还会暂停自动关闭，导致主按钮无法点击（真实用户与 E2E 均会受影响）。
+ * 消息容器透传点击，仅保留关闭按钮可点。 */
+.el-message {
+  pointer-events: none;
+}
+.el-message .el-message__closeBtn {
+  pointer-events: auto;
+}

@@ -331,7 +331,7 @@ test.describe.serial('企业初始化与数据迁移中心', () => {
     await expect(confirmBox).toBeVisible()
     await confirmBox.locator('input').fill('E2E 期初核对完成')
     await confirmBox.getByRole('button', { name: '确认并生成期初凭证' }).click()
-    await expect(page.locator('.el-message').filter({ hasText: '已确认 2 条期初余额并生成期初凭证' })).toBeVisible()
+    await expect(page.locator('.el-message').filter({ hasText: '已确认 2 条期初余额并生成期初凭证' }).last()).toBeVisible()
     await expect(financeRow).toContainText('0 / 2 / 0')
 
     await page.getByTestId('nav-plan').click()
@@ -367,7 +367,7 @@ test.describe.serial('企业初始化与数据迁移中心', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('.batch-summary')).toContainText('已暂停')
     await dialog.getByRole('button', { name: '恢复/重试导入' }).click()
-    await expect(page.locator('.el-message').filter({ hasText: '批次已恢复' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('.el-message').filter({ hasText: '批次已恢复' }).last()).toBeVisible({ timeout: 30_000 })
     await expect(dialog.locator('.batch-summary')).toContainText('已完成')
     await expect(dialog.locator('.batch-summary')).toContainText('30 / 0 / 0')
     await closeDialog(page, dialog)
@@ -389,7 +389,7 @@ test.describe.serial('企业初始化与数据迁移中心', () => {
     await expect(activateBox).toBeVisible()
     await activateBox.locator('input').fill('E2E 初始化核对完成，正式启用')
     await activateBox.getByRole('button', { name: '确认正式启用' }).click()
-    await expect(page.locator('.el-message').filter({ hasText: '企业已正式启用' })).toBeVisible()
+    await expect(page.locator('.el-message').filter({ hasText: '企业已正式启用' }).last()).toBeVisible()
     await expect(page.getByTestId('onboarding-hero')).toContainText('已正式启用')
 
     await page.goto('/#/dashboard')

@@ -5,6 +5,7 @@ const ADMIN = { username: 'admin', password: 'admin123' }
 const VIEWPORTS = [
   { key: 'desktop-1920x1080', width: 1920, height: 1080 },
   { key: 'laptop-1440x900', width: 1440, height: 900 },
+  { key: 'laptop-1366x768', width: 1366, height: 768 },
   { key: 'tablet-768x1024', width: 768, height: 1024 },
   { key: 'mobile-390x844', width: 390, height: 844 },
 ]

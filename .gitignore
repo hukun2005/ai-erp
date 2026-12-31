@@ -3,6 +3,9 @@
 .env
 *.env
 !*.env.example
+# 未配置 SECRET_KEY 时数据目录自动生成的 JWT 签名密钥
+.secret_key
+backend/.secret_key
 
 # electron 打包预置默认值（scripts/build.ps1 从 backend/.env 生成，含 llmApiKey）
 desktop/electron/defaults.json

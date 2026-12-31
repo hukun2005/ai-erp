@@ -521,7 +521,10 @@ async function loadAll() {
       await loadCustomValues(detail.id)
       applyServerDetail(detail)
     } else {
-      resetBlankForm()
+      // 加载期间用户可能已经粘贴或录入，不能用空白表单覆盖刚输入的内容
+      const userEntered = form.product_id || form.name
+        || form.items.some((row) => row.product_id || row.product_sku || row.raw_name)
+      if (!userEntered) resetBlankForm()
       dirty.value = false
     }
   } catch (error) {

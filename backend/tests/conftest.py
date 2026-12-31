@@ -27,6 +27,15 @@ from app.security import create_access_token
 from app.services import vision
 
 
+@pytest.fixture(autouse=True)
+def _reset_login_throttle_between_tests():
+    """登录失败限流计数是进程内状态，每个用例开始前清空，避免用例之间互相影响。"""
+    from app.routers import auth as auth_router
+
+    auth_router.reset_login_throttle()
+    yield
+
+
 @pytest.fixture()
 def api(tmp_path, monkeypatch):
     """返回已登录客户端、测试数据 id 与临时上传目录。"""
