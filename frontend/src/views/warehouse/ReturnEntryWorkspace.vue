@@ -107,6 +107,37 @@ async function loadOrders() {
   }
 }
 
+function applyAvailable(data) {
+  const orderId = Number(data.order_id || form.order_id)
+  const nextRows = (data.items || [])
+    .filter((item) => Number(item.remaining_qty) > 0)
+    .map((item) => ({
+      product_id: item.product_id,
+      product_sku: item.product_sku || '',
+      product_name: item.product_name || '',
+      quantity: Number(item.quantity || 0),
+      returned_qty: Number(item.returned_qty || 0),
+      remaining_qty: Number(item.remaining_qty || 0),
+      return_qty: Number(item.remaining_qty || 0),
+      unit_price: Number(item.unit_price || 0),
+    }))
+  const summary = orders.value.find((item) => item.id === orderId) || {
+    id: orderId,
+    order_no: data.order_no || '',
+    customer_name: data.customer_name || '',
+    supplier_name: data.supplier_name || '',
+    total_amount: data.total_amount || 0,
+  }
+  if (!orders.value.some((item) => item.id === orderId)) orders.value.unshift(summary)
+  selectedOrder.value = summary
+  if (data.returnable === false || !nextRows.length) {
+    headerError.value = data.blocked_reason || '该原订单没有可退数量'
+    return false
+  }
+  rows.splice(0, rows.length, ...nextRows)
+  return true
+}
+
 async function onOrderChange() {
   detail.value = null
   selectedOrder.value = null
@@ -117,29 +148,33 @@ async function onOrderChange() {
   try {
     const api = props.kind === 'sales' ? returnsApi.salesAvailable : returnsApi.purchaseAvailable
     const data = await api(form.order_id)
-    const nextRows = (data.items || [])
-      .filter((item) => Number(item.remaining_qty) > 0)
-      .map((item) => ({
-        product_id: item.product_id,
-        product_sku: item.product_sku || '',
-        product_name: item.product_name || '',
-        quantity: Number(item.quantity || 0),
-        returned_qty: Number(item.returned_qty || 0),
-        remaining_qty: Number(item.remaining_qty || 0),
-        return_qty: Number(item.remaining_qty || 0),
-        unit_price: Number(item.unit_price || 0),
-      }))
-    if (!nextRows.length) {
-      headerError.value = '该原订单没有可退数量'
-      return
+    if (applyAvailable(data)) {
+      await nextTick()
+      gridRef.value?.clearHistory()
     }
-    const order = orders.value.find((item) => item.id === form.order_id)
-    selectedOrder.value = order || { id: form.order_id, order_no: '' }
-    rows.splice(0, rows.length, ...nextRows)
-    await nextTick()
-    gridRef.value?.clearHistory()
   } catch (error) {
     headerError.value = error?.message || '可退明细加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+// 从订单详情/出库单等入口带入的原订单可能不在前 200 条可退列表内：
+// 直接调用后端可退明细接口按原单 ID 校验权限、状态、已退数量与剩余可退数量。
+async function loadPresetOrder(orderId) {
+  loading.value = true
+  headerError.value = ''
+  try {
+    const api = props.kind === 'sales' ? returnsApi.salesAvailable : returnsApi.purchaseAvailable
+    const data = await api(orderId)
+    form.order_id = Number(data.order_id || orderId)
+    if (applyAvailable(data)) {
+      await nextTick()
+      gridRef.value?.clearHistory()
+    }
+  } catch (error) {
+    form.order_id = null
+    headerError.value = error?.message || '原订单不可退货或无权访问'
   } finally {
     loading.value = false
   }
@@ -228,9 +263,13 @@ function requestClose() { emit('close') }
 onMounted(async () => {
   await loadOrders()
   const preset = Number(props.initialOrderId)
-  if (preset && orders.value.some((order) => order.id === preset)) {
-    form.order_id = preset
-    await onOrderChange()
+  if (preset) {
+    if (orders.value.some((order) => order.id === preset)) {
+      form.order_id = preset
+      await onOrderChange()
+    } else {
+      await loadPresetOrder(preset)
+    }
   }
   await nextTick()
   gridRef.value?.focus?.()

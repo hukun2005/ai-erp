@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQuickCreate } from '../utils/quickCreate'
 import DynamicTableView from '../components/DynamicTableView.vue'
 
@@ -20,6 +20,14 @@ const total = ref(0)
 const page = ref(1)
 const query = reactive({ keyword: '', status: '' })
 const route = useRoute()
+const router = useRouter()
+function openProductionCollab() {
+  if (!current.value) return
+  router.push({
+    path: '/production-center',
+    query: { tab: 'collab', subtab: 'orders', keyword: current.value.order_no },
+  })
+}
 if (typeof route.query.keyword === 'string') query.keyword = route.query.keyword
 if (typeof route.query.status === 'string') query.status = route.query.status
 watch(
@@ -382,7 +390,12 @@ onMounted(async () => {
             <h3>{{ current.order_no }} · {{ current.product_name }} × {{ current.quantity }}</h3>
             <p>{{ current.bom_no || '未关联 BOM' }} · 入库仓 {{ current.warehouse_name }}</p>
           </div>
-          <el-tag :type="statusMap[current.status]?.type">{{ statusMap[current.status]?.text }}</el-tag>
+          <div class="detail-head-actions">
+            <el-tag :type="statusMap[current.status]?.type">{{ statusMap[current.status]?.text }}</el-tag>
+            <el-button size="small" data-test="production-open-collab" @click="openProductionCollab">
+              查看生产协同
+            </el-button>
+          </div>
         </div>
         <div class="cost-line">
           <span>材料成本 <b>{{ money(current.material_cost) }}</b></span>
@@ -541,6 +554,7 @@ onMounted(async () => {
 .cost-line { display: flex; gap: 22px; padding: 10px 14px; background: var(--fill-2, #f6f8fa); border-radius: 8px; margin-bottom: 14px; font-size: 13px; color: var(--text-secondary); }
 .cost-line b { color: var(--text-primary); }
 .cost-line .total { color: #ef4444; font-size: 16px; }
+.detail-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .drawer-actions { margin-top: 12px; }
 .expense-form { display: flex; gap: 8px; margin-top: 14px; }
 .bom-preview { display: flex; flex-wrap: wrap; gap: 6px; }

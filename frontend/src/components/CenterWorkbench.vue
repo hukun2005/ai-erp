@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import { CENTER_WORKBENCH } from '../config/centerWorkbench'
 import { canAccessCenterTab, canAccessLocation } from '../utils/centerPermissions'
+import { dedupeWorkbenchTasks } from '../utils/workbenchTasks'
 
 const props = defineProps({
   centerKey: { type: String, required: true },
@@ -35,7 +36,10 @@ const entries = computed(() => [
   ...(definition.value.metrics || []).map((item) => ({ ...item, kind: 'metric' })),
 ])
 const visibleEntries = computed(() => entries.value.filter(canAccess))
-const taskEntries = computed(() => visibleEntries.value.filter((item) => item.kind === 'task'))
+// 先按权限裁剪，再按稳定业务身份聚合相同待办；不同状态/动作/审批节点保持独立。
+const taskEntries = computed(() =>
+  dedupeWorkbenchTasks(visibleEntries.value.filter((item) => item.kind === 'task')),
+)
 const metricEntries = computed(() => visibleEntries.value.filter((item) => item.kind === 'metric'))
 const taskCount = computed(() => taskEntries.value.length)
 const shownTasks = computed(() =>
@@ -212,9 +216,11 @@ watch(
       <div v-if="taskCount" class="task-grid">
         <article
           v-for="item in shownTasks"
-          :key="item.key"
+          :key="item.identity || item.key"
           class="task-item"
           :data-task-key="item.key"
+          :data-task-identity="item.identity"
+          :data-task-sources="(item.relatedSources || []).join('|')"
         >
           <button type="button" class="task-main" @click="openEntry(item)">
             <span class="task-label">{{ item.label }}</span>
@@ -222,6 +228,9 @@ watch(
               {{ states[item.key]?.loading ? '…' : displayCount(item) }}
             </strong>
             <span class="task-hint">{{ item.hint }}</span>
+            <span v-if="item.relatedSources?.length > 1" class="task-sources">
+              关联来源：{{ item.relatedSources.join(' / ') }}
+            </span>
           </button>
           <button
             v-if="states[item.key]?.error"
@@ -323,6 +332,12 @@ watch(
 }
 .task-item:hover {
   border-color: var(--erp-primary-border);
+}
+.task-sources {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--erp-text-tertiary);
+  line-height: 1.4;
 }
 .task-main {
   display: grid;

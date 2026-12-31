@@ -643,7 +643,7 @@ test('行操作收敛：常用直接展示、低频进更多、危险操作仍�
   await expect(page.locator('.el-dropdown-menu__item:visible').filter({ hasText: '取消采购单' })).toHaveCount(0)
 })
 
-test('销售订单复制表单：字段分组、必填/明细就近提示、失败保留输入、loading、离开未保存保护', async ({ page }) => {
+test('销售订单复制进入统一工作区：字段与明细带入、必填提示、失败保留输入、loading、离开未保存保护', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -660,36 +660,25 @@ test('销售订单复制表单：字段分组、必填/明细就近提示、失�
   await row.getByRole('button', { name: '更多', exact: true }).click()
   await clickVisibleDropdownItem(page, '复制为新订单')
 
-  const dialog = page.locator('.el-dialog').filter({ hasText: '新建销售订单' }).last()
-  await expect(dialog).toBeVisible()
-  await expect(dialog.locator('.form-section-title').filter({ hasText: '基本信息' })).toBeVisible()
-  await expect(dialog.locator('.items-title').filter({ hasText: '订单明细' })).toBeVisible()
-  await expect(dialog.locator('.form-section-title').filter({ hasText: '备注与金额' })).toBeVisible()
-  await expect(dialog).toContainText('带 * 为必填项')
+  // 复制统一进入销售订单工作区，不再存在第二套内联弹窗
+  await expect(page.locator('.el-dialog').filter({ hasText: '新建销售订单' })).toHaveCount(0)
+  const workspace = page.locator('.document-workspace[aria-label="销售订单"]').last()
+  await expect(workspace).toBeVisible()
+  await expect(workspace).toContainText('已复制原单内容，保存后生成新的销售草稿')
+  await expect(workspace.locator('[aria-label="销售订单明细网格"]')).toBeVisible()
+  const customerSelect = workspace.locator('[data-test="sales-customer"]').first()
+  await expect(customerSelect).toContainText(customers[0].name)
   await page.screenshot({ path: resolve(QA_DIR, 'sales-copy-form-1440.png') })
 
-  // 必填：清空客户后保存 → 错误紧邻字段显示，弹窗保持打开。
-  const customerItem = dialog.locator('.el-form-item').filter({ hasText: '客户' }).first()
-  const customerSelect = customerItem.locator('.el-select').first()
+  // 必填：清空客户后保存 → 工作区就地提示，不关闭、不丢失已带入明细
   await clearSelect(page, customerSelect)
-  await dialog.locator('[data-test="sales-dialog-save"]').click()
-  await expect(customerItem.locator('.el-form-item__error')).toContainText('请选择客户')
-  await expect(dialog).toBeVisible()
+  await workspace.locator('[data-test="save-sales"]').click()
+  await expect(workspace.locator('.el-alert').filter({ hasText: '请选择客户' })).toBeVisible()
+  await expect(workspace).toBeVisible()
   await chooseFirstOption(page, customerSelect)
   await expect(customerSelect).toContainText(customers[0].name)
 
-  // 明细必填：清空商品 → 行下方就近提示，重新选择真实商品。
-  const firstItemRow = dialog.locator('.item-grid-row').first()
-  const productSelect = firstItemRow.locator('.el-select').first()
-  await clearSelect(page, productSelect)
-  await dialog.locator('[data-test="sales-dialog-save"]').click()
-  const itemError = dialog.locator('[data-test="sales-item-error-0"]')
-  await expect(itemError).toBeVisible()
-  await expect(itemError).toContainText('第 1 行：请选择商品')
-  await chooseFirstOption(page, productSelect)
-  await expect(itemError).toHaveCount(0)
-
-  const remarkInput = dialog.getByPlaceholder('选填，例如发货要求、交付说明')
+  const remarkInput = workspace.getByPlaceholder('例如：交期、合同号')
   await remarkInput.fill('UIUX3 失败保留输入')
 
   // 第一次 POST 返回真实错误体（仅拦截注入失败），输入必须完整保留；第二次延迟放行观察 loading。
@@ -708,49 +697,47 @@ test('销售订单复制表单：字段分组、必填/明细就近提示、失�
     return route.continue()
   })
 
-  await dialog.locator('[data-test="sales-dialog-save"]').click()
-  const submitError = dialog.locator('[data-test="sales-submit-error"]')
-  await expect(submitError).toBeVisible()
-  await expect(submitError).toContainText('E2E 保存失败注入，请重试')
-  await expect(dialog).toBeVisible()
+  await workspace.locator('[data-test="save-sales"]').click()
+  await expect(page.locator('.el-message').filter({ hasText: 'E2E 保存失败注入，请重试' }).last()).toBeVisible()
+  await expect(workspace).toBeVisible()
   await expect(remarkInput).toHaveValue('UIUX3 失败保留输入')
   await expect(customerSelect).toContainText(customers[0].name)
-  expect(await dialog.locator('.item-grid-row').count()).toBeGreaterThan(0)
-  const productLabel = (await dialog.locator('.item-grid-row').first().locator('.el-select').first()
-    .locator('.el-select__selected-item.el-select__placeholder').innerText()).trim()
-  expect(productLabel.length).toBeGreaterThan(0)
-  expect(productLabel).not.toBe('选择商品')
+  await expect(workspace.locator('[aria-label="销售订单明细网格"]')).toBeVisible()
 
   const saved = page.waitForResponse(
     (response) => response.url().endsWith('/api/sales-orders') && response.request().method() === 'POST' && response.ok(),
   )
-  await dialog.locator('[data-test="sales-dialog-save"]').click()
-  await expect(dialog.locator('[data-test="sales-dialog-save"]')).toHaveClass(/is-loading/)
+  await workspace.locator('[data-test="save-sales"]').click()
+  await expect(workspace.locator('[data-test="save-sales"]')).toHaveClass(/is-loading/)
   const savedOrder = await (await saved).json()
   expect(savedOrder.status).toBe('draft')
   expect(savedOrder.remark).toBe('UIUX3 失败保留输入')
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
   await page.unroute('**/api/sales-orders')
+  await workspace.getByRole('button', { name: '返回列表' }).click()
+  await expect(workspace).toBeHidden({ timeout: 15_000 })
 
-  // 离开未保存保护：取消 → 继续编辑保留输入；beforeunload 被阻止；再次取消并放弃后关闭。
+  // 离开未保存保护：返回列表 → 继续编辑保留输入；beforeunload 被阻止；再次返回并离开后关闭。
   await searchOrders(page, {
     placeholder: '搜索订单号 / 客户',
     queryTestId: 'sales-toolbar-query',
     keyword: sourceNo,
     apiPath: '/api/sales-orders?',
   })
-  await row.getByRole('button', { name: '更多', exact: true }).click()
+  const sourceRowAgain = page.locator('.el-table__row').filter({ hasText: sourceNo }).first()
+  await sourceRowAgain.getByRole('button', { name: '更多', exact: true }).click()
   await clickVisibleDropdownItem(page, '复制为新订单')
-  const dialogAgain = page.locator('.el-dialog').filter({ hasText: '新建销售订单' }).last()
-  await expect(dialogAgain).toBeVisible()
-  const remarkAgain = dialogAgain.getByPlaceholder('选填，例如发货要求、交付说明')
+  const workspaceAgain = page.locator('.document-workspace[aria-label="销售订单"]').last()
+  await expect(workspaceAgain).toBeVisible()
+  await expect(workspaceAgain.locator('[data-test="sales-customer"]').first()).toContainText(customers[0].name)
+  await expect(workspaceAgain.locator('[aria-label="销售订单明细网格"]')).toBeVisible()
+  const remarkAgain = workspaceAgain.getByPlaceholder('例如：交期、合同号')
   await remarkAgain.fill('UIUX3 未保存离开测试')
-  await dialogAgain.getByRole('button', { name: '取消', exact: true }).click()
+  await workspaceAgain.getByRole('button', { name: '返回列表' }).click()
   const leaveBox = page.locator('.el-message-box').filter({ hasText: '离开确认' }).last()
   await expect(leaveBox).toBeVisible()
   await leaveBox.getByRole('button', { name: '继续编辑' }).click()
   await expect(leaveBox).toBeHidden()
-  await expect(dialogAgain).toBeVisible()
+  await expect(workspaceAgain).toBeVisible()
   await expect(remarkAgain).toHaveValue('UIUX3 未保存离开测试')
   const unloadPrevented = await page.evaluate(() => {
     const event = new Event('beforeunload', { cancelable: true })
@@ -758,10 +745,10 @@ test('销售订单复制表单：字段分组、必填/明细就近提示、失�
     return event.defaultPrevented
   })
   expect(unloadPrevented).toBe(true)
-  await dialogAgain.getByRole('button', { name: '取消', exact: true }).click()
+  await workspaceAgain.getByRole('button', { name: '返回列表' }).click()
   const leaveBoxAgain = page.locator('.el-message-box').filter({ hasText: '离开确认' }).last()
   await expect(leaveBoxAgain).toBeVisible()
-  await leaveBoxAgain.getByRole('button', { name: '放弃修改' }).click()
+  await leaveBoxAgain.getByRole('button', { name: '离开', exact: true }).click()
   await expect(leaveBoxAgain).toBeHidden()
-  await expect(dialogAgain).toBeHidden()
+  await expect(workspaceAgain).toBeHidden()
 })

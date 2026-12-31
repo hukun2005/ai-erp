@@ -22,6 +22,7 @@ import { photoFields } from '../../utils/recognize'
 
 const props = defineProps({
   orderId: { type: Number, default: null },
+  copyFromId: { type: Number, default: null },
 })
 const emit = defineEmits(['close', 'changed'])
 
@@ -510,6 +511,47 @@ function applyServerDetail(data) {
   })
 }
 
+function applyCopyTemplate(data) {
+  suppressWatch = true
+  detail.value = null
+  currentId.value = null
+  const today = new Date()
+  const pad = (value) => String(value).padStart(2, '0')
+  Object.assign(form, {
+    customer_id: data.customer_id ?? null,
+    order_date: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`,
+    tax_rate: Number(data.tax_rate || 0),
+    discount_amount: Number(data.discount_amount || 0),
+    remark: data.remark || '',
+    photo_path: '',
+    photo_name: '',
+    photo_paths: [],
+    ocr_status: 'manual',
+    ocr_raw: '',
+    raw_customer_name: '',
+    items: (data.items || []).map((item) =>
+      hydrateRow({
+        product_id: item.product_id,
+        product_sku: item.product_sku || '',
+        product_name: item.product_name || '',
+        unit: item.unit || '',
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+      }),
+    ),
+  })
+  if (!form.items.length) form.items = [makeRow()]
+  serverSnapshot = serializeForm()
+  dirty.value = false
+  recognizeWarnings.value = []
+  recognizedPartner.value = null
+  restoreCandidate.value = null
+  nextTick(() => {
+    suppressWatch = false
+    gridRef.value?.clearHistory()
+  })
+}
+
 async function loadAll() {
   loading.value = true
   loadError.value = ''
@@ -524,6 +566,9 @@ async function loadAll() {
       const data = await salesApi.detail(currentId.value)
       applyServerDetail(data)
       if (data.status === 'draft') readLocalDraft()
+    } else if (props.copyFromId) {
+      const source = await salesApi.detail(props.copyFromId)
+      applyCopyTemplate(source)
     } else {
       suppressWatch = true
       resetBlankForm()
@@ -709,7 +754,11 @@ onBeforeUnmount(() => {
 <template>
   <DocumentEntryWorkspace
     title="销售订单"
-    subtitle="客户、成品明细表格录入；草稿可新建/更新，提交审批通过后由原销售服务确认订单并占用库存（默认出库模式）"
+    :subtitle="
+      copyFromId && !detail
+        ? '已复制原单内容，保存后生成新的销售草稿；原订单不会被修改'
+        : '客户、成品明细表格录入；草稿可新建/更新，提交审批通过后由原销售服务确认订单并占用库存（默认出库模式）'
+    "
     :document-no="documentNo"
     :status-label="statusLabel"
     :status-type="statusType"
@@ -742,7 +791,7 @@ onBeforeUnmount(() => {
         <div class="sales-grid">
           <el-form-item label="客户" required>
             <div class="field-with-action">
-              <el-select v-model="form.customer_id" filterable placeholder="选择客户" :disabled="!editable" data-test="sales-customer" style="width: 100%">
+              <el-select v-model="form.customer_id" filterable clearable placeholder="选择客户" :disabled="!editable" data-test="sales-customer" style="width: 100%">
                 <el-option v-for="customer in customers" :key="customer.id" :label="customer.name" :value="customer.id" />
               </el-select>
               <el-button v-if="editable" link type="primary" @click="openQuickCustomer">新建</el-button>

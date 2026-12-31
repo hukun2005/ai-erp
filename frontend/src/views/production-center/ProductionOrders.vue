@@ -1,12 +1,13 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productApi, productionCenterApi, warehouseApi } from '../../api'
 import { useLatestRequest } from '../../composables/useLatestRequest'
 import { useListViewState } from '../../composables/useListViewState'
 
 const router = useRouter()
+const route = useRoute()
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
@@ -26,6 +27,20 @@ useListViewState({
   },
   reload: () => load(),
 })
+// 从生产订单工作区详情进入协同时按工单号定位；其它标签的路由关键字不污染本列表
+function routeTargetsOrders() {
+  return route.name === 'production-center' && route.query.tab === 'collab' && route.query.subtab === 'orders'
+}
+if (routeTargetsOrders() && typeof route.query.keyword === 'string') query.keyword = route.query.keyword
+watch(
+  () => route.query.keyword,
+  (value) => {
+    if (!routeTargetsOrders()) return
+    query.keyword = typeof value === 'string' ? value : ''
+    page.value = 1
+    load()
+  },
+)
 const products = ref([])
 const warehouses = ref([])
 
@@ -333,6 +348,9 @@ onMounted(async () => {
         </el-select>
         <el-button type="primary" @click="load">查询</el-button>
         <el-button @click="createVisible = true">新建工单</el-button>
+        <el-button @click="router.push({ path: '/production-center', query: { tab: 'orders' } })">
+          生产订单工作区
+        </el-button>
       </el-space>
     </el-card>
 

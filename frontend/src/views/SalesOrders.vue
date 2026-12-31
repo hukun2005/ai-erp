@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import DynamicTableView from '../components/DynamicTableView.vue'
 import { useLatestRequest } from '../composables/useLatestRequest'
@@ -14,24 +14,13 @@ function toggleDynMode() {
 import { useRouteKeyword } from '../utils/routeQuery'
 import { useQuickCreate } from '../utils/quickCreate'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { creditAdminApi, customerApi, outboundApi, productApi, salesApi } from '../api'
-import DocRecognize from '../components/DocRecognize.vue'
+import { creditAdminApi, customerApi, outboundApi, salesApi } from '../api'
 import PrintDialog from '../components/PrintDialog.vue'
-import QuickPartnerDialog from '../components/QuickPartnerDialog.vue'
-import QuickProductDialog from '../components/QuickProductDialog.vue'
 import SalesOrderEntryWorkspace from './warehouse/SalesOrderEntryWorkspace.vue'
 import TableToolbar from '../components/TableToolbar.vue'
 import DocumentLifecycle from '../components/DocumentLifecycle.vue'
 import { useBreakpoint } from '../composables/useBreakpoint'
 import { saveBlob } from '../utils/download'
-import {
-  adoptCandidates,
-  itemPayload,
-  mapRecognizedItems,
-  markMatched,
-  matchTag,
-  photoFields,
-} from '../utils/recognize'
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()
@@ -99,20 +88,15 @@ watch(
 )
 
 const customers = ref([])
-const products = ref([])
 
-const dialogVisible = ref(false)
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const printingId = ref(null)
 const current = ref(null)
 const approvalLogs = ref([])
-const formRef = ref()
-const editingId = ref(null)
 const workspaceVisible = ref(false)
 const workspaceId = ref(null)
-const originalDate = ref('')
-const submitting = ref(false)
+const workspaceCopyId = ref(null)
 const busyId = ref(null)
 const tableRef = ref()
 const selection = ref([])
@@ -130,76 +114,6 @@ const advancedFilterCount = computed(() => {
   if (query.sort && query.sort !== 'created_desc') count += 1
   return count
 })
-const submitError = ref('')
-const itemErrors = ref([])
-const formBaseline = ref('')
-
-const dialogTitle = computed(() => (editingId.value ? '编辑销售订单' : '新建销售订单'))
-
-function todayString() {
-  const d = new Date()
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-
-const blankOrder = () => ({
-  customer_id: null,
-  order_date: todayString(),
-  discount_amount: 0,
-  tax_rate: 0,
-  remark: '',
-  photo_path: '',
-  photo_name: '',
-  photo_paths: [],
-  ocr_status: 'manual',
-  ocr_raw: '',
-  raw_customer_name: '',
-  items: [{ product_id: null, quantity: 1, unit_price: 0 }],
-})
-const form = reactive(blankOrder())
-
-const recognizeWarnings = ref([])
-const recognizedPartner = ref(null)
-const quickProductVisible = ref(false)
-const quickProductPreset = ref({})
-const quickProductTarget = ref(null)
-const quickPartnerVisible = ref(false)
-
-const rules = {
-  customer_id: [{ required: true, message: '请选择客户', trigger: 'change' }],
-}
-
-function formSnapshot() {
-  return JSON.stringify({
-    customer_id: form.customer_id,
-    order_date: form.order_date,
-    discount_amount: form.discount_amount,
-    tax_rate: form.tax_rate,
-    remark: form.remark,
-    items: form.items.map((item) => [item.product_id, item.quantity, item.unit_price]),
-  })
-}
-function markFormPristine() {
-  formBaseline.value = formSnapshot()
-  submitError.value = ''
-  itemErrors.value = []
-}
-const formDirty = computed(() =>
-  dialogVisible.value && formBaseline.value !== '' && formSnapshot() !== formBaseline.value,
-)
-watch(formSnapshot, () => {
-  if (submitError.value) submitError.value = ''
-  if (itemErrors.value.length) itemErrors.value = []
-})
-
-function validateOrderItems() {
-  itemErrors.value = form.items.map((item) => {
-    if (!item.product_id) return '请选择商品'
-    if (!item.quantity || Number(item.quantity) <= 0) return '数量必须大于 0'
-    return ''
-  })
-  return !itemErrors.value.some(Boolean)
-}
 
 function errorMessageOf(error, fallback) {
   const detail = error?.response?.data?.detail
@@ -208,44 +122,6 @@ function errorMessageOf(error, fallback) {
     return detail.map((entry) => entry?.msg || String(entry)).join('；')
   }
   return fallback
-}
-
-async function confirmDiscardForm() {
-  if (!formDirty.value) return true
-  try {
-    await ElMessageBox.confirm(
-      '当前订单有未保存的修改，关闭后将丢失这些内容。确定放弃并关闭吗？',
-      '离开确认',
-      { type: 'warning', confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' },
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-function handleDialogBeforeClose(done) {
-  if (submitting.value) return
-  if (!formDirty.value) {
-    done()
-    return
-  }
-  confirmDiscardForm().then((ok) => {
-    if (ok) done()
-  })
-}
-async function cancelDialog() {
-  if (submitting.value) return
-  if (await confirmDiscardForm()) dialogVisible.value = false
-}
-function onDialogClosed() {
-  submitError.value = ''
-  itemErrors.value = []
-  formBaseline.value = ''
-}
-function onBeforeUnload(event) {
-  if (!formDirty.value) return
-  event.preventDefault()
-  event.returnValue = ''
 }
 
 const statusMap = {
@@ -273,10 +149,6 @@ const hasFilter = computed(
 const canManage = computed(() => userStore.hasPerm('sales:manage'))
 const canApprove = computed(() => userStore.hasPerm('sales:approve'))
 
-const grossAmount = computed(() =>
-  form.items.reduce((sum, i) => sum + (i.quantity || 0) * (i.unit_price || 0), 0),
-)
-const totalAmount = computed(() => Math.max(grossAmount.value - (form.discount_amount || 0), 0))
 const detailGross = computed(() => (current.value?.items || []).reduce((sum, i) => sum + (i.amount || 0), 0))
 const pageTotal = computed(() => list.value.reduce((sum, row) => sum + (row.total_amount || 0), 0))
 const dispatching = ref(false)
@@ -369,16 +241,6 @@ function itemSummary(row) {
   const items = row.items || []
   const qty = items.reduce((sum, i) => sum + (i.quantity || 0), 0)
   return `${items.length} 种 · ${qty} 件`
-}
-
-function stockOf(productId) {
-  const product = products.value.find((p) => p.id === productId)
-  return product ? product.stock_qty : null
-}
-
-function isShort(item) {
-  const stock = stockOf(item.product_id)
-  return stock !== null && item.quantity > stock
 }
 
 const latest = useLatestRequest()
@@ -490,170 +352,27 @@ function onSizeChange(size) {
   load()
 }
 
-function onProductChange(row) {
-  const product = products.value.find((p) => p.id === row.product_id)
-  if (product) row.unit_price = product.sale_price
-  markMatched(row)
-}
-
-function addItem() {
-  form.items.push({ product_id: null, quantity: 1, unit_price: 0 })
-}
-
-function removeItem(index) {
-  if (form.items.length === 1) return
-  form.items.splice(index, 1)
-}
-
-function onRecognized(result) {
-  Object.assign(form, photoFields(result))
-  form.raw_customer_name = result.partner?.raw_name || ''
-  recognizedPartner.value = result.partner || null
-  if (result.customer_id) form.customer_id = result.customer_id
-  if (result.order_date) form.order_date = result.order_date
-  form.items = mapRecognizedItems(result.items)
-  recognizeWarnings.value = result.warnings || []
-  if (!form.items.length) {
-    ElMessage.warning('未识别到商品行，请手动添加或换一张更清晰的照片')
-    return
-  }
-  const seconds = ((result.elapsed_ms || 0) / 1000).toFixed(1)
-  ElMessage.success(`识别完成，共 ${form.items.length} 行，用时 ${seconds} 秒，请核对后保存`)
-  nextTick(() => formRef.value?.clearValidate())
-}
-
-function adoptAll() {
-  const adopted = adoptCandidates(form.items)
-  if (adopted) ElMessage.success(`已按相似度补全 ${adopted} 行，请重点核对标黄的行`)
-  else ElMessage.info('没有需要补全的行')
-}
-
-function openQuickProduct(item) {
-  quickProductTarget.value = item
-  quickProductPreset.value = {
-    name: item.raw_name || '',
-    spec: item.raw_spec || '',
-    unit: item.raw_unit || '件',
-  }
-  quickProductVisible.value = true
-}
-
-function onProductCreated(product) {
-  products.value.unshift(product)
-  if (quickProductTarget.value) {
-    quickProductTarget.value.product_id = product.id
-    markMatched(quickProductTarget.value)
-  }
-  quickProductTarget.value = null
-}
-
-function onCustomerCreated(customer) {
-  customers.value.push(customer)
-  form.customer_id = customer.id
-  nextTick(() => formRef.value?.clearValidate())
-}
-
 // 顶栏「新建」与看板快捷入口带 ?new=1 时直接打开开单弹窗
 useQuickCreate(openCreate)
 
 function openCreate() {
   workspaceId.value = null
+  workspaceCopyId.value = null
   workspaceVisible.value = true
 }
 
 function openEdit(row) {
   workspaceId.value = row.id
+  workspaceCopyId.value = null
   workspaceVisible.value = true
 }
 
-// 以现有订单为模板快速开单，减少重复录入
+// 以现有订单为模板快速开单：统一进入销售订单工作区复制原单内容，不再保留第二套内联弹窗
 function copyOrder(row) {
-  editingId.value = null
-  originalDate.value = ''
-  Object.assign(form, {
-    customer_id: row.customer_id,
-    order_date: todayString(),
-    discount_amount: row.discount_amount || 0,
-    tax_rate: row.tax_rate || 0,
-    remark: row.remark || '',
-    photo_path: '',
-    photo_name: '',
-    photo_paths: [],
-    ocr_status: 'manual',
-    ocr_raw: '',
-    raw_customer_name: '',
-    items: (row.items || []).map((item) => ({
-      product_id: item.product_id,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-    })),
-  })
-  recognizeWarnings.value = []
-  recognizedPartner.value = null
-  if (!form.items.length) form.items = [{ product_id: null, quantity: 1, unit_price: 0 }]
-  markFormPristine()
-  dialogVisible.value = true
-  nextTick(() => formRef.value?.clearValidate())
+  workspaceId.value = null
+  workspaceCopyId.value = row.id
+  workspaceVisible.value = true
   ElMessage.info('已复制原单内容，保存后生成新草稿')
-}
-
-async function submit() {
-  if (submitting.value) return
-  submitError.value = ''
-  try {
-    await formRef.value.validate()
-  } catch {
-    return
-  }
-  if (!form.items.length) {
-    itemErrors.value = ['请至少添加一行商品明细']
-    ElMessage.warning('请至少添加一行商品明细')
-    return
-  }
-  if (!validateOrderItems()) {
-    const invalidCount = itemErrors.value.filter(Boolean).length
-    ElMessage.warning(`请完整填写订单明细（${invalidCount} 行待修正）`)
-    return
-  }
-
-  const payload = {
-    customer_id: form.customer_id,
-    discount_amount: form.discount_amount || 0,
-    tax_rate: form.tax_rate || 0,
-    remark: form.remark,
-    photo_path: form.photo_path,
-    photo_name: form.photo_name,
-    photo_paths: form.photo_paths,
-    ocr_status: form.ocr_status,
-    ocr_raw: form.ocr_raw,
-    raw_customer_name: form.raw_customer_name,
-    items: form.items.map((item) => itemPayload(item)),
-  }
-  // 下单日期：新建时若为今天则不传，由后端取当前时间；编辑时仅在日期被改动时才传
-  if (editingId.value) {
-    if (form.order_date && form.order_date !== originalDate.value) payload.order_date = form.order_date
-  } else if (form.order_date && form.order_date !== todayString()) {
-    payload.order_date = form.order_date
-  }
-
-  submitting.value = true
-  try {
-    if (editingId.value) {
-      await salesApi.update(editingId.value, payload)
-      ElMessage.success('草稿订单已更新')
-    } else {
-      await salesApi.create(payload)
-      ElMessage.success('订单已创建（草稿），确认后才会扣减库存')
-    }
-    dialogVisible.value = false
-    editingId.value = null
-    load()
-  } catch (error) {
-    // 失败时保留用户已填写内容，在表单内给出可操作的失败提示，可直接重试。
-    submitError.value = errorMessageOf(error, '保存失败，已保留当前填写内容，请检查后重试')
-  } finally {
-    submitting.value = false
-  }
 }
 
 // 打印输出真实 .docx：有客户上传的初始格式就套用，没有则用系统内置版式
@@ -879,21 +598,12 @@ function moreActions(row) {
 }
 
 onMounted(async () => {
-  window.addEventListener('beforeunload', onBeforeUnload)
   load()
   try {
-    const [c, p] = await Promise.all([
-      customerApi.all(),
-      productApi.list({ page_size: 200, product_type: 'finished_good' }),
-    ])
-    customers.value = c
-    products.value = p.items
+    customers.value = await customerApi.all()
   } catch {
-    // 基础数据加载失败不阻塞列表本身
+    // 客户筛选基础数据加载失败不阻塞订单列表
   }
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 
@@ -1102,173 +812,6 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
-
-    <!-- 新建 / 编辑订单 -->
-    <el-dialog
-      v-model="dialogVisible"
-      :title="dialogTitle"
-      width="880px"
-      top="5vh"
-      :close-on-click-modal="false"
-      :before-close="handleDialogBeforeClose"
-      @closed="onDialogClosed"
-    >
-      <div class="recognize-row">
-        <DocRecognize doc-type="sales" @recognized="onRecognized" />
-        <span v-if="form.ocr_status === 'recognized'" class="recognized-tag">已识别 {{ form.photo_paths.length || 1 }} 页</span>
-      </div>
-
-      <el-alert
-        v-if="recognizeWarnings.length"
-        class="recognize-warnings"
-        type="warning"
-        :closable="true"
-        show-icon
-        title="识别结果需要核对"
-        @close="recognizeWarnings = []"
-      >
-        <p v-for="warning in recognizeWarnings" :key="warning" class="warning-line">{{ warning }}</p>
-        <el-button size="small" type="primary" plain @click="adoptAll">按相似度补全未匹配行</el-button>
-      </el-alert>
-
-      <div class="form-section-head">
-        <span class="form-section-title">基本信息</span>
-        <span class="form-section-hint">带 <span class="required-mark">*</span> 为必填项</span>
-      </div>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="84px" class="order-form">
-        <el-row :gutter="14">
-          <el-col :span="10">
-            <el-form-item label="客户" prop="customer_id">
-              <div class="field-with-action">
-                <el-select v-model="form.customer_id" filterable clearable placeholder="选择客户" style="width: 100%">
-                  <el-option v-for="c in customers" :key="c.id" :label="c.name" :value="c.id" />
-                </el-select>
-                <el-button link type="primary" @click="quickPartnerVisible = true">新建</el-button>
-              </div>
-              <div v-if="recognizedPartner && !form.customer_id" class="field-hint">
-                识别为「{{ recognizedPartner.raw_name || '未识别' }}」，系统里没有匹配的客户
-              </div>
-            </el-form-item>
-          </el-col>
-          <el-col :span="5">
-            <el-form-item label="下单日期">
-              <el-date-picker v-model="form.order_date" type="date" value-format="YYYY-MM-DD" placeholder="默认今天" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="5">
-            <el-form-item label="优惠金额">
-              <el-input-number v-model="form.discount_amount" :min="0" :precision="2" :controls="false" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="4">
-            <el-form-item label="税率%">
-              <el-input-number v-model="form.tax_rate" :min="0" :max="100" :precision="2" :controls="false" placeholder="0 不含税" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <div class="items-section">
-          <div class="items-title">
-            <span>订单明细 <span class="required-mark">*</span></span>
-            <span class="items-count">{{ form.items.length }} 种商品</span>
-          </div>
-
-          <div class="item-grid-head">
-            <span>商品 <span class="required-mark">*</span></span>
-            <span>数量（件） <span class="required-mark">*</span></span>
-            <span>单价（元）</span>
-            <span class="align-right">小计（元）</span>
-            <span></span>
-          </div>
-
-          <template v-for="(item, index) in form.items" :key="index">
-            <div class="item-grid-row" :class="{ 'has-error': itemErrors[index] }">
-              <div class="product-cell">
-                <el-select v-model="item.product_id" filterable clearable placeholder="选择商品" @change="onProductChange(item)">
-                  <el-option-group v-if="item.candidates?.length" label="识别建议">
-                    <el-option
-                      v-for="candidate in item.candidates"
-                      :key="`c-${candidate.product_id}`"
-                      :label="`${candidate.name}（相似 ${candidate.score}）`"
-                      :value="candidate.product_id"
-                    />
-                  </el-option-group>
-                  <el-option-group label="全部商品">
-                    <el-option
-                      v-for="p in products"
-                      :key="p.id"
-                      :label="`${p.name}（库存 ${p.stock_qty}）`"
-                      :value="p.id"
-                    />
-                  </el-option-group>
-                </el-select>
-                <span v-if="isShort(item)" class="stock-warn">库存不足，当前库存 {{ stockOf(item.product_id) }}</span>
-                <div v-if="item.match_status || item.raw_name" class="item-hint">
-                  <el-tag size="small" :type="matchTag(item).type">{{ matchTag(item).text }}</el-tag>
-                  <span v-if="item.raw_name" class="muted">识别为：{{ item.raw_name }}</span>
-                  <el-button v-if="!item.product_id" link type="primary" size="small" @click="openQuickProduct(item)">新建商品</el-button>
-                </div>
-              </div>
-              <el-input-number v-model="item.quantity" :min="1" :controls="false" />
-              <el-input-number v-model="item.unit_price" :min="0" :precision="2" :controls="false" />
-              <span class="align-right money">{{ money((item.quantity || 0) * (item.unit_price || 0)) }}</span>
-              <el-button link type="danger" :disabled="form.items.length === 1" @click="removeItem(index)">
-                <el-icon><Delete /></el-icon>
-              </el-button>
-            </div>
-            <div
-              v-if="itemErrors[index]"
-              class="item-error"
-              role="alert"
-              :data-test="`sales-item-error-${index}`"
-            >
-              第 {{ index + 1 }} 行：{{ itemErrors[index] }}
-            </div>
-          </template>
-
-          <el-button link type="primary" class="add-item" @click="addItem">
-            <el-icon><Plus /></el-icon>&nbsp;添加一行明细
-          </el-button>
-        </div>
-
-        <div class="form-section-head">
-          <span class="form-section-title">备注与金额</span>
-        </div>
-        <el-form-item label="备注">
-          <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="选填，例如发货要求、交付说明" />
-        </el-form-item>
-
-        <div class="summary-strip">
-          <div class="summary-item">
-            <span>商品金额</span>
-            <b class="money">{{ money(grossAmount) }}</b>
-          </div>
-          <div class="summary-item">
-            <span>优惠</span>
-            <b class="money discount">-{{ money(form.discount_amount || 0) }}</b>
-          </div>
-          <div class="summary-item total">
-            <span>应收合计</span>
-            <b class="money">{{ money(totalAmount) }}</b>
-          </div>
-        </div>
-        <el-alert
-          v-if="submitError"
-          class="form-submit-error"
-          type="error"
-          :closable="false"
-          show-icon
-          :title="submitError"
-          data-test="sales-submit-error"
-        />
-      </el-form>
-      <template #footer>
-        <el-button :disabled="submitting" @click="cancelDialog">取消</el-button>
-        <el-button type="primary" :loading="submitting" data-test="sales-dialog-save" @click="submit">
-          {{ editingId ? '保存修改' : '保存为草稿' }}
-        </el-button>
-      </template>
-    </el-dialog>
 
     <!-- 订单详情 -->
     <el-drawer v-model="detailVisible" title="订单详情" :size="drawerSize" @closed="restoreListScroll">
@@ -1489,23 +1032,12 @@ onBeforeUnmount(() => {
 
     <PrintDialog v-model="printVisible" doc-type="sales_order" :ids="printIds" title="打印销售订单" />
 
-    <QuickProductDialog
-      v-model="quickProductVisible"
-      :preset="quickProductPreset"
-      product-type="finished_good"
-      @created="onProductCreated"
-    />
-    <QuickPartnerDialog
-      v-model="quickPartnerVisible"
-      kind="customer"
-      :preset-name="recognizedPartner?.raw_name || ''"
-      @created="onCustomerCreated"
-    />
   </div>
     <SalesOrderEntryWorkspace
       v-if="workspaceVisible"
       :order-id="workspaceId"
-      @close="workspaceVisible = false; load()"
+      :copy-from-id="workspaceCopyId"
+      @close="workspaceVisible = false; workspaceCopyId = null; load()"
       @changed="load"
     />
   </div>
