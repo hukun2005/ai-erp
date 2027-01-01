@@ -194,7 +194,7 @@
 
 ## 15. 相关 PR 与验证记录
 
-- PR 链接：`__PR_LINK__`
+- PR 链接：https://github.com/hukun2005/ai-erp/pull/118
 - 本次交付对应建议拆分（单 PR 内按阶段逻辑提交，可按需拆分评审/合并）：
   - PR-1 兼容层与配置：`config.py`、`database.py`、方言 SQL 修复、`db_tx.py`；
   - PR-2 Alembic 与模型兼容：`alembic.ini`、`migrations/`、模型 BIGINT/列修复；

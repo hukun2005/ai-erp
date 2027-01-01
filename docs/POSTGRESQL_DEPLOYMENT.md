@@ -9,7 +9,7 @@
 
 ## 2. 环境要求
 
-- PostgreSQL 16（推荐），UTF8 编码；客户端工具 `pg_dump` / `pg_restore` / `psql` 可用（或配置 `PG_BIN_DIR`）。
+- PostgreSQL 16（推荐），UTF8 编码；客户端工具 `pg_dump` / `pg_restore` / `psql` 可用（或配置 `PG_BIN_DIR`）。**客户端主版本必须与服务端一致**（如 PG16 服务端配套 PG16 的 `pg_dump/pg_restore`），否则高版本客户端生成的 dump 可能包含低版本服务端不识别的参数（例如 PG17 的 `transaction_timeout`）导致恢复失败；`PG_BIN_DIR` 显式配置但缺少工具时应用会直接报错，不会静默回退到 PATH 中版本不匹配的客户端。
 - Python 3.11+，`backend/requirements.txt` 已包含 `psycopg2-binary` 与 `alembic`。
 - 数据库连接池默认：`DB_POOL_SIZE=10`、`DB_MAX_OVERFLOW=20`、`DB_POOL_TIMEOUT=30`、`DB_POOL_RECYCLE=1800`、`DB_POOL_PRE_PING=1`、`DB_CONNECT_TIMEOUT=10`。按数据库 `max_connections` 与实例数量调整，禁止无限放大连接数。
 

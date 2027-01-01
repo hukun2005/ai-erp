@@ -136,8 +136,18 @@ def api(tmp_path, monkeypatch, pg_test_database):
     else:
         engine = create_engine(
             f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
-            connect_args={"check_same_thread": False},
+            connect_args={"check_same_thread": False, "timeout": 30},
         )
+
+        @event.listens_for(engine, "connect")
+        def _sqlite_test_pragmas(dbapi_connection, _connection_record):
+            # 与生产 SQLite 保持一致：WAL + 30s 写锁等待，避免并发用例在慢速 CI 上误报 database is locked
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.close()
+
         testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
         Base.metadata.create_all(bind=engine)
 

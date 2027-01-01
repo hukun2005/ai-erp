@@ -47,6 +47,8 @@ def _tool(name: str) -> str:
         for candidate in (Path(bin_dir) / name, Path(bin_dir) / f"{name}.exe"):
             if candidate.exists():
                 return str(candidate)
+        # 显式配置了 PG_BIN_DIR 却找不到工具时直接报错，避免静默回退到 PATH 中版本不匹配的客户端
+        raise PgBackupError(f"PG_BIN_DIR={bin_dir} 中未找到 PostgreSQL 客户端工具 {name}")
     found = shutil.which(name)
     if found:
         return found
@@ -259,19 +261,27 @@ def restore_pg_backup(name: str, with_uploads: bool = True, create_safety_backup
     if create_safety_backup:
         safety = create_pg_backup(note=f"恢复 {name} 前自动安全备份", include_uploads=False)
 
-    _run(
-        [
-            _tool("pg_restore"),
-            "--clean",
-            "--if-exists",
-            "--no-owner",
-            "--no-privileges",
-            "--single-transaction",
-            "--exit-on-error",
-            f"--dbname={_pg_cli_url()}",
-            str(dump_path),
-        ]
-    )
+    try:
+        _run(
+            [
+                _tool("pg_restore"),
+                "--clean",
+                "--if-exists",
+                "--no-owner",
+                "--no-privileges",
+                "--single-transaction",
+                "--exit-on-error",
+                f"--dbname={_pg_cli_url()}",
+                str(dump_path),
+            ]
+        )
+    except PgBackupError as exc:
+        message = str(exc)
+        if "unrecognized configuration parameter" in message or "server version mismatch" in message:
+            raise PgBackupError(
+                f"{message}；请确认 pg_dump/pg_restore 客户端主版本与 PostgreSQL 服务端一致（通过 PG_BIN_DIR 指定）"
+            ) from exc
+        raise
 
     restored_files = 0
     uploads_info = manifest.get("uploads") or {}
