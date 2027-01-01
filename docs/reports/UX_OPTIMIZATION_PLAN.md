@@ -22,7 +22,7 @@
 
 - 问题：默认仓库角色模板保持最小可见范围（既有导航/E2E 约束：仓库不能直接看到采购中心与伙伴中心），但实际采购收货岗位需要 `purchase:receive` 及读取采购单/供应商的权限，否则 403。
 - 方案：保持默认模板不扩大（避免破坏角色裁剪），由企业管理员按最小必要原则给仓库岗位授予 `supplier:view`、`purchase:view`、`purchase:receive`；`scripts/user_simulation/setup_data.py` 通过正式管理员 API 完成授权，验证授权后仓库可办理采购入库。
-- 状态：已按最小必要授权解决（`scripts/user_simulation/setup_data.py`；`access_control.py` 默认模板保持原样；`purchase.py` 允许 `purchase:receive` 读取采购单）。
+- 状态：已按最小必要授权解决（`scripts/user_simulation/setup_data.py`；`access_control.py` 默认模板保持原样；采购单读取复用既有 `deps` 只读扩展，未改 `purchase.py`，显式 deny 优先仍生效）。
 
 ### P1-2 采购员供应商数据范围
 
@@ -36,8 +36,8 @@
 
 ### P1-4 采购收货读取采购单/供应商权限
 
-- 方案：`purchase.py` 列表/详情/收货记录改为 `require_any_perm("purchase:view","purchase:receive")`；仓库通过收货权限读取采购单与供应商。
-- 状态：已修复（`backend/app/routers/purchase.py`）。
+- 方案：复用既有 `deps` 的只读扩展（`purchase:receive` 可读取 `purchase:view` 采购单，显式 deny 优先），仓库在获得 `purchase:receive` 与 `supplier:view` 授权后可读取采购单与供应商；不放宽采购写接口，不绕过显式 deny。
+- 状态：已通过授权与既有只读扩展解决（未修改 `purchase.py`；`deps.py` 为销售出库读单补充显式 deny 优先保护）。
 
 ### P1-5 退货审批权限匹配
 

@@ -1,17 +1,17 @@
 # AI-ERP 体验优化实施报告
 
 - 实施原则：复用现有业务服务与组件；不新增重复业务功能；不删除原有专业能力；不绕过审批、库存校验、可退数量校验、租户隔离；不为了效率减少必要确认。
-- 变更范围：后端 6 个文件、前端 11 个文件、模拟/初始化脚本 2 个、报告与证据 8+ 份；无数据库结构变更（未新增 Alembic 迁移）。
+- 变更范围：后端 7 个文件（`models.py`、`deps.py`、`sales.py`、`returns.py`、`access_control.py`、`production.py`、`production_center/materials.py`；`purchase.py` 最终保持原样）、前端 11 个文件、模拟/初始化脚本 2 个、报告与证据 8+ 份；无数据库结构变更（未新增 Alembic 迁移）。
 
 ## 一、已实施优化清单
 
 | 编号 | 优化内容 | 涉及文件 | 解决的问题 | 验证方式 |
 |---|---|---|---|---|
 | P0-1 | 多级生产领料按真实库存余额选择库位/批次，支持跨批次拆分；新中心回退到 `StockBalance` 批次 | `backend/app/services/production_center/materials.py`、`backend/app/routers/production.py` | 半成品完工入库带工单批次，领料固定默认库位/空批次导致 400 库存不足，阻断销售驱动生产 | 第二轮半成品/成品工单全链 PASS；PG 后端生产测试通过 |
-| P1-1 | 保持仓库默认模板最小可见范围，按最小必要原则授予仓库 `supplier:view/purchase:view/purchase:receive`，授权后可办理采购入库 | `scripts/user_simulation/setup_data.py`（默认模板不改，避免暴露采购/伙伴中心）；`backend/app/routers/purchase.py` 允许 `purchase:receive` 读取采购单 | 仓库采购入库/供应商读取 403 | 仓库任务 PASS；导航/权限 E2E 通过（仓库默认仍看不到采购中心/伙伴中心） |
+| P1-1 | 保持仓库默认模板最小可见范围，按最小必要原则授予仓库 `supplier:view/purchase:view/purchase:receive`，授权后可办理采购入库 | `scripts/user_simulation/setup_data.py`（默认模板不改，避免暴露采购/伙伴中心）；采购单读取复用既有 `deps` 只读扩展 | 仓库采购入库/供应商读取 403 | 仓库任务 PASS；导航/权限 E2E 通过（仓库默认仍看不到采购中心/伙伴中心） |
 | P1-2 | 供应商/BOM 默认数据范围 `all` | `backend/app/services/access_control.py` | 采购员供应商列表为空 | 采购任务 PASS；权限测试通过 |
 | P1-3 | 销售订单列表/详情允许 `outbound:view/manage` 读取 | `backend/app/routers/sales.py` | 仓库销售出库工作区 403 | 仓库出库任务 PASS |
-| P1-4 | 采购单/收货记录允许 `purchase:receive` 读取 | `backend/app/routers/purchase.py` | 仓库采购入库读取采购单/供应商 403 | 采购入库任务 PASS |
+| P1-4 | 采购单读取复用既有只读扩展（`purchase:receive` 可读，显式 deny 优先）；未修改 `purchase.py` | `backend/app/deps.py`（为销售出库读单的 `require_any_perm` 补显式 deny 优先保护） | 仓库采购入库读取采购单/供应商 403 | 采购入库任务 PASS；`test_explicit_deny_of_view_is_not_bypassed_by_operation_read_extension` 通过 |
 | P1-5 | 退货接口按动作区分 `return:approve` / `return:manage`；前端审批按钮按权限显示 | `backend/app/routers/returns.py`、`frontend/src/views/Returns.vue` | 财务有退货审批权限仍 403 | 退货审批任务 PASS；PG 权限/退货测试通过 |
 | P1-6 | 工作台岗位快捷入口 + 本岗位待办；看板空快捷入口补岗位入口；AI 建议按权限加载 | `frontend/src/utils/roleWorkbench.js`（新增）、`frontend/src/views/MyWorkbench.vue`、`frontend/src/views/Dashboard.vue` | 所有岗位工作台都是 0 指标/空待办，无岗位入口 | 第二轮销售/仓库/采购/生产工作台截图；销售一键新建任务 PASS；`uiux-tabs-permission` 通过 |
 | P1-7 | 生产工作区“按计划数量报工并完工”，调用正式报工+完工 API，保留确认与校验 | `frontend/src/views/warehouse/ProductionEntryWorkspace.vue` | 工作区需返回列表完工，流程割裂 | 第二轮半成品/成品完工 PASS |

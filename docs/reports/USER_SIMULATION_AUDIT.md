@@ -139,10 +139,10 @@
 
 | 编号 | 问题 | 角色/场景 | 实际表现 | 原因 | 修复 |
 |---|---|---|---|---|---|
-| P1-1 | 仓库岗位缺少采购收货操作授权 | 仓管采购入库 | 采购入库页 403、供应商读取 403 | 默认仓库角色模板保持最小可见范围（既有导航/E2E 约束：默认不显示采购/伙伴中心），但仓库实际收货需要 `purchase:receive` 及读取采购单/供应商权限 | 由管理员按最小必要原则授予 `supplier:view/purchase:view/purchase:receive`（`setup_data.py` 通过正式 API）；`purchase.py` 允许 `purchase:receive` 读取采购单；默认模板不扩大，导航裁剪断言保持通过 |
+| P1-1 | 仓库岗位缺少采购收货操作授权 | 仓管采购入库 | 采购入库页 403、供应商读取 403 | 默认仓库角色模板保持最小可见范围（既有导航/E2E 约束：默认不显示采购/伙伴中心），但仓库实际收货需要 `purchase:receive` 及读取采购单/供应商权限 | 由管理员按最小必要原则授予 `supplier:view/purchase:view/purchase:receive`（`setup_data.py` 通过正式 API）；默认模板不扩大，导航裁剪断言保持通过 |
 | P1-2 | 采购员供应商列表为空 | 采购新建订单选供应商 | 供应商下拉/列表为空 | `RESOURCE_DEFAULT_SCOPE` 未给 `supplier` 默认 `all`，采购员默认 `own` | `access_control.py` 增加 `"supplier": "all"`、`"bom": "all"` |
 | P1-3 | 仓库销售出库工作区读不到销售订单 | 仓管销售出库 | 销售订单列表/详情 403，工作区无法选单 | `sales.py` 只校验 `sales:view`，未允许 `outbound:view/manage` | 改为 `require_any_perm("sales:view","outbound:view","outbound:manage")` |
-| P1-4 | 采购收货读取采购单/供应商 403 | 仓管采购入库 | 采购单详情/供应商 403 | `purchase.py` 只校验 `purchase:view` | 列表/详情/收货记录改为 `require_any_perm("purchase:view","purchase:receive")` |
+| P1-4 | 采购收货读取采购单/供应商 403 | 仓管采购入库 | 采购单详情/供应商 403 | 仓库当时未获 `purchase:receive` 授权；既有 `deps` 已对 `purchase:view` 做只读扩展（`purchase:receive` 可读采购单，显式 deny 仍优先 403），无需放宽采购接口 | 通过 P1-1 授权后复用既有只读扩展即可读取采购单/供应商；未修改 `purchase.py`，并保留显式 deny 优先校验 |
 | P1-5 | 财务退货审批 403 | 财务审批销售退货 | 有 `return:approve` 仍 403 | 退货状态接口要求 `return:manage`，审批按钮未按审批权限控制 | `returns.py` 按动作区分 `return:approve` 与 `return:manage`；`Returns.vue` 按钮加 `v-perm="'return:approve'"` |
 | P1-6 | 工作台岗位入口与待办缺失 | 所有岗位 | 所有角色看到相同 0 指标、空待办，不知道下一步做什么 | `MyWorkbench.vue` 未按角色加载 workflow overview/summary，无岗位快捷入口 | 新增 `roleWorkbench.js`、工作台“岗位快捷工作/本岗位待办”，按权限过滤；`Dashboard.vue` 为空快捷入口补岗位入口 |
 | P1-7 | 生产工作区缺报工+完工连续动作 | 生产完工 | 旧详情无报工按钮，需返回列表点“完工”；旧列表“完工”可绕过报工 | 工作区只做领料/工序扫码，无连续报工完工入口 | 新增“按计划数量报工并完工”按钮，复用 `report`+`complete` 正式 API，保留确认与校验 |

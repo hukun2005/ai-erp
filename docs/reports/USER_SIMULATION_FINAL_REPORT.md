@@ -71,8 +71,10 @@
 
 ### 最终验证记录
 
-- 后端 PostgreSQL 追加回归（`test_access_control.py`、`test_production_center.py`、`test_production_compat_contract.py`、`test_pr09_permission_matrix.py`、`test_tabs_access.py`）：53 passed，1 failed（`test_tabs_access` 指出默认仓库模板被扩大导致 `partner-center/purchase-center` 泄漏）；随后回退默认模板为最小权限、改为管理员按需授权，复跑 `test_tabs_access.py` + `test_access_control.py`：**14 passed**（11.96s），最终全部相关测试通过。
+- 后端 PostgreSQL 追加回归（`test_access_control.py`、`test_production_center.py`、`test_production_compat_contract.py`、`test_pr09_permission_matrix.py`、`test_tabs_access.py`）：53 passed，1 failed（`test_tabs_access` 指出默认仓库模板被扩大导致 `partner-center/purchase-center` 泄漏）；随后回退默认模板为最小权限、改为管理员按需授权，复跑 `test_tabs_access.py` + `test_access_control.py`：**14 passed**（11.96s）。
+- CI 后端全量测试暴露 1 项权限回归：`test_explicit_deny_of_view_is_not_bypassed_by_operation_read_extension` 失败（`/api/purchase-orders` 返回 200 而非 403），原因是采购接口改用 `require_any_perm` 绕过了用户级显式 deny；已回退 `purchase.py` 复用既有只读扩展，并在 `deps.require_any_perm` 增加“首位查看权限显式 deny 优先”保护。复跑 `test_center_auto_permissions.py` + `test_access_control.py` + `test_tabs_access.py`：**23 passed**（21.9s），显式 deny 与只读扩展语义恢复正确。
 - E2E 修复后定向重跑：`hybrid-production.spec.js` 1/1 通过（8.0s）；`navigation-centers.spec.js` 2/2 通过；`uiux-tabs-permission.spec.js` 4/4 通过（2.8m 含导航）。加上首轮已通过的 `hybrid-sales` 2/2、`hybrid-purchase` 2/2、`hybrid-outbound` 1/1、`hybrid-return` 2/2、`role-nav` 2/2、`mobile-layout` 2/2、`visual-responsive` 5/5，共 **23/23** 选定核心 E2E 用例通过（PostgreSQL 环境）。
+- 全量 CI E2E 中 `uiux-tabs-auto-center` AUTO-04 与 `uiux3-centers` URL 归一用例在 CI 慢负载下出现时序性失败；两者在独立本地复跑均通过（AUTO-01~09 9/9、`URL 直达` 1/1 3.0s），且与本次改动无逻辑关联（未改路由归一/权限收回逻辑），记录为既有 E2E 时序波动，CI 修复提交后重新跑全量确认。
 - 最终轮七岗位模拟（当前最终代码 + 最小授权初始化）：第二轮 **24/24 通过、API 错误 0、pageerror 1**；`round2_results.json` 与截图已更新。
 
 ## 六、最终易用性评分
@@ -99,6 +101,6 @@
 ## 八、GitHub / PR 交付
 
 - 分支：`feature/real-enterprise-user-simulation`
-- PR 标题：`AI-ERP: Real Enterprise User Simulation and UX Optimization`
-- 状态：待创建/待 CI（创建后更新 PR 号与 CI 结果；按用户最终指令，任务全部完成后合并 PR）。
+- PR：#119 `AI-ERP: Real Enterprise User Simulation and UX Optimization`
+- 状态：已创建；首轮 CI 发现 1 项后端显式 deny 权限回归（已修复）及 2 项既有 E2E 时序波动（本地独立复跑通过）；修复提交后重新运行全量 CI，按用户最终指令在全部完成后合并 PR。
 - 未更新 Release、未生成安装包。
