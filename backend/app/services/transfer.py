@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from ..db_tx import advisory_xact_lock
 from ..models import Product, StorageLocation, TransferItem, TransferOrder, Warehouse
 from ..versioning import claim_status
 from .stock import apply_stock_change
@@ -31,6 +32,7 @@ def gen_no(db: Session) -> str:
     """生成形如 TR202611010001 的调拨单号。"""
     today = datetime.now().strftime("%Y%m%d")
     like = f"TR{today}%"
+    advisory_xact_lock(db, f"docno:transfer_orders:transfer_no:{today}")
     count = db.scalar(
         select(func.count()).select_from(TransferOrder).where(TransferOrder.transfer_no.like(like))
     ) or 0

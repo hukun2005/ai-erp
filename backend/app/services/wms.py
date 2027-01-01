@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..db_tx import advisory_xact_lock
 from ..models import (
     NcrDisposition,
     NonConformanceReport,
@@ -304,6 +305,7 @@ def _resolve_line_balance(
 def _next_wave_no(db: Session) -> str:
     prefix = "WV"
     stamp = datetime.now().strftime("%Y%m%d")
+    advisory_xact_lock(db, f"docno:wave_pick_tasks:wave_no:{stamp}")
     count = db.scalar(
         select(func.count(WavePickTask.id)).where(WavePickTask.wave_no.like(f"{prefix}{stamp}%"))
     ) or 0

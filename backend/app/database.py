@@ -7,30 +7,69 @@ from typing import Set, Tuple
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from .config import settings
+from .config import RESOURCE_DIR, is_postgres_url, is_sqlite_url, settings, validate_database_config
 
-connect_args = {"check_same_thread": False} if settings.DATABASE_URL.startswith("sqlite") else {}
+validate_database_config()
 
-_engine_kwargs = {"connect_args": connect_args, "future": True}
-# 文件数据库使用连接池；内存 SQLite 的 SingletonThreadPool 不接受 pool_size 参数。
-if ":memory:" not in settings.DATABASE_URL:
-    _engine_kwargs.update(
-        pool_size=settings.DB_POOL_SIZE,
-        max_overflow=settings.DB_MAX_OVERFLOW,
-        pool_timeout=settings.DB_POOL_TIMEOUT,
-    )
+_is_sqlite = is_sqlite_url()
+_is_postgres = is_postgres_url()
+
+if _is_sqlite:
+    connect_args = {"check_same_thread": False}
+    _engine_kwargs = {"connect_args": connect_args, "future": True}
+    # 文件数据库使用连接池；内存 SQLite 的 SingletonThreadPool 不接受 pool_size 参数。
+    if ":memory:" not in settings.DATABASE_URL:
+        _engine_kwargs.update(
+            pool_size=settings.DB_POOL_SIZE,
+            max_overflow=settings.DB_MAX_OVERFLOW,
+            pool_timeout=settings.DB_POOL_TIMEOUT,
+        )
+elif _is_postgres:
+    # PostgreSQL 连接池：限制上限、连接健康检查、空闲回收、连接超时，避免连接泄漏与失效连接
+    connect_args = {"connect_timeout": settings.DB_CONNECT_TIMEOUT}
+    _engine_kwargs = {
+        "connect_args": connect_args,
+        "future": True,
+        "pool_size": settings.DB_POOL_SIZE,
+        "max_overflow": settings.DB_MAX_OVERFLOW,
+        "pool_timeout": settings.DB_POOL_TIMEOUT,
+        "pool_recycle": settings.DB_POOL_RECYCLE,
+        "pool_pre_ping": settings.DB_POOL_PRE_PING,
+    }
+else:
+    connect_args = {}
+    _engine_kwargs = {
+        "connect_args": connect_args,
+        "future": True,
+        "pool_size": settings.DB_POOL_SIZE,
+        "max_overflow": settings.DB_MAX_OVERFLOW,
+        "pool_timeout": settings.DB_POOL_TIMEOUT,
+    }
 engine = create_engine(settings.DATABASE_URL, **_engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
+# 审计日志使用独立会话、独立连接池：审计写入不参与业务事务（业务回滚日志仍保留），
+# 若与业务请求共用连接池，每个请求会同时占用 2 个连接，高并发时放大连接池等待甚至超时。
+# PostgreSQL 下为审计分配独立小连接池，避免审计写入挤占业务连接；SQLite 单写者共用即可。
+if _is_postgres:
+    _audit_engine_kwargs = dict(_engine_kwargs)
+    _audit_engine_kwargs["pool_size"] = 5
+    _audit_engine_kwargs["max_overflow"] = 5
+    audit_engine = create_engine(settings.DATABASE_URL, **_audit_engine_kwargs)
+    AuditSessionLocal = sessionmaker(bind=audit_engine, autoflush=False, autocommit=False, future=True)
+else:
+    audit_engine = engine
+    AuditSessionLocal = SessionLocal
+
 # SQLite 并发写入：桌面端 scheduler 后台线程 + HTTP 请求会同时读写，默认配置容易报
 # "database is locked"。开启 WAL 允许读写并发，busy_timeout 让写锁冲突时短暂等待而不是直接失败。
-if settings.DATABASE_URL.startswith("sqlite"):
+if _is_sqlite:
     @event.listens_for(engine, "connect")
     def _sqlite_pragma(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA busy_timeout=30000")
         cursor.close()
 
 # 台账与报表高频过滤的列。老库升级时 create_all 不会补索引，这里显式补，
@@ -302,22 +341,52 @@ def _ensure_audit_columns(conn, tables: Set[str]) -> None:
 
 def _ensure_audit_triggers(conn, tables: Set[str], dialect: str) -> None:
     """审计日志只允许追加：数据库层禁止 UPDATE / DELETE。"""
-    if dialect != "sqlite" or "audit_logs" not in tables:
+    if "audit_logs" not in tables:
         return
-    conn.execute(
-        text(
-            "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_update "
-            "BEFORE UPDATE ON audit_logs BEGIN "
-            "SELECT RAISE(ABORT, '审计日志只允许追加，禁止修改'); END"
+    if dialect == "sqlite":
+        conn.execute(
+            text(
+                "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_update "
+                "BEFORE UPDATE ON audit_logs BEGIN "
+                "SELECT RAISE(ABORT, '审计日志只允许追加，禁止修改'); END"
+            )
         )
-    )
-    conn.execute(
-        text(
-            "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_delete "
-            "BEFORE DELETE ON audit_logs BEGIN "
-            "SELECT RAISE(ABORT, '审计日志只允许追加，禁止删除'); END"
+        conn.execute(
+            text(
+                "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_append_only_delete "
+                "BEFORE DELETE ON audit_logs BEGIN "
+                "SELECT RAISE(ABORT, '审计日志只允许追加，禁止删除'); END"
+            )
         )
-    )
+    elif dialect == "postgresql":
+        # PostgreSQL 生产环境由 Alembic 迁移创建同样的追加保护触发器；此处支持测试/运行时校验
+        conn.execute(
+            text(
+                "CREATE OR REPLACE FUNCTION audit_logs_append_only_guard() RETURNS trigger AS $$ "
+                "BEGIN RAISE EXCEPTION '审计日志只允许追加，禁止修改或删除'; END; "
+                "$$ LANGUAGE plpgsql"
+            )
+        )
+        conn.execute(
+            text("DROP TRIGGER IF EXISTS trg_audit_logs_append_only_update ON audit_logs")
+        )
+        conn.execute(
+            text(
+                "CREATE TRIGGER trg_audit_logs_append_only_update "
+                "BEFORE UPDATE ON audit_logs FOR EACH ROW "
+                "EXECUTE FUNCTION audit_logs_append_only_guard()"
+            )
+        )
+        conn.execute(
+            text("DROP TRIGGER IF EXISTS trg_audit_logs_append_only_delete ON audit_logs")
+        )
+        conn.execute(
+            text(
+                "CREATE TRIGGER trg_audit_logs_append_only_delete "
+                "BEFORE DELETE ON audit_logs FOR EACH ROW "
+                "EXECUTE FUNCTION audit_logs_append_only_guard()"
+            )
+        )
 
 
 def _ensure_unit_columns(conn, tables: Set[str]) -> None:
@@ -655,14 +724,54 @@ def _ensure_quality_governance_8_columns(conn, tables: Set[str]) -> None:
         )
 
 
-def ensure_schema(target_engine=None) -> None:
-    """建表 + 给老库补齐新增字段与索引。
+def alembic_head_revision() -> str | None:
+    """读取 Alembic 迁移脚本目录中的最新版本号；脚本目录不存在时返回 None。"""
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
 
+        migrations_dir = RESOURCE_DIR / "migrations"
+        if not migrations_dir.exists():
+            return None
+        cfg = Config()
+        cfg.set_main_option("script_location", str(migrations_dir))
+        return ScriptDirectory.from_config(cfg).get_current_head()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def verify_postgres_schema(target_engine=None) -> str:
+    """PostgreSQL 生产/测试环境启动时校验 Alembic 版本，禁止自动建表替代正式迁移。"""
+    target = target_engine or engine
+    with target.connect() as conn:
+        tables = set(inspect(conn).get_table_names())
+        if "alembic_version" not in tables:
+            raise RuntimeError(
+                "PostgreSQL 数据库尚未执行 Alembic 初始化迁移。请在 backend 目录执行："
+                "alembic upgrade head（需先配置 DATABASE_URL）。系统不会在生产库上自动建表。"
+            )
+        current = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    head = alembic_head_revision()
+    if head and current != head:
+        raise RuntimeError(
+            f"PostgreSQL 数据库迁移版本 {current or '未知'} 与代码要求版本 {head} 不一致，"
+            "请先在 backend 目录执行：alembic upgrade head。"
+        )
+    return str(current or "")
+
+
+def ensure_schema(target_engine=None) -> None:
+    """SQLite 开发/测试环境：建表 + 给老库补齐新增字段与索引。
+
+    PostgreSQL 环境禁止自动建表：只校验 Alembic 迁移版本，未迁移或版本落后直接报错。
     create_all 只会新建缺失的表，不会给已有表加列或索引；升级安装时旧库里
     users 表没有 phone 字段、sales_orders 除单号外没有任何索引，列表页和
     报表会退化成全表扫描，所以这里显式补齐。
     """
     target = target_engine or engine
+    if target.dialect.name == "postgresql":
+        verify_postgres_schema(target)
+        return
     Base.metadata.create_all(bind=target)
     with target.begin() as conn:
         _migrate_stock_balance_batches(conn)

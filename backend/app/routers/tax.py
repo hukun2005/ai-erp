@@ -3,14 +3,23 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import require_perm
 from ..models import Invoice, User
+from ..services.period import period_bounds
 
 router = APIRouter(prefix="/api/tax", tags=["税务报表"])
+
+
+def _apply_period(stmt, period: str):
+    bounds = period_bounds(period)
+    if bounds is None:
+        return stmt.where(false())
+    start, end = bounds
+    return stmt.where(Invoice.issue_date >= start, Invoice.issue_date < end)
 
 
 @router.get("/report", summary="进项销项税额汇总", dependencies=[Depends(require_perm("finance:view"))])
@@ -28,7 +37,7 @@ def tax_report(
         .where(Invoice.status != "voided")
     )
     if period:
-        stmt = stmt.where(func.strftime("%Y-%m", Invoice.issue_date) == period)
+        stmt = _apply_period(stmt, period)
     rows = db.execute(stmt.group_by(Invoice.direction)).all()
 
     by_dir = {d: {"tax": round(float(t), 2), "total": round(float(s), 2), "count": int(c)} for d, t, s, c in rows}
@@ -42,7 +51,7 @@ def tax_report(
         Invoice.certified.is_(True),
     )
     if period:
-        certified_stmt = certified_stmt.where(func.strftime("%Y-%m", Invoice.issue_date) == period)
+        certified_stmt = _apply_period(certified_stmt, period)
     certified_tax = round(float(db.scalar(certified_stmt) or 0.0), 2)
 
     sales_tax = sales["tax"]
@@ -72,7 +81,7 @@ def tax_detail(
     if direction:
         stmt = stmt.where(Invoice.direction == direction)
     if period:
-        stmt = stmt.where(func.strftime("%Y-%m", Invoice.issue_date) == period)
+        stmt = _apply_period(stmt, period)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by(Invoice.issue_date.desc(), Invoice.id.desc())

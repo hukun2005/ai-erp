@@ -21,7 +21,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .database import SessionLocal
+from .database import AuditSessionLocal as SessionLocal
 from .models import AuditLog, User
 from .security import decode_token
 
@@ -145,8 +145,12 @@ def record(
         # 审计表在 SQLite 上有禁止 UPDATE 的触发器，必须一次 INSERT 就带齐
         # prev_hash/hash；先 INSERT 再回写 hash 会被追加保护触发器拒绝。
         # BEGIN IMMEDIATE 在读取上一条 hash 前串行化并发写者，保持哈希链连续。
-        if db.get_bind().dialect.name == "sqlite":
+        dialect = db.get_bind().dialect.name
+        if dialect == "sqlite":
             db.execute(text("BEGIN IMMEDIATE"))
+        elif dialect == "postgresql":
+            # PostgreSQL 用事务级 advisory lock 串行化哈希链写入，提交/回滚自动释放
+            db.execute(text("SELECT pg_advisory_xact_lock(88442211)"))
         prev_hash = (
             db.scalar(
                 select(AuditLog.hash).order_by(AuditLog.id.desc()).limit(1)

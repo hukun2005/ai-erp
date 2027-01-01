@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
+from ..db_tx import advisory_xact_lock
 from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrderItem, SalesOrderItem, StockBalance, User
 from ..services import field_guard
@@ -145,6 +146,8 @@ def quick_create_product(payload: ProductQuickCreate, db: Session = Depends(get_
     会由别名表直接命中，不会重复建档。
     """
     head = f"P{datetime.now().strftime('%Y%m%d')}"
+    # 并发生成同一日期前缀 SKU 时串行化，避免撞 products.sku 唯一约束
+    advisory_xact_lock(db, f"docno:products:sku:{head}")
     existing = db.scalars(select(Product.sku).where(Product.sku.like(f"{head}%"))).all()
     sequence = 0
     for sku in existing:

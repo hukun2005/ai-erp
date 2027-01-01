@@ -7,6 +7,7 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .db_tx import advisory_xact_lock
 from .models import PurchaseOrder, SalesOrder
 
 
@@ -33,6 +34,9 @@ def gen_order_no(db: Session, model, prefix: str, field: str = "order_no") -> st
     """
     head = f"{prefix}{datetime.now().strftime('%Y%m%d')}"
     column = getattr(model, field)
+    # PostgreSQL 并发生成同前缀单号时，用事务级咨询锁串行化「读最大值→写入」，
+    # 避免两个事务算出同一个单号撞唯一约束；SQLite 单写者无需加锁。
+    advisory_xact_lock(db, f"docno:{model.__tablename__}:{field}:{head}")
     values = db.scalars(select(column).where(column.like(f"{head}%"))).all()
     max_seq = 0
     for value in values:

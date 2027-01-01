@@ -532,10 +532,8 @@ def ensure_task_routes(db: Session, user: Optional[User] = None) -> List[AiTaskR
     return list(db.scalars(select(AiTaskRoute).order_by(AiTaskRoute.id)).all())
 
 
-def get_task_route(db: Session, task_key: str) -> AiTaskRoute:
-    route = db.scalar(select(AiTaskRoute).where(AiTaskRoute.task_key == task_key))
-    if route is not None:
-        return route
+def _default_task_route(task_key: str) -> AiTaskRoute:
+    """按 catalog 构造默认任务路由对象（未加入会话）。"""
     meta = catalog.task_meta(task_key) or {
         "label": task_key,
         "description": "",
@@ -544,15 +542,33 @@ def get_task_route(db: Session, task_key: str) -> AiTaskRoute:
         "allow_fallback": True,
         "timeout": 45.0,
     }
-    route = AiTaskRoute(
+    return AiTaskRoute(
         task_key=task_key,
         label=meta["label"],
         description=meta.get("description", ""),
         required_capability=meta["capability"],
         allow_tools=bool(meta.get("allow_tools")),
         allow_fallback=bool(meta.get("allow_fallback", True)),
+        enabled=True,
         timeout_seconds=float(meta.get("timeout", 45.0)),
     )
+
+
+def peek_task_route(db: Session, task_key: str) -> AiTaskRoute:
+    """只读获取任务路由；缺失时返回默认路由对象但不写库。
+
+    可用性探测（尤其文档解析线程里的 detached_available）只需读路由配置，
+    不应在持有写事务时另开连接补写路由，否则 SQLite 下会自锁等待写锁直到超时。
+    """
+    route = db.scalar(select(AiTaskRoute).where(AiTaskRoute.task_key == task_key))
+    return route if route is not None else _default_task_route(task_key)
+
+
+def get_task_route(db: Session, task_key: str) -> AiTaskRoute:
+    route = db.scalar(select(AiTaskRoute).where(AiTaskRoute.task_key == task_key))
+    if route is not None:
+        return route
+    route = _default_task_route(task_key)
     db.add(route)
     db.commit()
     db.refresh(route)

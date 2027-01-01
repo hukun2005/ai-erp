@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
+from ..db_tx import retry_tx_endpoint
 from ..deps import require_perm
 from ..models import Customer, OutboundOrder, SalesOrder, User
 from ..schemas import OutboundAction, OutboundCreate, OutboundUpdate
@@ -109,6 +110,7 @@ def list_outbounds(
 
 
 @router.post("", summary="按销售订单生成出库单", dependencies=[Depends(require_perm("outbound:manage"))])
+@retry_tx_endpoint
 def create_outbound(
     payload: OutboundCreate,
     request: Request,
@@ -197,6 +199,7 @@ def update_outbound(
 
 
 @router.post("/{outbound_id}/status", summary="出库单状态变更（发货/签收/取消）")
+@retry_tx_endpoint
 def change_status(
     outbound_id: int,
     payload: OutboundAction,

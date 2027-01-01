@@ -14,6 +14,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..db_tx import advisory_xact_lock
 from ..models import (
     Account,
     AccountPeriod,
@@ -348,6 +349,9 @@ def generate_vouchers(db: Session, period: str, created_by: str = "系统") -> d
     """
     accts = _account_map(db)
     ensure_period_open(db, period)
+    # 并发过账同一期间时串行化「删除旧自动凭证→重算→写入」，
+    # 防止两个事务同时生成相同 voucher_no 或互相删除对方刚写入的凭证。
+    advisory_xact_lock(db, f"docno:vouchers:{period}")
 
     # 回滚该期间已有的自动凭证
     old_vouchers = (
@@ -607,8 +611,20 @@ def cash_flow_statement(db: Session, period: str = "") -> dict:
     outflow_q = db.query(func.coalesce(func.sum(SupplierPayment.amount), 0)).filter(SupplierPayment.status == "posted")
 
     if period:
-        inflow_q = inflow_q.filter(func.strftime("%Y-%m", Payment.pay_date) == period)
-        outflow_q = outflow_q.filter(func.strftime("%Y-%m", SupplierPayment.pay_date) == period)
+        from .period import period_bounds
+
+        bounds = period_bounds(period)
+        if bounds is None:
+            from sqlalchemy import false
+
+            inflow_q = inflow_q.filter(false())
+            outflow_q = outflow_q.filter(false())
+        else:
+            start, end = bounds
+            inflow_q = inflow_q.filter(Payment.pay_date >= start, Payment.pay_date < end)
+            outflow_q = outflow_q.filter(
+                SupplierPayment.pay_date >= start, SupplierPayment.pay_date < end
+            )
 
     operating_inflow = round(float(db.scalar(inflow_q) or 0.0), 2)
     operating_outflow = round(float(db.scalar(outflow_q) or 0.0), 2)

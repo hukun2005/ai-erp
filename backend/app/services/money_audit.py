@@ -37,7 +37,8 @@ def column_stats(db: Session, table: str, column: str) -> Dict:
     drift_rows = _rows(
         db,
         f"SELECT COUNT(*) FROM {table} "
-        f"WHERE {column} IS NOT NULL AND ABS({column} - ROUND({column}, 2)) > :eps",
+        # PostgreSQL 的 round(double precision, int) 未定义，需先转 numeric 再舍入；SQLite 同样支持
+        f"WHERE {column} IS NOT NULL AND ABS({column} - ROUND(CAST({column} AS numeric), 2)) > :eps",
         {"eps": EPSILON},
     )[0][0]
     return {
@@ -83,7 +84,8 @@ def normalize(db: Session, dry_run: bool = True) -> Dict:
             affected = _rows(
                 db,
                 f"SELECT COUNT(*) FROM {table} "
-                f"WHERE {column} IS NOT NULL AND ABS({column} - ROUND({column}, 2)) > :eps",
+                # PostgreSQL 的 round(double precision, int) 未定义，需先转 numeric 再舍入；SQLite 同样支持
+        f"WHERE {column} IS NOT NULL AND ABS({column} - ROUND(CAST({column} AS numeric), 2)) > :eps",
                 {"eps": EPSILON},
             )[0][0]
         except Exception as exc:  # pragma: no cover
@@ -92,7 +94,10 @@ def normalize(db: Session, dry_run: bool = True) -> Dict:
         if not affected:
             continue
         if not dry_run:
-            db.execute(text(f"UPDATE {table} SET {column} = ROUND({column}, 2) WHERE {column} IS NOT NULL"))
+            db.execute(text(
+                f"UPDATE {table} SET {column} = ROUND(CAST({column} AS numeric), 2) "
+                f"WHERE {column} IS NOT NULL"
+            ))
         changes.append({"table": table, "column": column, "rows": int(affected)})
     if not dry_run:
         db.commit()

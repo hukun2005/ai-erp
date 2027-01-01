@@ -12,6 +12,7 @@ from .. import list_filters
 from ..audit import record
 from ..config import settings
 from ..database import get_db
+from ..db_tx import retry_tx_endpoint
 from ..deps import require_perm
 from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
 from ..permissions import user_has_permission
@@ -241,6 +242,7 @@ def print_delivery_docx(
 
 
 @router.post("", summary="创建销售订单（草稿）", dependencies=[Depends(require_perm("sales:manage"))])
+@retry_tx_endpoint
 def create_order(
     payload: SalesOrderCreate,
     request: Request,
@@ -295,6 +297,7 @@ def _confirm_stock(db: Session, order: SalesOrder, user: User) -> List[str]:
 
 
 @router.post("/{order_id}/status", summary="变更订单状态（提交/审批/驳回/完成/取消）")
+@retry_tx_endpoint
 def change_status(
     order_id: int,
     payload: StatusUpdate,

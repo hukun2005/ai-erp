@@ -754,6 +754,10 @@ def test_atomic_claim_prevents_concurrent_double_processing(api):
     def _process(_index: int):
         db = api.session()
         try:
+            if db.get_bind().dialect.name == "sqlite":
+                # SQLite 先读后写会触发读锁升级死锁（立即 SQLITE_BUSY），
+                # 用 BEGIN IMMEDIATE 让并发抢占按写锁顺序串行，模拟生产 PG 行锁语义
+                db.execute(text("BEGIN IMMEDIATE"))
             task = db.get(DocumentImportTask, task_id)
             try:
                 import_tasks.process_uploaded_task(db, task)

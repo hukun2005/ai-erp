@@ -153,7 +153,8 @@ def record_fallback(
 # ---------------- 可用性 ----------------
 def availability(db: Session, task_key: str) -> Tuple[bool, str]:
     """AI 是否可用（供旧链路决定走 Router 还是本地规则/旧配置）。"""
-    route = service.get_task_route(db, task_key)
+    # 可用性探测只读路由，缺失时使用默认配置，不在此处写库（避免与调用方写事务互相等待）
+    route = service.peek_task_route(db, task_key)
     if not route.enabled:
         return False, "该 AI 任务已被停用"
     models = service.enabled_models(db)

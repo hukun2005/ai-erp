@@ -18,11 +18,22 @@ CHANGE_TYPE_NAMES = {"in": "入库", "out": "出库", "check": "盘点"}
 def lock_product_rows(db: Session, product_ids) -> None:
     """按商品 ID 固定顺序取得库存写锁，防止同商品余额的并发读改写丢更新。
 
-    SQLite 没有 SELECT FOR UPDATE；用不改变业务字段的 UPDATE 取得数据库写锁。
-    PostgreSQL/MySQL 上该 UPDATE 同样取得对应商品行锁。固定顺序避免多商品单据
-    以相反顺序加锁造成死锁。锁随调用方事务提交或回滚释放。
+    PostgreSQL 使用 SELECT ... FOR UPDATE 取得真实行级排他锁，按 id 升序加锁；
+    SQLite 没有 SELECT FOR UPDATE，用不改变业务字段的 UPDATE 取得数据库写锁。
+    锁随调用方事务提交或回滚释放。
     """
-    for product_id in sorted({int(value) for value in product_ids}):
+    ids = sorted({int(value) for value in product_ids})
+    if not ids:
+        return
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            select(Product.id)
+            .where(Product.id.in_(ids))
+            .order_by(Product.id)
+            .with_for_update()
+        ).all()
+        return
+    for product_id in ids:
         db.execute(
             text("UPDATE products SET stock_qty = stock_qty WHERE id = :product_id"),
             {"product_id": product_id},

@@ -1,0 +1,33 @@
+# AI-ERP 正式生产数据库：PostgreSQL 16
+# 使用前请设置强密码：POSTGRES_PASSWORD=... docker compose -f docker-compose.postgres.yml up -d
+# 首次部署后执行迁移：cd backend && DATABASE_URL=... alembic upgrade head
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-erp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_erp}
+      POSTGRES_USER: ${POSTGRES_USER:-erp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在环境变量中设置 POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ai_erp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-erp} -d ${POSTGRES_DB:-ai_erp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+
+volumes:
+  ai_erp_pgdata:

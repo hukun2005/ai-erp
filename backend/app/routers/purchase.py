@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .. import list_filters
 from ..audit import record
 from ..database import get_db
+from ..db_tx import retry_tx_endpoint
 from ..deps import get_current_user, require_perm
 from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier, User
 from ..permissions import user_has_permission
@@ -213,6 +214,7 @@ def print_order_docx(
 
 
 @router.post("", summary="创建采购订单（草稿）", dependencies=[Depends(require_perm("purchase:manage"))])
+@retry_tx_endpoint
 def create_order(
     payload: PurchaseOrderCreate,
     request: Request,
@@ -379,6 +381,7 @@ def update_order(
 
 
 @router.post("/{order_id}/status", summary="变更采购单状态")
+@retry_tx_endpoint
 def change_status(
     order_id: int,
     payload: StatusUpdate,

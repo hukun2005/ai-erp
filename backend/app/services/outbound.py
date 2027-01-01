@@ -26,7 +26,8 @@ from ..models import (
     SalesOrderItem,
 )
 from . import document_link, finance_calc, quality as quality_service, reservation, settings_service
-from .stock import apply_stock_change, compute_cogs, deduct_stock, resolve_target
+from .stock import apply_stock_change, compute_cogs, deduct_stock, lock_product_rows, resolve_target
+from ..utils import gen_order_no
 
 STATUS_TEXT = {
     "draft": "待发货",
@@ -207,16 +208,8 @@ def create_outbound(
 
 
 def _gen_outbound_no(db: Session) -> str:
-    head = f"OB{datetime.now().strftime('%Y%m%d')}"
-    values = db.scalars(
-        select(OutboundOrder.outbound_no).where(OutboundOrder.outbound_no.like(f"{head}%"))
-    ).all()
-    max_seq = 0
-    for value in values:
-        suffix = str(value or "")[len(head):]
-        if suffix.isdigit():
-            max_seq = max(max_seq, int(suffix))
-    return f"{head}{max_seq + 1:04d}"
+    """生成形如 OB202611010001 的出库单号（复用统一单号生成器，含 PostgreSQL 并发锁）。"""
+    return gen_order_no(db, OutboundOrder, "OB", field="outbound_no")
 
 
 def _oqc_block_reason(db: Session, outbound: OutboundOrder, mode: str) -> Optional[str]:
@@ -295,7 +288,18 @@ def ship(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
         raise HTTPException(status_code=400, detail="出库单状态已被其他请求变更，请刷新后重试")
 
     ids = [item.product_id for item in outbound.items]
-    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(ids))).all()}
+    # 多商品出库按商品 id 升序一次性取得行锁，再读取最新库存做校验；
+    # 与其它出库/入库事务保持相同加锁顺序，避免交叉加锁死锁和读到过期库存。
+    lock_product_rows(db, ids)
+    products = {
+        p.id: p
+        for p in db.scalars(
+            select(Product)
+            .where(Product.id.in_(ids))
+            .order_by(Product.id)
+            .execution_options(populate_existing=True)
+        ).all()
+    }
     shortages = []
     for item in outbound.items:
         product = products.get(item.product_id)
@@ -359,6 +363,8 @@ def cancel(db: Session, outbound: OutboundOrder, user) -> OutboundOrder:
     if not claim_status(db, outbound, ("draft", "shipped", "signed"), "cancelled"):
         raise HTTPException(status_code=400, detail="出库单状态已被其他请求变更，请刷新后重试")
     if was_shipped:
+        # 回库涉及多个商品时先按 id 升序统一加锁，避免与并发发货/回库交叉加锁死锁
+        lock_product_rows(db, [item.product_id for item in outbound.items])
         for item in outbound.items:
             product = db.get(Product, item.product_id)
             if product is None:

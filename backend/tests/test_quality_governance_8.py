@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.models import (
     AccountPeriod,
@@ -180,7 +180,11 @@ def test_finance_consistency_detects_voucher_imbalance_and_missing_cost(api):
     from app.services import consistency
 
     db = api.session()
+    bypass_fk = db.get_bind().dialect.name == "postgresql"
     try:
+        if bypass_fk:
+            # 构造历史孤儿出库单用于验证一致性检测（PostgreSQL 外键约束默认拒绝写入）
+            db.execute(text("SET session_replication_role = replica"))
         db.add(
             Voucher(
                 voucher_no="记-GOV-0001",
@@ -225,7 +229,13 @@ def test_finance_consistency_detects_voucher_imbalance_and_missing_cost(api):
         imbalance = next(i for i in result["issues"] if i["issue_type"] == "voucher_imbalance")
         assert imbalance["risk_amount"] == 10.0
         assert imbalance["doc_no"] == "记-GOV-0001"
+    except Exception:
+        db.rollback()
+        raise
     finally:
+        if bypass_fk:
+            db.execute(text("SET session_replication_role = origin"))
+            db.commit()
         db.close()
 
 
