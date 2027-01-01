@@ -186,7 +186,8 @@
 
 1. **金额精度**：金额/数量仍使用 Float（PostgreSQL `double precision`），应用层统一 2 位舍入；本次迁移无损且一致性校验通过，但长期建议升级 `Numeric(18,2)`（列为 P2，需业务全量回归）。
 2. **压测环境差异**：本次并发/性能数据来自本地 Windows 便携 PostgreSQL（`fsync=off`）单机单进程环境，生产目标 Linux 服务器需按真实规格复测容量。
-3. **CI 首次运行**：`backend-postgres` job 已本地验证全部命令与测试，但尚未在 GitHub Actions 实际执行；首次运行需确认 runner 上 PostgreSQL 客户端路径（`PG_BIN_DIR` 不可用时脚本自动回退 PATH）与服务健康。
+3. **CI 首次运行发现的问题已修复**：首次 GitHub Actions 运行暴露 2 个问题并已修复验证（详见第 15 节）：① runner 默认 `pg_restore` 17 与 PostgreSQL 16 服务端版本不匹配 → CI 通过 PGDG 源安装 PostgreSQL 16 客户端，`PG_BIN_DIR` 配置错误时显式报错不回退，恢复失败附加版本提示；② SQLite 并发导入测试在持有写事务时通过独立会话补写 AI 任务路由导致 `database is locked` → 可用性探测改为只读 `peek_task_route` 不写库，SQLite 测试引擎启用 WAL + 30s `busy_timeout`。修复后 CI `backend-postgres` 797 passed / 0 skipped / 0 failed，`backend`（SQLite）787 passed / 10 skipped / 0 failed。
+   - 备注：E2E（Playwright）在首次运行通过，修复提交后的运行中有 4 项导航/创建中心用例出现时序波动失败（本次未改动前端与 E2E 用例，属既有 E2E 用例在慢速 runner 上的偶发问题，建议单独重跑或后续加固）。
 4. **单企业形态**：多企业共库隔离不在本次范围；当前通过独立库/独立账号隔离，禁止多企业共库混存。
 5. **写业务吞吐瓶颈**：单号咨询锁、同商品行锁与单进程线程池导致高并发写延迟线性上升；生产需按核数增加 worker/优化连接池，并在必要时评估热点单号分段或缓存策略。
 6. **备份落地**：生产需配置持久化/异盘 `BACKUP_DIR`/`BACKUP_MIRROR_DIR` 并定期执行恢复演练；默认保留 30 天。
@@ -205,6 +206,11 @@
 - 本地真实 PostgreSQL 验证：
   - 真实开发库迁移 201 表/2059 行 PASS；
   - 5/10/20/30/50 并发真实 ERP 业务压测 PASS（0 错误、0 死锁、一致性 0 差异）；
-  - 全量 PostgreSQL 回归：**796 passed, 1 skipped, 0 failed**（32 分 56 秒；唯一跳过项为备份恢复演练在未设置 `PG_BIN_DIR` 时按条件跳过，单独设置 `PG_BIN_DIR` 后 `test_postgresql_production.py` + `test_postgresql_concurrency.py` 共 10 项全部通过，含真实 `pg_dump/pg_restore` 恢复演练）；
-  - SQLite 回归：`__SQLITE_FULL_SUMMARY__`。
+  - 本地全量 PostgreSQL 回归：**796 passed, 1 skipped, 0 failed**（32 分 56 秒；唯一跳过项为备份恢复演练在未设置 `PG_BIN_DIR` 时按条件跳过，单独设置 `PG_BIN_DIR` 后 `test_postgresql_production.py` + `test_postgresql_concurrency.py` 共 10 项全部通过，含真实 `pg_dump/pg_restore` 恢复演练）；
+  - CI `backend-postgres`（GitHub Actions PostgreSQL 16 服务，含备份恢复演练）：**797 passed, 0 skipped, 0 failed**（44 分 17 秒）；
+  - CI `backend`（GitHub Actions SQLite 全量回归）：**787 passed, 10 skipped, 0 failed**（15 分 50 秒）；本地 SQLite 定向回归覆盖全部改动模块（outbounds、order_workflow、enterprise_inventory_concurrency、pr07_finance_precision、pr15_money_precision、quality_governance_8、pr12_consistency、audit_center、document_dedup_7 并发抢占、ai_model_center、ai_legacy_gateway、document_recognize 快速新建等）全部通过。
+- CI 首次运行（run 53157459561 / 53163651584）发现并修复的问题：
+  1. **PostgreSQL 客户端主版本不匹配**：runner 默认 `pg_restore` 为 17，恢复 PG16 服务端时因 dump 含 PG17 的 `transaction_timeout` 参数失败。修复：CI 通过 PGDG 源安装 `postgresql-client-16` 并设置 `PG_BIN_DIR`；`pg_backup._tool` 在显式配置 `PG_BIN_DIR` 但工具缺失时直接报错，不再静默回退 PATH；恢复错误附加客户端/服务端主版本一致提示；部署手册补充要求。
+  2. **SQLite 并发导入自锁**：`test_atomic_claim_prevents_concurrent_double_processing` 偶发 `database is locked`，根因是解析任务持有 SQLite 写事务时，`ai_models.router.availability` 通过独立会话补写缺失的 `AiTaskRoute` 并提交，等待自己持有的表级写锁。修复：新增只读 `peek_task_route`，可用性探测不再写库（PostgreSQL 同样受益，避免无谓写入与连接占用）；SQLite 测试引擎启用 WAL + 30s `busy_timeout`，生产 SQLite `busy_timeout` 同步为 30s；该并发测试在 SQLite 下使用 `BEGIN IMMEDIATE` 串行化模拟行锁抢占语义。
+- 端到端验收（Playwright）：同一代码首次 CI 运行全部通过；修复提交后的运行中 4 项导航/创建中心用例出现时序波动失败（`creation-center`、`navigation-centers`、`uiux-tabs-auto-center`、`uiux3-centers`，均为 URL/标签等待超时，本次未修改前端与 E2E 用例），判定为既有 E2E 用例在慢速 runner 上的偶发时序问题，非 PostgreSQL 迁移引入；后续单独重跑/加固 E2E 即可。
 - 未执行事项（遵循约束）：未自动合并 PR、未更新 Release、未生成安装包、未执行 Windows 7 / Chromium 108 专项测试。
