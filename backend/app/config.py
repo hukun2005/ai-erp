@@ -30,17 +30,29 @@ class Settings:
 
     APP_NAME: str = "AI-ERP 智能管理系统"
     VERSION: str = "0.8.8"
+    # 运行环境：development/test=开发测试（默认，允许 SQLite）；production=正式生产（强制 PostgreSQL）
+    APP_ENV: str = (os.getenv("APP_ENV", "development") or "development").strip().lower()
+    IS_PRODUCTION: bool = APP_ENV in ("production", "prod")
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-key-please-change-in-production")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "720"))
-    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{DATA_DIR / 'erp.db'}")
+    DATABASE_URL: str = (os.getenv("DATABASE_URL", "") or "").strip() or f"sqlite:///{DATA_DIR / 'erp.db'}"
     # 连接池：100 并发读目标下，默认 5+10 会直接排队超时。
     # SQLite 文件库按 100 并发配置；PostgreSQL 等共享数据库保守一些，按部署连接上限调整。
+    # PostgreSQL 默认 10 + 20 = 最多 30 个连接，禁止无限放大连接数。
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "10"))
     DB_MAX_OVERFLOW: int = int(
         os.getenv("DB_MAX_OVERFLOW", "90" if DATABASE_URL.startswith("sqlite") else "20")
     )
     DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "30"))
+    # PostgreSQL 连接健康检查与回收：避免网络抖动/数据库重启后拿到失效连接
+    DB_POOL_RECYCLE: int = int(os.getenv("DB_POOL_RECYCLE", "1800"))
+    DB_POOL_PRE_PING: bool = os.getenv("DB_POOL_PRE_PING", "1") not in ("0", "false", "False", "")
+    DB_CONNECT_TIMEOUT: int = int(os.getenv("DB_CONNECT_TIMEOUT", "10"))
+    # PostgreSQL 客户端工具目录（pg_dump/pg_restore/psql），留空时从 PATH 查找
+    PG_BIN_DIR: str = os.getenv("PG_BIN_DIR", "")
+    PG_BACKUP_KEEP_DAYS: int = int(os.getenv("PG_BACKUP_KEEP_DAYS", "30"))
+    BACKUP_DIR: Path = Path(os.getenv("BACKUP_DIR", str(DATA_DIR / "backups")))
 
     # 大模型配置：留空时系统自动降级为内置规则引擎
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")
@@ -254,3 +266,44 @@ for _name, (_value, _low, _high) in _LLM_LIMITS.items():
     if not _low <= _value <= _high:
         raise ValueError(f"{_name} 必须在 {_low}~{_high} 之间，当前为 {_value}")
 del _name, _value, _low, _high
+
+
+def is_postgres_url(url: str | None = None) -> bool:
+    value = (url if url is not None else settings.DATABASE_URL) or ""
+    return value.startswith("postgresql://") or value.startswith("postgresql+")
+
+
+def is_sqlite_url(url: str | None = None) -> bool:
+    value = (url if url is not None else settings.DATABASE_URL) or ""
+    return value.startswith("sqlite")
+
+
+def validate_database_config() -> None:
+    """生产环境强制 PostgreSQL：配置缺失或为 SQLite 时立即失败，禁止静默回退。
+
+    开发/测试/本地演示（APP_ENV 未设为 production）仍可使用 SQLite；
+    正式企业环境必须设置 APP_ENV=production 与 postgresql:// 的 DATABASE_URL。
+    """
+    url = (settings.DATABASE_URL or "").strip()
+    if settings.IS_PRODUCTION:
+        if not url or is_sqlite_url(url):
+            raise RuntimeError(
+                "生产环境（APP_ENV=production）必须显式配置 PostgreSQL 的 DATABASE_URL，"
+                "例如 postgresql+psycopg2://erp:password@db-host:5432/ai_erp；"
+                "系统禁止在生产环境静默回退 SQLite。"
+            )
+        if not is_postgres_url(url):
+            scheme = url.split("://", 1)[0] if "://" in url else url
+            raise RuntimeError(
+                f"生产环境 DATABASE_URL 必须是 PostgreSQL 连接串，当前不受支持：{scheme}://..."
+            )
+        try:
+            import psycopg2  # noqa: F401
+        except ImportError as exc:  # pragma: no cover - 依赖缺失时给出明确修复方式
+            raise RuntimeError(
+                "生产环境使用 PostgreSQL 需要安装驱动：pip install psycopg2-binary"
+            ) from exc
+    if is_postgres_url(url):
+        if "psycopg2" not in url and "psycopg" not in url and "+" not in url.split("://", 1)[0]:
+            # 裸 postgresql:// 由 SQLAlchemy 默认选择 psycopg2 驱动，保持兼容
+            pass

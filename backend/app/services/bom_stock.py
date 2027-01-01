@@ -125,7 +125,8 @@ def warehouse_distribution(
         )
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
         .where(StockBalance.product_id.in_(ids))
-        .group_by(StockBalance.product_id, StockBalance.warehouse_id, Warehouse.name)
+        # PostgreSQL 严格模式要求 ORDER BY 中的 Warehouse.id 出现在 GROUP BY 中
+        .group_by(StockBalance.product_id, StockBalance.warehouse_id, Warehouse.id, Warehouse.name)
         .order_by(StockBalance.product_id, Warehouse.id)
     )
     if warehouse_ids is not None:

@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -491,6 +491,9 @@ class OutboundOrder(Base):
     库存扣减发生在「出库确认」（status=shipped）；签收（signed）只做交付凭证，
     不重复动库存；取消已确认的出库单会把货退回默认库位并写流水。
     """
+
+    # 工作空间草稿乐观锁版本列（与入库单/销售单/采购单/盘点单一致）
+    row_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     __tablename__ = "outbound_orders"
 
@@ -4090,7 +4093,7 @@ class BusinessFieldDefinition(Base):
     align: Mapped[str] = mapped_column(String(10), default="left")
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    registry_version: Mapped[int] = mapped_column(Integer, default=1)
+    registry_version: Mapped[int] = mapped_column(BigInteger, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -4180,7 +4183,8 @@ class BusinessFieldRegistryVersion(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String(40), default="default", index=True)
-    version: Mapped[int] = mapped_column(Integer, default=1)
+    # 字段权限变更使用毫秒时间戳作为版本号（约 1.8e12），超出 PostgreSQL INTEGER 上限，使用 BIGINT
+    version: Mapped[int] = mapped_column(BigInteger, default=1)
     action: Mapped[str] = mapped_column(String(30), default="")
     detail: Mapped[str] = mapped_column(Text, default="")
     operator: Mapped[str] = mapped_column(String(50), default="")

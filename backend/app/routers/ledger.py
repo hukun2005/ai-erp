@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..db_tx import advisory_xact_lock, retry_tx_endpoint
 from ..deps import get_current_user, require_perm
 from ..models import Account, User, Voucher, VoucherLine
 from ..services import gl, period as period_service
@@ -102,6 +103,7 @@ def list_vouchers(period: str = Query(""), db: Session = Depends(get_db)):
 
 
 @router.post("/vouchers", summary="手工新增凭证", dependencies=[Depends(require_perm("ledger:manage"))])
+@retry_tx_endpoint
 def create_voucher(body: VoucherCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if not body.lines:
         raise HTTPException(status_code=400, detail="凭证至少需要一条分录")
@@ -113,9 +115,17 @@ def create_voucher(body: VoucherCreate, db: Session = Depends(get_db), user: Use
 
     period = body.voucher_date.strftime("%Y-%m")
     period_service.ensure_open(db, period)
-    count = db.query(Voucher).filter(Voucher.period == period).count()
+    # 并发手工过账时串行化同一期间凭证编号生成（PostgreSQL 咨询锁），
+    # 并取已有最大序号 +1，避免作废/删除后按条数生成撞上唯一约束。
+    advisory_xact_lock(db, f"docno:vouchers:{period}")
+    head = f"记-{period}-"
+    max_seq = 0
+    for value in db.query(Voucher.voucher_no).filter(Voucher.period == period).all():
+        suffix = str(value[0] or "")[len(head):]
+        if suffix.isdigit():
+            max_seq = max(max_seq, int(suffix))
     v = Voucher(
-        voucher_no=f"记-{period}-{count + 1:04d}",
+        voucher_no=f"{head}{max_seq + 1:04d}",
         period=period, voucher_date=body.voucher_date, summary=body.summary,
         total_debit=total_debit, total_credit=total_credit,
         status="posted", source_type="manual", created_by=user.username,
@@ -149,6 +159,7 @@ def void_voucher(voucher_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/vouchers/generate", summary="按期间自动生成凭证", dependencies=[Depends(require_perm("ledger:manage"))])
+@retry_tx_endpoint
 def generate_vouchers(period: str = Query("", description="YYYY-MM，留空为当月"),
                       db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if not period:

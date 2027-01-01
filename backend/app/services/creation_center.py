@@ -743,7 +743,8 @@ def build_matrix_markdown(db: Session) -> str:
         user = User(
             username="matrix_%d" % index,
             hashed_password="x",
-            full_name=scenario["name"],
+            # users.full_name 长度上限 50：PostgreSQL 严格校验长度，矩阵场景名较长需截断
+            full_name=(scenario["name"] or "")[:50],
             role=scenario["role"],
             is_active=True,
         )

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
+from ..db_tx import advisory_xact_lock
 from ..deps import require_perm
 from ..models import Customer, DocumentEvent, Payment, SalesOrder, StatementSnapshot, User
 from ..schemas import PaymentCreate, PaymentMatchRequest, StatementCreate
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/api", tags=["应收与对账"])
 
 def _next_payment_no(db: Session) -> str:
     today = datetime.now().strftime("%Y%m%d")
+    advisory_xact_lock(db, f"docno:payments:payment_no:{today}")
     count = db.scalar(
         select(func.count()).select_from(Payment).where(Payment.payment_no.like(f"RC{today}%"))
     ) or 0

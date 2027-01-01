@@ -141,10 +141,21 @@ def _approval_sla_scan(db) -> None:
 
 
 def _auto_backup(db) -> None:
-    """按配置周期自动备份；距上次备份不足周期则跳过，避免启动即重复备份。"""
-    from .services import backup
+    """按配置周期自动备份；距上次备份不足周期则跳过，避免启动即重复备份。
+
+    PostgreSQL 正式环境使用 pg_dump 自定义格式备份，SQLite 开发环境沿用原 zip 备份。
+    """
+    from .config import is_postgres_url
+    from .services import backup, pg_backup
 
     interval = timedelta(hours=max(settings.BACKUP_AUTO_INTERVAL_HOURS, 1))
+    if is_postgres_url():
+        last = pg_backup.last_pg_backup_at()
+        if last is not None and datetime.now() - last < interval:
+            return
+        pg_backup.create_pg_backup(note="定时自动备份")
+        logger.info("PostgreSQL 数据自动备份完成")
+        return
     last = backup.last_backup_at()
     if last is not None and datetime.now() - last < interval:
         return

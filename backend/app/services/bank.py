@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..db_tx import advisory_xact_lock
 from ..models import (
     BankStatement,
     BankStatementMatch,
@@ -29,6 +30,7 @@ from . import payables, receivables, reconciliation
 
 def _next_rc_no(db: Session) -> str:
     today = datetime.now().strftime("%Y%m%d")
+    advisory_xact_lock(db, f"docno:payments:payment_no:{today}")
     count = db.scalar(
         select(func.count()).select_from(Payment).where(Payment.payment_no.like(f"RC{today}%"))
     ) or 0
@@ -37,6 +39,7 @@ def _next_rc_no(db: Session) -> str:
 
 def _next_py_no(db: Session) -> str:
     today = datetime.now().strftime("%Y%m%d")
+    advisory_xact_lock(db, f"docno:supplier_payments:payment_no:{today}")
     count = db.scalar(
         select(func.count()).select_from(SupplierPayment).where(SupplierPayment.payment_no.like(f"PY{today}%"))
     ) or 0

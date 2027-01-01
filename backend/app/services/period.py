@@ -20,6 +20,27 @@ def _now_period() -> str:
     return datetime.now().strftime("%Y-%m")
 
 
+def period_bounds(period: str):
+    """把 YYYY-MM 期间转为 [起始, 下一期间起始) 时间边界，SQLite/PostgreSQL 通用。
+
+    原先使用 SQLite 专有的 strftime('%Y-%m', col) 过滤期间，PostgreSQL 不支持该函数；
+    改为按日期范围过滤，两种数据库都能命中索引。非法期间返回 None（调用方按空结果处理）。
+    """
+    text = (period or "").strip()
+    if len(text) != 7 or text[4] != "-":
+        return None
+    try:
+        year = int(text[:4])
+        month = int(text[5:7])
+    except ValueError:
+        return None
+    if not 1 <= month <= 12:
+        return None
+    start = datetime(year, month, 1)
+    end = datetime(year + 1, 1, 1) if month == 12 else datetime(year, month + 1, 1)
+    return start, end
+
+
 def list_periods(db: Session) -> List[dict]:
     """返回所有有凭证的期间 + 当前期间，按期间倒序。"""
     periods = {
