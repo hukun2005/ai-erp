@@ -76,7 +76,7 @@ def test_audit_logs_are_append_only(api):
     try:
         conn = db.get_bind()
         with conn.begin() as connection:
-            _ensure_audit_triggers(connection, {"audit_logs"}, "sqlite")
+            _ensure_audit_triggers(connection, {"audit_logs"}, conn.dialect.name)
         with pytest.raises(Exception):
             db.execute(text("UPDATE audit_logs SET action = 'hacked'"))
             db.commit()
@@ -94,7 +94,7 @@ def test_audit_record_succeeds_after_append_only_triggers_are_enabled(api):
     db = api.session()
     try:
         with db.get_bind().begin() as connection:
-            _ensure_audit_triggers(connection, {"audit_logs"}, "sqlite")
+            _ensure_audit_triggers(connection, {"audit_logs"}, connection.dialect.name)
     finally:
         db.close()
 

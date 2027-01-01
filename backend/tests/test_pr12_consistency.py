@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import text
+
 from app.models import (
     ConsistencyIssue,
     Payment,
@@ -104,7 +106,11 @@ def test_quality_frozen_more_than_hold_is_reported(api):
 def test_allocation_to_missing_order_is_reported(api):
     """核销明细指向不存在的销售订单 → 财务钩稽异常。"""
     db = api.session()
+    bypass_fk = db.get_bind().dialect.name == "postgresql"
     try:
+        if bypass_fk:
+            # 模拟 SQLite 历史库遗留的孤儿核销数据（PostgreSQL 外键约束默认拒绝写入）
+            db.execute(text("SET session_replication_role = replica"))
         payment = Payment(
             payment_no="PAY-PR12-001",
             customer_id=api.customer_id,
@@ -122,7 +128,13 @@ def test_allocation_to_missing_order_is_reported(api):
             )
         )
         db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
+        if bypass_fk:
+            db.execute(text("SET session_replication_role = origin"))
+            db.commit()
         db.close()
 
     result, issues = _run(api, "linkage")

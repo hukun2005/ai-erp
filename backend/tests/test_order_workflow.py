@@ -18,6 +18,7 @@ from app.models import (
     OutboundOrder,
     ProductionOrder,
     PurchaseOrder,
+    StorageLocation,
     PurchaseOrderItem,
     SalesOrder,
     StockBalance,
@@ -188,7 +189,19 @@ def test_other_warehouse_stock_creates_transfer_suggestion(api):
         second = Warehouse(code="WH2", name="二仓", is_default=False, is_active=True)
         db.add(second)
         db.flush()
-        db.add(StockBalance(product_id=api.product_id, warehouse_id=second.id, location_id=0, quantity=20))
+        second_location = StorageLocation(
+            warehouse_id=second.id, code="B-01", name="B 区", is_active=True
+        )
+        db.add(second_location)
+        db.flush()
+        db.add(
+            StockBalance(
+                product_id=api.product_id,
+                warehouse_id=second.id,
+                location_id=second_location.id,
+                quantity=20,
+            )
+        )
         db.commit()
     finally:
         db.close()
