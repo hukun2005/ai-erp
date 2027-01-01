@@ -394,9 +394,34 @@ def issue(
                 ),
             )
         batch_no = str(entry.get("batch_no") or "")[:60]
+        location_id = entry.get("location_id")
         if not batch_no:
             batch_no = traceability.pick_batch_no(db, issue_product.id, warehouse.id, qty)
-        location_id = entry.get("location_id")
+        if not batch_no:
+            # 半成品/成品完工入库的批次不在原材料批次表，按真实库存余额选择有可用量的批次与库位
+            balance = db.scalar(
+                select(StockBalance)
+                .where(StockBalance.product_id == issue_product.id)
+                .where(StockBalance.warehouse_id == warehouse.id)
+                .where(StockBalance.quantity - StockBalance.frozen_qty >= qty)
+                .order_by(StockBalance.id)
+                .limit(1)
+            )
+            if balance:
+                batch_no = str(balance.batch_no or "")[:60]
+                location_id = location_id or balance.location_id
+        elif not location_id:
+            balance = db.scalar(
+                select(StockBalance)
+                .where(StockBalance.product_id == issue_product.id)
+                .where(StockBalance.warehouse_id == warehouse.id)
+                .where(StockBalance.batch_no == batch_no)
+                .where(StockBalance.quantity - StockBalance.frozen_qty >= qty)
+                .order_by(StockBalance.id)
+                .limit(1)
+            )
+            if balance:
+                location_id = balance.location_id
         result = stock_service.apply_stock_change(
             db,
             issue_product,

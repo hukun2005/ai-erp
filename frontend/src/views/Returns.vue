@@ -324,8 +324,8 @@ onMounted(() => {
             <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'confirm')">确认</el-button>
             <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="warning" :loading="busyId === row.id" @click="changeStatus(row, 'submit')">提交审批</el-button>
             <template v-if="row.status === 'pending'">
-              <el-button link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'approve')">通过</el-button>
-              <el-button link type="danger" :loading="busyId === row.id" @click="changeStatus(row, 'reject')">驳回</el-button>
+              <el-button v-perm="'return:approve'" link type="success" :loading="busyId === row.id" @click="changeStatus(row, 'approve')">通过</el-button>
+              <el-button v-perm="'return:approve'" link type="danger" :loading="busyId === row.id" @click="changeStatus(row, 'reject')">驳回</el-button>
             </template>
             <el-button v-if="row.status !== 'cancelled'" v-perm="'return:manage'" link type="warning" :loading="busyId === row.id" @click="changeStatus(row, 'cancel')">取消</el-button>
             <el-button v-if="row.status === 'draft'" v-perm="'return:manage'" link type="danger" :loading="busyId === row.id" @click="remove(row)">删除</el-button>

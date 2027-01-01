@@ -1518,10 +1518,10 @@ class ProductionOrder(Base):
     warehouse: Mapped["Warehouse"] = relationship()
     line: Mapped[Optional["ProductionLine"]] = relationship()
     materials: Mapped[List['ProductionMaterial']] = relationship(
-        back_populates="production", cascade="all, delete-orphan"
+        back_populates="production", cascade="all, delete-orphan", order_by="ProductionMaterial.id"
     )
     processes: Mapped[List['ProductionProcess']] = relationship(
-        back_populates="production", cascade="all, delete-orphan"
+        back_populates="production", cascade="all, delete-orphan", order_by="ProductionProcess.seq"
     )
     expenses: Mapped[List['ProductionExpense']] = relationship(
         back_populates="production", cascade="all, delete-orphan"

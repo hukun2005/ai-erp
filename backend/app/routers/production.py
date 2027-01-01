@@ -21,6 +21,7 @@ from ..models import (
     ProductionMaterial,
     ProductionOrder,
     ProductionProcess,
+    StockBalance,
     User,
     Warehouse,
 )
@@ -412,17 +413,41 @@ def issue_materials(
                 status_code=400,
                 detail=f"物料 {material.product_id} 类型不支持生产领料",
             )
-        apply_stock_change(
-            db,
-            material.product,
-            "out",
-            qty,
-            warehouse_id=warehouse.id,
-            reason=f"生产订单 {order.order_no} 领料",
-            biz_type="生产领料",
-            ref_no=order.order_no,
-            username=user.username,
-        )
+        # 按真实库存余额选择库位与批次（半成品完工入库带工单批次号，不能再假定默认库位空批次）
+        balances = db.scalars(
+            select(StockBalance)
+            .where(StockBalance.product_id == material.product_id)
+            .where(StockBalance.warehouse_id == warehouse.id)
+            .where(StockBalance.quantity - StockBalance.frozen_qty > 0)
+            .order_by(StockBalance.id)
+        ).all()
+        available_total = sum(float(row.quantity or 0) - float(row.frozen_qty or 0) for row in balances)
+        if available_total < qty:
+            raise HTTPException(
+                status_code=400,
+                detail=f"库存不足：{material.product.name} 在 {warehouse.name} 可用 {max(available_total, 0):g}，本次领料 {qty}",
+            )
+        remaining_to_issue = qty
+        for balance in balances:
+            if remaining_to_issue <= 0:
+                break
+            take = min(remaining_to_issue, int(float(balance.quantity or 0) - float(balance.frozen_qty or 0)))
+            if take <= 0:
+                continue
+            apply_stock_change(
+                db,
+                material.product,
+                "out",
+                take,
+                warehouse_id=warehouse.id,
+                location_id=balance.location_id,
+                batch_no=str(balance.batch_no or ""),
+                reason=f"生产订单 {order.order_no} 领料",
+                biz_type="生产领料",
+                ref_no=order.order_no,
+                username=user.username,
+            )
+            remaining_to_issue -= take
         material.issued_qty = round(material.issued_qty + qty, 4)
         material.warehouse_id = warehouse.id
 

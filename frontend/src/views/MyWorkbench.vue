@@ -7,11 +7,12 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { aiApi, approvalApi, inboxApi, riskApi } from '../api'
+import { aiApi, approvalApi, dashboardApi, inboxApi, riskApi, workflowApi } from '../api'
 import StatusTag from '../components/StatusTag.vue'
 import { useTabsStore } from '../stores/tabs'
 import { useUserStore } from '../stores/user'
 import { canAccessLocation } from '../utils/centerPermissions'
+import { buildRoleTodos, getRoleWorkbenchActions } from '../utils/roleWorkbench'
 
 const router = useRouter()
 const tabsStore = useTabsStore()
@@ -25,6 +26,7 @@ const canOpenInbox = computed(() => canAccessLocation(userStore, '/inbox'))
 const canOpenAiAssistant = computed(
   () => userStore.hasPerm('ai:assist') && canAccessLocation(userStore, '/ai'),
 )
+const canViewAiInsight = computed(() => userStore.hasPerm('ai:insight') && canAccessLocation(userStore, '/ai'))
 
 const loading = ref(true)
 const approvals = ref({ items: [], total: 0, stats: null })
@@ -33,8 +35,15 @@ const unread = ref(0)
 const risks = ref([])
 const suggestions = ref([])
 const failed = ref([])
+const workflowOverview = ref(null)
+const summary = ref({})
 
 const tabs = computed(() => tabsStore.tabs.filter((tab) => tab.path !== '/my-workbench').slice(0, 8))
+const role = computed(() => userStore.user?.role || 'sales')
+const roleActions = computed(() =>
+  getRoleWorkbenchActions(role.value).filter((action) => canAccessLocation(userStore, action.to)),
+)
+const roleTodos = computed(() => buildRoleTodos(role.value, workflowOverview.value, summary.value))
 
 const approvalCount = computed(() => approvals.value.stats?.pending ?? approvals.value.total ?? 0)
 const riskCount = computed(() => risks.value.filter((item) => item.level !== 'low').length)
@@ -60,6 +69,20 @@ async function loadSuggestions() {
   suggestions.value = (data.items || data.insights || []).slice(0, 4)
 }
 
+async function loadRoleTodos() {
+  const [overview, dashSummary] = await Promise.all([workflowApi.overview(), dashboardApi.summary()])
+  workflowOverview.value = overview
+  summary.value = dashSummary || {}
+}
+
+function openAction(action) {
+  router.push({ path: action.to, query: action.query || {} })
+}
+
+function openRoleTodo(item) {
+  router.push({ path: item.to, query: item.query || {} })
+}
+
 async function load() {
   loading.value = true
   failed.value = []
@@ -68,8 +91,9 @@ async function load() {
     ['审批待办', loadApprovals],
     ['消息中心', loadMessages],
     ['风险雷达', loadRisks],
-    ['AI 建议', loadSuggestions],
+    ['本岗位待办', loadRoleTodos],
   ]
+  if (canViewAiInsight.value) tasks.push(['AI 建议', loadSuggestions])
   for (const [name, task] of tasks) {
     try {
       await task()
@@ -125,6 +149,53 @@ onMounted(load)
       :title="`以下模块暂时不可用：${failed.join('、')}`"
       class="state"
     />
+
+    <section v-if="roleActions.length" class="panel role-panel">
+      <header class="panel-head">
+        <h2>{{ userStore.roleName || '我的岗位' }}快捷工作</h2>
+        <span class="hint">按岗位常用下一步直达，减少菜单查找</span>
+      </header>
+      <div class="role-actions">
+        <button
+          v-for="action in roleActions"
+          :key="action.label"
+          type="button"
+          class="role-action"
+          data-test="workbench-quick"
+          @click="openAction(action)"
+        >
+          <span class="role-action-title">
+            <el-icon><component :is="action.icon" /></el-icon>
+            {{ action.label }}
+          </span>
+          <span v-if="action.hint" class="role-action-hint">{{ action.hint }}</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="panel role-panel">
+      <header class="panel-head">
+        <h2>本岗位待办</h2>
+        <span class="hint">来自真实业务单据与流程节点，点击直接进入处理</span>
+      </header>
+      <div v-loading="loading" class="panel-body">
+        <div v-if="!roleTodos.length" class="empty">当前没有紧急待办，可从上方快捷入口开始今天的工作</div>
+        <button
+          v-for="item in roleTodos"
+          :key="item.key"
+          type="button"
+          class="row"
+          data-test="workbench-todo"
+          @click="openRoleTodo(item)"
+        >
+          <span class="row-main">
+            <strong>{{ item.title }}</strong>
+            <span class="row-sub">{{ item.hint }}</span>
+          </span>
+          <span class="row-side todo-count" :class="item.level">{{ item.count }}</span>
+        </button>
+      </div>
+    </section>
 
     <div class="kpi-grid">
       <button v-if="canOpenApprovals" type="button" class="kpi" @click="router.push('/approvals')">
@@ -216,7 +287,7 @@ onMounted(load)
         </div>
       </section>
 
-      <section class="panel">
+      <section v-if="canViewAiInsight" class="panel">
         <header class="panel-head">
           <h2>AI 建议</h2>
           <el-button v-if="canOpenAiAssistant" link type="primary" @click="router.push('/ai')">AI 助手</el-button>
@@ -427,8 +498,87 @@ onMounted(load)
   color: var(--erp-primary);
 }
 
+.role-panel {
+  padding-bottom: var(--erp-space-3);
+}
+
+.role-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--erp-space-3);
+  padding: var(--erp-space-3) var(--erp-space-4) var(--erp-space-2);
+}
+
+.role-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 62px;
+  padding: 10px 12px;
+  border: 1px solid var(--erp-border-base);
+  border-radius: var(--erp-radius-md);
+  background: var(--erp-bg-subtle);
+  color: var(--erp-text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.role-action:hover {
+  border-color: var(--erp-primary-border);
+  background: var(--erp-primary-soft);
+}
+
+.role-action-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--erp-font-size-base);
+  font-weight: var(--erp-font-weight-medium);
+}
+
+.role-action-title .el-icon {
+  color: var(--erp-primary);
+}
+
+.role-action-hint {
+  font-size: var(--erp-font-size-xs);
+  color: var(--erp-text-tertiary);
+  line-height: 1.4;
+}
+
+.todo-count {
+  min-width: 24px;
+  padding: 1px 8px;
+  border-radius: var(--erp-radius-pill);
+  text-align: center;
+  font-weight: 600;
+  background: var(--erp-bg-subtle);
+}
+
+.todo-count.danger {
+  color: var(--erp-danger);
+  background: var(--erp-danger-soft);
+}
+
+.todo-count.warning {
+  color: var(--erp-warning);
+  background: var(--erp-warning-soft);
+}
+
+.todo-count.primary {
+  color: var(--erp-primary);
+  background: var(--erp-primary-soft);
+}
+
 @media (max-width: 900px) {
   .panel-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .role-actions {
     grid-template-columns: 1fr;
   }
 }

@@ -79,6 +79,12 @@ def require_any_perm(*permissions: str):
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
+        # 列表首位是查看权限时，用户级显式 deny 优先于其它操作权限的只读扩展
+        if permissions and permissions[0].endswith(":view") and access_control.has_explicit_deny(db, user, permissions[0]):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"当前账号已被显式收回查看权限（{permissions[0]}）",
+            )
         if not any(_has_perm_with_read_extension(db, user, perm) for perm in permissions):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

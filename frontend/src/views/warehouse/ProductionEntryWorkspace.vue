@@ -6,7 +6,7 @@
  */
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { bomApi, productionApi, productApi, warehouseApi } from '../../api'
+import { bomApi, productionApi, productionCenterApi, productApi, warehouseApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import DocumentEntryWorkspace from '../../components/DocumentEntryWorkspace.vue'
 import EnterpriseSpreadsheetGrid from '../../components/spreadsheet/EnterpriseSpreadsheetGrid.vue'
@@ -55,6 +55,18 @@ const finishedProducts = computed(() => products.value.filter((product) => produ
 const selectedProduct = computed(() => products.value.find((product) => product.id === form.product_id))
 const _statusCount = computed(() => detail.value?.processes?.filter((step) => step.status !== 'completed').length || 0)
 const nextProcess = computed(() => detail.value?.processes?.find((step) => step.status !== 'completed') || null)
+const allProcessesDone = computed(
+  () => !!detail.value?.processes?.length && detail.value.processes.every((step) => step.status === 'completed'),
+)
+const canQuickReportComplete = computed(
+  () =>
+    canManage.value &&
+    !!detail.value &&
+    issueMode.value &&
+    allProcessesDone.value &&
+    !Number(detail.value.reported_qty || 0) &&
+    !nextProcess.value,
+)
 const plannedDemandRows = computed(() => {
   if (!preview.value) return []
   const base = Number(preview.value.base_qty || 1)
@@ -327,6 +339,26 @@ async function submitIssue() {
   }
 }
 
+async function quickReportAndComplete() {
+  const qty = Number(detail.value?.quantity || 0)
+  if (!detail.value || qty <= 0) return
+  await ElMessageBox.confirm(
+    `将按计划数量 ${qty} 登记良品报工，并立即办理完工入库（真实写入库存与成本）。是否继续？`,
+    '报工并完工入库',
+    { type: 'info', confirmButtonText: '确认报工并完工', cancelButtonText: '取消' },
+  )
+  acting.value = true
+  try {
+    await productionCenterApi.report(detail.value.id, { good_qty: qty, remark: '工作区按计划数量快捷报工' })
+    await productionCenterApi.complete(detail.value.id, {})
+    applyDetail(await productionApi.detail(detail.value.id))
+    ElMessage.success('已按计划数量报工并完工入库')
+    emit('changed')
+  } finally {
+    acting.value = false
+  }
+}
+
 async function reportNextProcess() {
   if (!detail.value || !nextProcess.value || acting.value) return
   const step = nextProcess.value
@@ -372,7 +404,7 @@ onMounted(async () => {
       detail?.status === 'draft'
         ? '草稿：尚未展开工序/用料；点击“下达生产”后由后端固化 BOM 快照并展开用料与默认工序。'
         : detail?.status === 'in_progress'
-          ? '生产中：可按待领数量分次领料；工序报工记录当前账号并触发既有 IPQC；完工仍可在原列表/详情完成。'
+          ? '生产中：可按待领数量分次领料；逐道工序报工记录当前账号并触发既有 IPQC；工序全部完成后可直接“按计划数量报工并完工”，无需再跳转列表。'
           : detail?.status === 'released'
             ? '已下达：在表格填写本次领料数量并“确认领料”，由后端真实扣库存/写流水；下方可逐道工序报工。'
             : detail?.status === 'completed'
@@ -388,6 +420,7 @@ onMounted(async () => {
       <el-button v-if="detail && detail.status === 'draft' && canManage" type="success" :loading="acting" data-test="release-production" @click="releaseOrder">下达生产</el-button>
       <el-button v-if="editableIssue" type="warning" :loading="saving" data-test="issue-production" @click="submitIssue">确认领料</el-button>
       <el-button v-if="detail && issueMode && canManage && nextProcess" plain type="primary" :loading="acting" data-test="report-production-process" @click="reportNextProcess">报工下一步：{{ nextProcess.name }}</el-button>
+      <el-button v-if="canQuickReportComplete" type="success" :loading="acting" data-test="quick-report-complete" @click="quickReportAndComplete">按计划数量报工并完工</el-button>
     </template>
 
     <template #header>

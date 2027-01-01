@@ -61,6 +61,7 @@ export function toNavItem(route) {
     icon: route.meta.icon,
     desc: route.meta.desc || '',
     group: route.meta.group || '其他',
+    keywords: route.meta.keywords || [],
   }
 }
 

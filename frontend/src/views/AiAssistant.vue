@@ -1,11 +1,13 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
 import { aiApi, productApi, salesApi } from '../api'
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()
+const route = useRoute()
 
 const allTabs = [
   { key: 'chat', label: '智能问答', icon: 'ChatDotRound', perm: 'ai:assist' },
@@ -33,6 +35,52 @@ const messages = ref([
 ])
 const input = ref('')
 const chatBox = ref()
+const contextDismissed = ref(false)
+
+const CONTEXT_PROMPTS = {
+  sales: '请结合销售中心当前数据，分析客户订单、待出库订单和回款风险，并给出下一步建议',
+  purchase: '请结合采购中心当前数据，分析缺料/补货需求、待入库采购单和供应商价格，并给出下一步建议',
+  inventory: '请结合库存当前数据，分析库存不足与呆滞库存，并给出补货建议',
+  production: '请结合生产中心当前数据，分析工单进度、缺料和交期风险，并给出下一步建议',
+  bom: '请结合 BOM 当前数据，分析物料需求、缺货与成本，并给出下一步建议',
+  finance: '请结合财务当前数据，分析应收、应付、现金流和异常，并给出下一步建议',
+  quality: '请结合质量当前数据，分析待检批次、不合格风险与供应商质量表现',
+  dashboard: '请结合当前经营数据，分析销售、库存、现金流与异常风险，并给出下一步建议',
+}
+
+const pageContext = computed(() => {
+  if (contextDismissed.value) return null
+  const title = String(route.query.title || '')
+  const context = String(route.query.context || '')
+  const path = String(route.query.path || '')
+  if (!title && !context) return null
+  return { title: title || '当前页面', context, path }
+})
+
+const contextPrompt = computed(() => {
+  const ctx = pageContext.value
+  if (!ctx) return ''
+  return CONTEXT_PROMPTS[ctx.context] || `请结合当前页面「${ctx.title}」的数据，分析风险并给出下一步建议`
+})
+
+function applyContextPrefill() {
+  contextDismissed.value = false
+  if (pageContext.value && !input.value.trim()) {
+    input.value = contextPrompt.value
+  }
+}
+
+function clearContext() {
+  contextDismissed.value = true
+  if (input.value === contextPrompt.value) input.value = ''
+}
+
+watch(
+  () => [route.query.context, route.query.title, route.query.path],
+  () => {
+    applyContextPrefill()
+  },
+)
 
 function scrollChat() {
   nextTick(() => {
@@ -52,7 +100,12 @@ async function send(text) {
       .filter((m) => m.source !== 'system')
       .slice(-6, -1)
       .map((m) => ({ role: m.role, content: m.content }))
-    const res = await aiApi.chat({ message: question, history })
+    const ctx = pageContext.value
+    const messageWithContext =
+      ctx && !question.includes(ctx.title) && !question.includes('当前页面')
+        ? `【当前页面：${ctx.title}${ctx.path ? `（${ctx.path}）` : ''}】\n${question}`
+        : question
+    const res = await aiApi.chat({ message: messageWithContext, history })
     messages.value.push({
       role: 'assistant',
       content: res.answer,
@@ -247,6 +300,7 @@ function onResize() {
 }
 
 onMounted(async () => {
+  applyContextPrefill()
   aiStatus.value = await aiApi.status()
   if (userStore.hasPerm('product:view')) {
     const p = await productApi.list({ page_size: 200 })
@@ -310,6 +364,14 @@ const levelMap = {
     <!-- 智能问答 -->
     <div v-if="activeTab === 'chat'" class="chat-layout">
       <div class="card chat-card">
+        <div v-if="pageContext" class="ai-page-context" data-test="ai-page-context">
+          <div class="context-main">
+            <span class="context-label">当前业务上下文</span>
+            <strong>{{ pageContext.title }}</strong>
+            <span v-if="pageContext.path" class="context-path">{{ pageContext.path }}</span>
+          </div>
+          <el-button link type="primary" size="small" @click="clearContext">清除上下文</el-button>
+        </div>
         <div ref="chatBox" class="chat-body">
           <div v-for="(msg, index) in messages" :key="index" class="message" :class="msg.role">
             <div class="avatar">
@@ -600,6 +662,36 @@ const levelMap = {
   padding: 0;
   overflow: hidden;
   min-height: 420px;
+}
+
+.ai-page-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--erp-border-subtle);
+  background: var(--erp-primary-soft);
+  color: var(--erp-text-secondary);
+  font-size: var(--erp-font-size-sm);
+}
+
+.context-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.context-label {
+  color: var(--erp-primary);
+  font-weight: 600;
+}
+
+.context-path {
+  color: var(--erp-text-tertiary);
+  font-size: var(--erp-font-size-xs);
 }
 
 .chat-body {

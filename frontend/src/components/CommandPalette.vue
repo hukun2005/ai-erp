@@ -113,7 +113,8 @@ const groups = computed(() => {
       (item) =>
         item.title.toLowerCase().includes(text) ||
         item.desc.toLowerCase().includes(text) ||
-        item.group.toLowerCase().includes(text),
+        item.group.toLowerCase().includes(text) ||
+        (item.keywords || []).some((word) => String(word).toLowerCase().includes(text)),
     )
     .slice(0, 6)
     .map(navEntry)

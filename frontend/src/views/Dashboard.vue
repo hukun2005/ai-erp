@@ -14,6 +14,7 @@ import MetricCard from '../components/MetricCard.vue'
 import ChartContainer from '../components/ChartContainer.vue'
 import CenterQuickSearch from '../components/CenterQuickSearch.vue'
 import { canAccessLocation } from '../utils/centerPermissions'
+import { getRoleWorkbenchActions } from '../utils/roleWorkbench'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -120,8 +121,8 @@ const cards = computed(() => [
   },
 ])
 
-const quickActions = computed(() =>
-  [
+const quickActions = computed(() => {
+  const base = [
     { label: '新建销售订单', icon: 'Sell', to: '/sales-orders', query: { new: '1' }, perm: 'sales:manage' },
     {
       label: '新建采购订单',
@@ -132,8 +133,17 @@ const quickActions = computed(() =>
     },
     { label: '登记入库', icon: 'Download', to: '/inbounds', query: { new: '1' }, perm: 'inbound:manage' },
     { label: '问 AI 一句', icon: 'MagicStick', to: '/ai', query: {}, perm: 'ai:assist' },
-  ].filter((action) => userStore.hasPerm(action.perm) && canAccessLocation(userStore, action.to)),
-)
+  ].filter((action) => userStore.hasPerm(action.perm) && canAccessLocation(userStore, action.to))
+  const business = base.filter((action) => action.label !== '问 AI 一句')
+  if (business.length > 0) return base
+  // 生产、财务、经营者等岗位原来只有“问 AI 一句”，补充本岗位高频业务入口
+  const role = userStore.user?.role || ''
+  const extra = getRoleWorkbenchActions(role)
+    .filter((action) => canAccessLocation(userStore, action.to))
+    .slice(0, 2)
+    .map((action) => ({ ...action }))
+  return [...base.slice(0, 1), ...extra]
+})
 
 // 待办顺序按“最影响业务”排：审批 → 开单 → 补货 → 收货
 const todos = computed(() =>

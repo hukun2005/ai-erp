@@ -1,0 +1,1811 @@
+{
+  "users": {
+    "boss01": {
+      "id": 7,
+      "username": "boss01",
+      "full_name": "SIM-企业负责人",
+      "phone": "",
+      "role": "owner",
+      "role_name": "企业负责人",
+      "department": "",
+      "position": "",
+      "is_active": true,
+      "perm_version": 1,
+      "created_at": "2027-01-02T02:13:03.993366"
+    },
+    "prod01": {
+      "id": 8,
+      "username": "prod01",
+      "full_name": "SIM-生产计划员",
+      "phone": "",
+      "role": "production_manager",
+      "role_name": "生产经理",
+      "department": "",
+      "position": "",
+      "is_active": true,
+      "perm_version": 1,
+      "created_at": "2027-01-02T02:13:04.147801"
+    },
+    "plan01": {
+      "id": 9,
+      "username": "plan01",
+      "full_name": "SIM-车间主任",
+      "phone": "",
+      "role": "production_staff",
+      "role_name": "生产人员",
+      "department": "",
+      "position": "",
+      "is_active": true,
+      "perm_version": 1,
+      "created_at": "2027-01-02T02:13:04.280123"
+    }
+  },
+  "partners": {
+    "customer": {
+      "id": 9,
+      "name": "SIM-华东精密制造有限公司",
+      "credit_code": "",
+      "contact": "陈经理",
+      "phone": "13900001111",
+      "email": "",
+      "address": "江苏省苏州市工业园区 SIM 路 88 号",
+      "level": "A",
+      "credit_limit": 500000.0,
+      "remark": "真实企业模拟专项测试客户，可清理",
+      "owner": "",
+      "created_at": "2027-01-02T02:13:04.401756"
+    },
+    "supplier": {
+      "id": 6,
+      "name": "SIM-恒力金属材料有限公司",
+      "credit_code": "",
+      "contact": "周经理",
+      "phone": "13900002222",
+      "email": "",
+      "address": "浙江省宁波市 SIM 工业园 6 号",
+      "supply_category": "金属材料/标准件",
+      "remark": "真实企业模拟专项测试供应商，可清理",
+      "created_at": "2027-01-02T02:13:04.448880"
+    },
+    "supplier2": {
+      "id": 7,
+      "name": "SIM-瑞达橡塑制品有限公司",
+      "credit_code": "",
+      "contact": "吴经理",
+      "phone": "13900003333",
+      "email": "",
+      "address": "上海市松江区 SIM 产业园 12 号",
+      "supply_category": "橡塑件",
+      "remark": "真实企业模拟专项测试供应商，可清理",
+      "created_at": "2027-01-02T02:13:04.474581"
+    }
+  },
+  "products": {
+    "SIM-RM-01": {
+      "id": 20,
+      "sku": "SIM-RM-01",
+      "barcode": "",
+      "name": "SIM-冷轧钢板",
+      "category": "SIM-原材料",
+      "product_type": "raw_material",
+      "unit": "张",
+      "spec": "1.5mm Q235",
+      "model": "",
+      "customer_item_no": "",
+      "cost_price": 42.0,
+      "avg_cost": 0.0,
+      "sale_price": 0.0,
+      "stock_qty": 0,
+      "safety_stock": 80,
+      "is_active": true,
+      "batch_managed": false,
+      "serial_managed": false,
+      "unit_group_id": null,
+      "purchase_unit": "张",
+      "sale_unit": "张",
+      "production_unit": "张",
+      "min_purchase_qty": 0.0,
+      "lead_time_days": 5,
+      "default_supplier_id": 6,
+      "image_path": "",
+      "created_at": "2027-01-02T02:13:04.561924"
+    },
+    "SIM-RM-02": {
+      "id": 21,
+      "sku": "SIM-RM-02",
+      "barcode": "",
+      "name": "SIM-丁腈橡胶",
+      "category": "SIM-原材料",
+      "product_type": "raw_material",
+      "unit": "千克",
+      "spec": "NBR 70A",
+      "model": "",
+      "customer_item_no": "",
+      "cost_price": 26.0,
+      "avg_cost": 0.0,
+      "sale_price": 0.0,
+      "stock_qty": 0,
+      "safety_stock": 50,
+      "is_active": true,
+      "batch_managed": false,
+      "serial_managed": false,
+      "unit_group_id": null,
+      "purchase_unit": "千克",
+      "sale_unit": "千克",
+      "production_unit": "千克",
+      "min_purchase_qty": 0.0,
+      "lead_time_days": 4,
+      "default_supplier_id": 7,
+      "image_path": "",
+      "created_at": "2027-01-02T02:13:04.629958"
+    },
+    "SIM-RM-03": {
+      "id": 22,
+      "sku": "SIM-RM-03",
+      "barcode": "",
+      "name": "SIM-标准紧固件",
+      "category": "SIM-原材料",
+      "product_type": "raw_material",
+      "unit": "套",
+      "spec": "M8 不锈钢",
+      "model": "",
+      "customer_item_no": "",
+      "cost_price": 8.0,
+      "avg_cost": 0.0,
+      "sale_price": 0.0,
+      "stock_qty": 0,
+      "safety_stock": 150,
+      "is_active": true,
+      "batch_managed": false,
+      "serial_managed": false,
+      "unit_group_id": null,
+      "purchase_unit": "套",
+      "sale_unit": "套",
+      "production_unit": "套",
+      "min_purchase_qty": 0.0,
+      "lead_time_days": 3,
+      "default_supplier_id": 6,
+      "image_path": "",
+      "created_at": "2027-01-02T02:13:04.697453"
+    },
+    "SIM-SEMI-01": {
+      "id": 23,
+      "sku": "SIM-SEMI-01",
+      "barcode": "",
+      "name": "SIM-驱动组件",
+      "category": "SIM-半成品",
+      "product_type": "finished_good",
+      "unit": "套",
+      "spec": "半成品组件",
+      "model": "",
+      "customer_item_no": "",
+      "cost_price": 120.0,
+      "avg_cost": 0.0,
+      "sale_price": 220.0,
+      "stock_qty": 0,
+      "safety_stock": 10,
+      "is_active": true,
+      "batch_managed": false,
+      "serial_managed": false,
+      "unit_group_id": null,
+      "purchase_unit": "套",
+      "sale_unit": "套",
+      "production_unit": "套",
+      "min_purchase_qty": 0.0,
+      "lead_time_days": 2,
+      "default_supplier_id": null,
+      "image_path": "",
+      "created_at": "2027-01-02T02:13:04.752069"
+    },
+    "SIM-FG-01": {
+      "id": 24,
+      "sku": "SIM-FG-01",
+      "barcode": "",
+      "name": "SIM-智能装配机",
+      "category": "SIM-成品",
+      "product_type": "finished_good",
+      "unit": "台",
+      "spec": "SIM-FG-01 标准版",
+      "model": "",
+      "customer_item_no": "",
+      "cost_price": 500.0,
+      "avg_cost": 0.0,
+      "sale_price": 980.0,
+      "stock_qty": 0,
+      "safety_stock": 5,
+      "is_active": true,
+      "batch_managed": false,
+      "serial_managed": false,
+      "unit_group_id": null,
+      "purchase_unit": "台",
+      "sale_unit": "台",
+      "production_unit": "台",
+      "min_purchase_qty": 0.0,
+      "lead_time_days": 3,
+      "default_supplier_id": null,
+      "image_path": "",
+      "created_at": "2027-01-02T02:13:04.779550"
+    }
+  },
+  "bom": {
+    "semi": {
+      "id": 1,
+      "bom_no": "BOM202701020001",
+      "product_id": 23,
+      "product_name": "SIM-驱动组件",
+      "product_sku": "SIM-SEMI-01",
+      "product_type": "finished_good",
+      "product_spec": "半成品组件",
+      "unit": "套",
+      "name": "SIM-驱动组件 BOM（两级）",
+      "version": "V1.0",
+      "base_qty": 1.0,
+      "status": "active",
+      "remark": "；审核意见：SIM 提交审核；审核意见：SIM 审核通过",
+      "created_by": "admin",
+      "created_at": "2027-01-02T02:13:05.133396",
+      "updated_by": "admin",
+      "updated_at": "2027-01-02T02:13:05.218840",
+      "bom_type": "standard",
+      "bom_group": "",
+      "customer_name": "",
+      "order_no": "",
+      "effective_date": "2027-01-02T02:13:05.217409",
+      "expiry_date": null,
+      "yield_rate": 100.0,
+      "level_count": 0,
+      "material_cost": 0.0,
+      "labor_cost": 0.0,
+      "energy_cost": 0.0,
+      "manufacturing_cost": 0.0,
+      "total_cost": 0.0,
+      "cost_source": "none",
+      "cost_calculated_at": null,
+      "audit_status": "approved",
+      "auditor": "admin",
+      "audited_at": "2027-01-02T02:13:05.217406",
+      "previous_bom_id": null,
+      "change_reason": "",
+      "item_count": 3,
+      "items": [
+        {
+          "id": 1,
+          "product_id": 20,
+          "seq": 1,
+          "product_name": "SIM-冷轧钢板",
+          "product_sku": "SIM-RM-01",
+          "product_spec": "1.5mm Q235",
+          "unit": "张",
+          "quantity": 2.0,
+          "loss_rate": 0.02,
+          "usage_ratio": 1.0,
+          "is_customer_supplied": false,
+          "customer_product_code": "",
+          "customer_product_name": "",
+          "customer_product_spec": "",
+          "process_name": "",
+          "unit_price": 42.0,
+          "amount": 85.68,
+          "tax_rate": 0.0,
+          "tax_price": 42.0,
+          "tax_amount": 85.68,
+          "work_amount": 0.0,
+          "cost_price": 42.0,
+          "stock_qty": 60,
+          "substitutes": [],
+          "remark": ""
+        },
+        {
+          "id": 2,
+          "product_id": 21,
+          "seq": 2,
+          "product_name": "SIM-丁腈橡胶",
+          "product_sku": "SIM-RM-02",
+          "product_spec": "NBR 70A",
+          "unit": "千克",
+          "quantity": 1.0,
+          "loss_rate": 0.02,
+          "usage_ratio": 1.0,
+          "is_customer_supplied": false,
+          "customer_product_code": "",
+          "customer_product_name": "",
+          "customer_product_spec": "",
+          "process_name": "",
+          "unit_price": 26.0,
+          "amount": 26.52,
+          "tax_rate": 0.0,
+          "tax_price": 26.0,
+          "tax_amount": 26.52,
+          "work_amount": 0.0,
+          "cost_price": 26.0,
+          "stock_qty": 40,
+          "substitutes": [],
+          "remark": ""
+        },
+        {
+          "id": 3,
+          "product_id": 22,
+          "seq": 3,
+          "product_name": "SIM-标准紧固件",
+          "product_sku": "SIM-RM-03",
+          "product_spec": "M8 不锈钢",
+          "unit": "套",
+          "quantity": 4.0,
+          "loss_rate": 0.0,
+          "usage_ratio": 1.0,
+          "is_customer_supplied": false,
+          "customer_product_code": "",
+          "customer_product_name": "",
+          "customer_product_spec": "",
+          "process_name": "",
+          "unit_price": 8.0,
+          "amount": 32.0,
+          "tax_rate": 0.0,
+          "tax_price": 8.0,
+          "tax_amount": 32.0,
+          "work_amount": 0.0,
+          "cost_price": 8.0,
+          "stock_qty": 100,
+          "substitutes": [],
+          "remark": ""
+        }
+      ]
+    },
+    "fg": {
+      "id": 2,
+      "bom_no": "BOM202701020002",
+      "product_id": 24,
+      "product_name": "SIM-智能装配机",
+      "product_sku": "SIM-FG-01",
+      "product_type": "finished_good",
+      "product_spec": "SIM-FG-01 标准版",
+      "unit": "台",
+      "name": "SIM-智能装配机 BOM（三级展开）",
+      "version": "V1.0",
+      "base_qty": 1.0,
+      "status": "active",
+      "remark": "；审核意见：SIM 提交审核；审核意见：SIM 审核通过",
+      "created_by": "admin",
+      "created_at": "2027-01-02T02:13:05.312850",
+      "updated_by": "admin",
+      "updated_at": "2027-01-02T02:13:05.373678",
+      "bom_type": "standard",
+      "bom_group": "",
+      "customer_name": "",
+      "order_no": "",
+      "effective_date": "2027-01-02T02:13:05.371146",
+      "expiry_date": null,
+      "yield_rate": 100.0,
+      "level_count": 1,
+      "material_cost": 0.0,
+      "labor_cost": 0.0,
+      "energy_cost": 0.0,
+      "manufacturing_cost": 0.0,
+      "total_cost": 0.0,
+      "cost_source": "none",
+      "cost_calculated_at": null,
+      "audit_status": "approved",
+      "auditor": "admin",
+      "audited_at": "2027-01-02T02:13:05.371144",
+      "previous_bom_id": null,
+      "change_reason": "",
+      "item_count": 2,
+      "items": [
+        {
+          "id": 4,
+          "product_id": 23,
+          "seq": 1,
+          "product_name": "SIM-驱动组件",
+          "product_sku": "SIM-SEMI-01",
+          "product_spec": "半成品组件",
+          "unit": "套",
+          "quantity": 2.0,
+          "loss_rate": 0.0,
+          "usage_ratio": 1.0,
+          "is_customer_supplied": false,
+          "customer_product_code": "",
+          "customer_product_name": "",
+          "customer_product_spec": "",
+          "process_name": "",
+          "unit_price": 120.0,
+          "amount": 240.0,
+          "tax_rate": 0.0,
+          "tax_price": 120.0,
+          "tax_amount": 240.0,
+          "work_amount": 0.0,
+          "cost_price": 120.0,
+          "stock_qty": 0,
+          "substitutes": [],
+          "remark": ""
+        },
+        {
+          "id": 5,
+          "product_id": 22,
+          "seq": 2,
+          "product_name": "SIM-标准紧固件",
+          "product_sku": "SIM-RM-03",
+          "product_spec": "M8 不锈钢",
+          "unit": "套",
+          "quantity": 6.0,
+          "loss_rate": 0.0,
+          "usage_ratio": 1.0,
+          "is_customer_supplied": false,
+          "customer_product_code": "",
+          "customer_product_name": "",
+          "customer_product_spec": "",
+          "process_name": "",
+          "unit_price": 8.0,
+          "amount": 48.0,
+          "tax_rate": 0.0,
+          "tax_price": 8.0,
+          "tax_amount": 48.0,
+          "work_amount": 0.0,
+          "cost_price": 8.0,
+          "stock_qty": 100,
+          "substitutes": [],
+          "remark": ""
+        }
+      ]
+    }
+  },
+  "warehouse": {
+    "id": 1,
+    "code": "MAIN",
+    "name": "主仓（上海）",
+    "is_default": true,
+    "is_active": true,
+    "locations": [
+      {
+        "id": 1,
+        "code": "A-01",
+        "name": "A 区重型货架",
+        "is_active": true
+      },
+      {
+        "id": 2,
+        "code": "A-02",
+        "name": "A 区整箱备货位",
+        "is_active": true
+      },
+      {
+        "id": 3,
+        "code": "B-01",
+        "name": "B 区零散拣货位",
+        "is_active": true
+      }
+    ]
+  },
+  "warehouse_role_updated": {
+    "role": "warehouse",
+    "role_key": "warehouse",
+    "name": "仓库操作员",
+    "color": "#10b981",
+    "description": "收货、上架、出库、调拨与盘点执行",
+    "permissions": [
+      "ai:assist",
+      "bom:view",
+      "dashboard:view",
+      "document:print",
+      "document:view",
+      "inbound:manage",
+      "inbound:view",
+      "inventory:view",
+      "outbound:manage",
+      "outbound:view",
+      "product:view",
+      "production:view",
+      "purchase:receive",
+      "purchase:view",
+      "stocktake:manage",
+      "stocktake:view",
+      "supplier:view",
+      "transfer:manage",
+      "transfer:view",
+      "view:config:view"
+    ],
+    "data_scope": "all",
+    "data_scope_name": "全部数据",
+    "ai_prompts": [
+      "哪些商品库存不足？",
+      "哪些商品积压卖不动？",
+      "哪些采购单还没有入库？",
+      "最近的盘点差异有哪些？"
+    ],
+    "is_system": false,
+    "is_active": true,
+    "updated_by": "admin",
+    "updated_at": "2027-01-02T02:13:04.346908",
+    "user_count": 1,
+    "affected_users": 1
+  },
+  "opening_stock": {
+    "SIM-RM-01": 60,
+    "SIM-RM-02": 40,
+    "SIM-RM-03": 100,
+    "SIM-FG-01": 2
+  },
+  "bom_tree_sample": {
+    "bom_no": "BOM202701020002",
+    "product_id": 24,
+    "product_name": "SIM-智能装配机",
+    "product_sku": "SIM-FG-01",
+    "version": "V1.0",
+    "base_qty": 1.0,
+    "yield_rate": 100.0,
+    "quantity": 10.0,
+    "planned_qty": 10.0,
+    "max_levels": 6,
+    "warehouse_id": null,
+    "warehouse_name": "全部仓库",
+    "scope_limited": false,
+    "tree": {
+      "node_id": "n1",
+      "parent_node_id": null,
+      "parent_product_id": null,
+      "product_id": 24,
+      "product_sku": "SIM-FG-01",
+      "product_name": "SIM-智能装配机",
+      "product_spec": "SIM-FG-01 标准版",
+      "unit": "台",
+      "level": 1,
+      "unit_qty": 1.0,
+      "quantity": 10.0,
+      "cumulative_qty": 10.0,
+      "required_qty": 10.0,
+      "loss_rate": 0.0,
+      "path": [
+        {
+          "product_id": 24,
+          "product_sku": "SIM-FG-01",
+          "product_name": "SIM-智能装配机"
+        }
+      ],
+      "path_ids": [
+        24
+      ],
+      "path_text": "SIM-FG-01 SIM-智能装配机",
+      "has_bom": true,
+      "bom_id": 2,
+      "bom_no": "BOM202701020002",
+      "bom_version": "V1.0",
+      "bom_audit_status": "approved",
+      "bom_status": "active",
+      "bom_is_active": true,
+      "sequence": 0,
+      "children": [
+        {
+          "node_id": "n2",
+          "parent_node_id": "n1",
+          "parent_product_id": 24,
+          "product_id": 23,
+          "product_sku": "SIM-SEMI-01",
+          "product_name": "SIM-驱动组件",
+          "product_spec": "半成品组件",
+          "unit": "套",
+          "level": 2,
+          "unit_qty": 2.0,
+          "quantity": 20.0,
+          "cumulative_qty": 20.0,
+          "required_qty": 20.0,
+          "loss_rate": 0.0,
+          "path": [
+            {
+              "product_id": 24,
+              "product_sku": "SIM-FG-01",
+              "product_name": "SIM-智能装配机"
+            },
+            {
+              "product_id": 23,
+              "product_sku": "SIM-SEMI-01",
+              "product_name": "SIM-驱动组件"
+            }
+          ],
+          "path_ids": [
+            24,
+            23
+          ],
+          "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件",
+          "has_bom": true,
+          "bom_id": 1,
+          "bom_no": "BOM202701020001",
+          "bom_version": "V1.0",
+          "bom_audit_status": "approved",
+          "bom_status": "active",
+          "bom_is_active": true,
+          "sequence": 1,
+          "children": [
+            {
+              "node_id": "n3",
+              "parent_node_id": "n2",
+              "parent_product_id": 23,
+              "product_id": 20,
+              "product_sku": "SIM-RM-01",
+              "product_name": "SIM-冷轧钢板",
+              "product_spec": "1.5mm Q235",
+              "unit": "张",
+              "level": 3,
+              "unit_qty": 2.0,
+              "quantity": 40.8,
+              "cumulative_qty": 40.8,
+              "required_qty": 40.8,
+              "loss_rate": 0.02,
+              "path": [
+                {
+                  "product_id": 24,
+                  "product_sku": "SIM-FG-01",
+                  "product_name": "SIM-智能装配机"
+                },
+                {
+                  "product_id": 23,
+                  "product_sku": "SIM-SEMI-01",
+                  "product_name": "SIM-驱动组件"
+                },
+                {
+                  "product_id": 20,
+                  "product_sku": "SIM-RM-01",
+                  "product_name": "SIM-冷轧钢板"
+                }
+              ],
+              "path_ids": [
+                24,
+                23,
+                20
+              ],
+              "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件 → SIM-RM-01 SIM-冷轧钢板",
+              "has_bom": false,
+              "bom_id": null,
+              "bom_no": "",
+              "bom_version": "",
+              "bom_audit_status": "",
+              "bom_status": "",
+              "bom_is_active": false,
+              "sequence": 1,
+              "children": [],
+              "is_cycle": false,
+              "cycle_path": [],
+              "cycle_path_text": "",
+              "children_truncated": 0,
+              "bom_flags": [],
+              "children_status": "leaf",
+              "children_status_label": "末级物料",
+              "child_count": 0,
+              "has_children": false,
+              "stock": {
+                "actual_qty": 60,
+                "reserved_qty": 0,
+                "frozen_qty": 0,
+                "available_qty": 60,
+                "pending_in_qty": 0,
+                "in_transit_qty": 0,
+                "updated_at": "2027-01-02T02:13:04.868722",
+                "warehouses": [
+                  {
+                    "warehouse_id": 1,
+                    "warehouse_name": "主仓（上海）",
+                    "actual_qty": 60,
+                    "frozen_qty": 0,
+                    "available_qty": 60
+                  }
+                ]
+              },
+              "actual_qty": 60,
+              "available_qty": 60,
+              "reserved_qty": 0,
+              "frozen_qty": 0,
+              "pending_in_qty": 0,
+              "in_transit_qty": 0,
+              "shortage_qty": 0.0,
+              "stock_status": "ok",
+              "warehouses": [
+                {
+                  "warehouse_id": 1,
+                  "warehouse_name": "主仓（上海）",
+                  "actual_qty": 60,
+                  "frozen_qty": 0,
+                  "available_qty": 60
+                }
+              ],
+              "material_status": "active",
+              "material_status_label": "启用"
+            },
+            {
+              "node_id": "n4",
+              "parent_node_id": "n2",
+              "parent_product_id": 23,
+              "product_id": 21,
+              "product_sku": "SIM-RM-02",
+              "product_name": "SIM-丁腈橡胶",
+              "product_spec": "NBR 70A",
+              "unit": "千克",
+              "level": 3,
+              "unit_qty": 1.0,
+              "quantity": 20.4,
+              "cumulative_qty": 20.4,
+              "required_qty": 20.4,
+              "loss_rate": 0.02,
+              "path": [
+                {
+                  "product_id": 24,
+                  "product_sku": "SIM-FG-01",
+                  "product_name": "SIM-智能装配机"
+                },
+                {
+                  "product_id": 23,
+                  "product_sku": "SIM-SEMI-01",
+                  "product_name": "SIM-驱动组件"
+                },
+                {
+                  "product_id": 21,
+                  "product_sku": "SIM-RM-02",
+                  "product_name": "SIM-丁腈橡胶"
+                }
+              ],
+              "path_ids": [
+                24,
+                23,
+                21
+              ],
+              "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件 → SIM-RM-02 SIM-丁腈橡胶",
+              "has_bom": false,
+              "bom_id": null,
+              "bom_no": "",
+              "bom_version": "",
+              "bom_audit_status": "",
+              "bom_status": "",
+              "bom_is_active": false,
+              "sequence": 2,
+              "children": [],
+              "is_cycle": false,
+              "cycle_path": [],
+              "cycle_path_text": "",
+              "children_truncated": 0,
+              "bom_flags": [],
+              "children_status": "leaf",
+              "children_status_label": "末级物料",
+              "child_count": 0,
+              "has_children": false,
+              "stock": {
+                "actual_qty": 40,
+                "reserved_qty": 0,
+                "frozen_qty": 0,
+                "available_qty": 40,
+                "pending_in_qty": 0,
+                "in_transit_qty": 0,
+                "updated_at": "2027-01-02T02:13:04.889314",
+                "warehouses": [
+                  {
+                    "warehouse_id": 1,
+                    "warehouse_name": "主仓（上海）",
+                    "actual_qty": 40,
+                    "frozen_qty": 0,
+                    "available_qty": 40
+                  }
+                ]
+              },
+              "actual_qty": 40,
+              "available_qty": 40,
+              "reserved_qty": 0,
+              "frozen_qty": 0,
+              "pending_in_qty": 0,
+              "in_transit_qty": 0,
+              "shortage_qty": 0.0,
+              "stock_status": "ok",
+              "warehouses": [
+                {
+                  "warehouse_id": 1,
+                  "warehouse_name": "主仓（上海）",
+                  "actual_qty": 40,
+                  "frozen_qty": 0,
+                  "available_qty": 40
+                }
+              ],
+              "material_status": "active",
+              "material_status_label": "启用"
+            },
+            {
+              "node_id": "n5",
+              "parent_node_id": "n2",
+              "parent_product_id": 23,
+              "product_id": 22,
+              "product_sku": "SIM-RM-03",
+              "product_name": "SIM-标准紧固件",
+              "product_spec": "M8 不锈钢",
+              "unit": "套",
+              "level": 3,
+              "unit_qty": 4.0,
+              "quantity": 80.0,
+              "cumulative_qty": 80.0,
+              "required_qty": 80.0,
+              "loss_rate": 0.0,
+              "path": [
+                {
+                  "product_id": 24,
+                  "product_sku": "SIM-FG-01",
+                  "product_name": "SIM-智能装配机"
+                },
+                {
+                  "product_id": 23,
+                  "product_sku": "SIM-SEMI-01",
+                  "product_name": "SIM-驱动组件"
+                },
+                {
+                  "product_id": 22,
+                  "product_sku": "SIM-RM-03",
+                  "product_name": "SIM-标准紧固件"
+                }
+              ],
+              "path_ids": [
+                24,
+                23,
+                22
+              ],
+              "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件 → SIM-RM-03 SIM-标准紧固件",
+              "has_bom": false,
+              "bom_id": null,
+              "bom_no": "",
+              "bom_version": "",
+              "bom_audit_status": "",
+              "bom_status": "",
+              "bom_is_active": false,
+              "sequence": 3,
+              "children": [],
+              "is_cycle": false,
+              "cycle_path": [],
+              "cycle_path_text": "",
+              "children_truncated": 0,
+              "bom_flags": [],
+              "children_status": "leaf",
+              "children_status_label": "末级物料",
+              "child_count": 0,
+              "has_children": false,
+              "stock": {
+                "actual_qty": 100,
+                "reserved_qty": 0,
+                "frozen_qty": 0,
+                "available_qty": 100,
+                "pending_in_qty": 0,
+                "in_transit_qty": 0,
+                "updated_at": "2027-01-02T02:13:04.925703",
+                "warehouses": [
+                  {
+                    "warehouse_id": 1,
+                    "warehouse_name": "主仓（上海）",
+                    "actual_qty": 100,
+                    "frozen_qty": 0,
+                    "available_qty": 100
+                  }
+                ]
+              },
+              "actual_qty": 100,
+              "available_qty": 100,
+              "reserved_qty": 0,
+              "frozen_qty": 0,
+              "pending_in_qty": 0,
+              "in_transit_qty": 0,
+              "shortage_qty": 0.0,
+              "stock_status": "ok",
+              "warehouses": [
+                {
+                  "warehouse_id": 1,
+                  "warehouse_name": "主仓（上海）",
+                  "actual_qty": 100,
+                  "frozen_qty": 0,
+                  "available_qty": 100
+                }
+              ],
+              "material_status": "active",
+              "material_status_label": "启用"
+            }
+          ],
+          "is_cycle": false,
+          "cycle_path": [],
+          "cycle_path_text": "",
+          "children_truncated": 0,
+          "bom_flags": [],
+          "children_status": "expandable",
+          "children_status_label": "可展开 3 项",
+          "child_count": 3,
+          "has_children": true,
+          "stock": {
+            "actual_qty": 0,
+            "reserved_qty": 0,
+            "frozen_qty": 0,
+            "available_qty": 0,
+            "pending_in_qty": 0,
+            "in_transit_qty": 0,
+            "updated_at": null,
+            "warehouses": []
+          },
+          "actual_qty": 0,
+          "available_qty": 0,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "shortage_qty": 20.0,
+          "stock_status": "shortage",
+          "warehouses": [],
+          "material_status": "active",
+          "material_status_label": "启用"
+        },
+        {
+          "node_id": "n6",
+          "parent_node_id": "n1",
+          "parent_product_id": 24,
+          "product_id": 22,
+          "product_sku": "SIM-RM-03",
+          "product_name": "SIM-标准紧固件",
+          "product_spec": "M8 不锈钢",
+          "unit": "套",
+          "level": 2,
+          "unit_qty": 6.0,
+          "quantity": 60.0,
+          "cumulative_qty": 60.0,
+          "required_qty": 60.0,
+          "loss_rate": 0.0,
+          "path": [
+            {
+              "product_id": 24,
+              "product_sku": "SIM-FG-01",
+              "product_name": "SIM-智能装配机"
+            },
+            {
+              "product_id": 22,
+              "product_sku": "SIM-RM-03",
+              "product_name": "SIM-标准紧固件"
+            }
+          ],
+          "path_ids": [
+            24,
+            22
+          ],
+          "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-RM-03 SIM-标准紧固件",
+          "has_bom": false,
+          "bom_id": null,
+          "bom_no": "",
+          "bom_version": "",
+          "bom_audit_status": "",
+          "bom_status": "",
+          "bom_is_active": false,
+          "sequence": 2,
+          "children": [],
+          "is_cycle": false,
+          "cycle_path": [],
+          "cycle_path_text": "",
+          "children_truncated": 0,
+          "bom_flags": [],
+          "children_status": "leaf",
+          "children_status_label": "末级物料",
+          "child_count": 0,
+          "has_children": false,
+          "stock": {
+            "actual_qty": 100,
+            "reserved_qty": 0,
+            "frozen_qty": 0,
+            "available_qty": 100,
+            "pending_in_qty": 0,
+            "in_transit_qty": 0,
+            "updated_at": "2027-01-02T02:13:04.925703",
+            "warehouses": [
+              {
+                "warehouse_id": 1,
+                "warehouse_name": "主仓（上海）",
+                "actual_qty": 100,
+                "frozen_qty": 0,
+                "available_qty": 100
+              }
+            ]
+          },
+          "actual_qty": 100,
+          "available_qty": 100,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "shortage_qty": 0.0,
+          "stock_status": "ok",
+          "warehouses": [
+            {
+              "warehouse_id": 1,
+              "warehouse_name": "主仓（上海）",
+              "actual_qty": 100,
+              "frozen_qty": 0,
+              "available_qty": 100
+            }
+          ],
+          "material_status": "active",
+          "material_status_label": "启用"
+        }
+      ],
+      "is_cycle": false,
+      "cycle_path": [],
+      "cycle_path_text": "",
+      "children_truncated": 0,
+      "bom_flags": [],
+      "children_status": "expandable",
+      "children_status_label": "可展开 2 项",
+      "child_count": 2,
+      "has_children": true,
+      "stock": {
+        "actual_qty": 2,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "available_qty": 2,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "updated_at": "2027-01-02T02:13:04.956237",
+        "warehouses": [
+          {
+            "warehouse_id": 1,
+            "warehouse_name": "主仓（上海）",
+            "actual_qty": 2,
+            "frozen_qty": 0,
+            "available_qty": 2
+          }
+        ]
+      },
+      "actual_qty": 2,
+      "available_qty": 2,
+      "reserved_qty": 0,
+      "frozen_qty": 0,
+      "pending_in_qty": 0,
+      "in_transit_qty": 0,
+      "shortage_qty": 8.0,
+      "stock_status": "shortage",
+      "warehouses": [
+        {
+          "warehouse_id": 1,
+          "warehouse_name": "主仓（上海）",
+          "actual_qty": 2,
+          "frozen_qty": 0,
+          "available_qty": 2
+        }
+      ],
+      "material_status": "active",
+      "material_status_label": "启用"
+    },
+    "rows": [
+      {
+        "node_id": "n1",
+        "parent_node_id": null,
+        "parent_product_id": null,
+        "product_id": 24,
+        "product_sku": "SIM-FG-01",
+        "product_name": "SIM-智能装配机",
+        "product_spec": "SIM-FG-01 标准版",
+        "unit": "台",
+        "level": 1,
+        "unit_qty": 1.0,
+        "quantity": 10.0,
+        "cumulative_qty": 10.0,
+        "required_qty": 10.0,
+        "loss_rate": 0.0,
+        "path": [
+          {
+            "product_id": 24,
+            "product_sku": "SIM-FG-01",
+            "product_name": "SIM-智能装配机"
+          }
+        ],
+        "path_ids": [
+          24
+        ],
+        "path_text": "SIM-FG-01 SIM-智能装配机",
+        "has_bom": true,
+        "bom_id": 2,
+        "bom_no": "BOM202701020002",
+        "bom_version": "V1.0",
+        "bom_audit_status": "approved",
+        "bom_status": "active",
+        "bom_is_active": true,
+        "sequence": 0,
+        "is_cycle": false,
+        "cycle_path": [],
+        "cycle_path_text": "",
+        "children_truncated": 0,
+        "bom_flags": [],
+        "children_status": "expandable",
+        "children_status_label": "可展开 2 项",
+        "child_count": 2,
+        "has_children": true,
+        "stock": {
+          "actual_qty": 2,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "available_qty": 2,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "updated_at": "2027-01-02T02:13:04.956237",
+          "warehouses": [
+            {
+              "warehouse_id": 1,
+              "warehouse_name": "主仓（上海）",
+              "actual_qty": 2,
+              "frozen_qty": 0,
+              "available_qty": 2
+            }
+          ]
+        },
+        "actual_qty": 2,
+        "available_qty": 2,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "shortage_qty": 8.0,
+        "stock_status": "shortage",
+        "warehouses": [
+          {
+            "warehouse_id": 1,
+            "warehouse_name": "主仓（上海）",
+            "actual_qty": 2,
+            "frozen_qty": 0,
+            "available_qty": 2
+          }
+        ],
+        "material_status": "active",
+        "material_status_label": "启用"
+      },
+      {
+        "node_id": "n2",
+        "parent_node_id": "n1",
+        "parent_product_id": 24,
+        "product_id": 23,
+        "product_sku": "SIM-SEMI-01",
+        "product_name": "SIM-驱动组件",
+        "product_spec": "半成品组件",
+        "unit": "套",
+        "level": 2,
+        "unit_qty": 2.0,
+        "quantity": 20.0,
+        "cumulative_qty": 20.0,
+        "required_qty": 20.0,
+        "loss_rate": 0.0,
+        "path": [
+          {
+            "product_id": 24,
+            "product_sku": "SIM-FG-01",
+            "product_name": "SIM-智能装配机"
+          },
+          {
+            "product_id": 23,
+            "product_sku": "SIM-SEMI-01",
+            "product_name": "SIM-驱动组件"
+          }
+        ],
+        "path_ids": [
+          24,
+          23
+        ],
+        "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件",
+        "has_bom": true,
+        "bom_id": 1,
+        "bom_no": "BOM202701020001",
+        "bom_version": "V1.0",
+        "bom_audit_status": "approved",
+        "bom_status": "active",
+        "bom_is_active": true,
+        "sequence": 1,
+        "is_cycle": false,
+        "cycle_path": [],
+        "cycle_path_text": "",
+        "children_truncated": 0,
+        "bom_flags": [],
+        "children_status": "expandable",
+        "children_status_label": "可展开 3 项",
+        "child_count": 3,
+        "has_children": true,
+        "stock": {
+          "actual_qty": 0,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "available_qty": 0,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "updated_at": null,
+          "warehouses": []
+        },
+        "actual_qty": 0,
+        "available_qty": 0,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "shortage_qty": 20.0,
+        "stock_status": "shortage",
+        "warehouses": [],
+        "material_status": "active",
+        "material_status_label": "启用"
+      },
+      {
+        "node_id": "n3",
+        "parent_node_id": "n2",
+        "parent_product_id": 23,
+        "product_id": 20,
+        "product_sku": "SIM-RM-01",
+        "product_name": "SIM-冷轧钢板",
+        "product_spec": "1.5mm Q235",
+        "unit": "张",
+        "level": 3,
+        "unit_qty": 2.0,
+        "quantity": 40.8,
+        "cumulative_qty": 40.8,
+        "required_qty": 40.8,
+        "loss_rate": 0.02,
+        "path": [
+          {
+            "product_id": 24,
+            "product_sku": "SIM-FG-01",
+            "product_name": "SIM-智能装配机"
+          },
+          {
+            "product_id": 23,
+            "product_sku": "SIM-SEMI-01",
+            "product_name": "SIM-驱动组件"
+          },
+          {
+            "product_id": 20,
+            "product_sku": "SIM-RM-01",
+            "product_name": "SIM-冷轧钢板"
+          }
+        ],
+        "path_ids": [
+          24,
+          23,
+          20
+        ],
+        "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件 → SIM-RM-01 SIM-冷轧钢板",
+        "has_bom": false,
+        "bom_id": null,
+        "bom_no": "",
+        "bom_version": "",
+        "bom_audit_status": "",
+        "bom_status": "",
+        "bom_is_active": false,
+        "sequence": 1,
+        "is_cycle": false,
+        "cycle_path": [],
+        "cycle_path_text": "",
+        "children_truncated": 0,
+        "bom_flags": [],
+        "children_status": "leaf",
+        "children_status_label": "末级物料",
+        "child_count": 0,
+        "has_children": false,
+        "stock": {
+          "actual_qty": 60,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "available_qty": 60,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "updated_at": "2027-01-02T02:13:04.868722",
+          "warehouses": [
+            {
+              "warehouse_id": 1,
+              "warehouse_name": "主仓（上海）",
+              "actual_qty": 60,
+              "frozen_qty": 0,
+              "available_qty": 60
+            }
+          ]
+        },
+        "actual_qty": 60,
+        "available_qty": 60,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "shortage_qty": 0.0,
+        "stock_status": "ok",
+        "warehouses": [
+          {
+            "warehouse_id": 1,
+            "warehouse_name": "主仓（上海）",
+            "actual_qty": 60,
+            "frozen_qty": 0,
+            "available_qty": 60
+          }
+        ],
+        "material_status": "active",
+        "material_status_label": "启用"
+      },
+      {
+        "node_id": "n4",
+        "parent_node_id": "n2",
+        "parent_product_id": 23,
+        "product_id": 21,
+        "product_sku": "SIM-RM-02",
+        "product_name": "SIM-丁腈橡胶",
+        "product_spec": "NBR 70A",
+        "unit": "千克",
+        "level": 3,
+        "unit_qty": 1.0,
+        "quantity": 20.4,
+        "cumulative_qty": 20.4,
+        "required_qty": 20.4,
+        "loss_rate": 0.02,
+        "path": [
+          {
+            "product_id": 24,
+            "product_sku": "SIM-FG-01",
+            "product_name": "SIM-智能装配机"
+          },
+          {
+            "product_id": 23,
+            "product_sku": "SIM-SEMI-01",
+            "product_name": "SIM-驱动组件"
+          },
+          {
+            "product_id": 21,
+            "product_sku": "SIM-RM-02",
+            "product_name": "SIM-丁腈橡胶"
+          }
+        ],
+        "path_ids": [
+          24,
+          23,
+          21
+        ],
+        "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件 → SIM-RM-02 SIM-丁腈橡胶",
+        "has_bom": false,
+        "bom_id": null,
+        "bom_no": "",
+        "bom_version": "",
+        "bom_audit_status": "",
+        "bom_status": "",
+        "bom_is_active": false,
+        "sequence": 2,
+        "is_cycle": false,
+        "cycle_path": [],
+        "cycle_path_text": "",
+        "children_truncated": 0,
+        "bom_flags": [],
+        "children_status": "leaf",
+        "children_status_label": "末级物料",
+        "child_count": 0,
+        "has_children": false,
+        "stock": {
+          "actual_qty": 40,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "available_qty": 40,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "updated_at": "2027-01-02T02:13:04.889314",
+          "warehouses": [
+            {
+              "warehouse_id": 1,
+              "warehouse_name": "主仓（上海）",
+              "actual_qty": 40,
+              "frozen_qty": 0,
+              "available_qty": 40
+            }
+          ]
+        },
+        "actual_qty": 40,
+        "available_qty": 40,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "shortage_qty": 0.0,
+        "stock_status": "ok",
+        "warehouses": [
+          {
+            "warehouse_id": 1,
+            "warehouse_name": "主仓（上海）",
+            "actual_qty": 40,
+            "frozen_qty": 0,
+            "available_qty": 40
+          }
+        ],
+        "material_status": "active",
+        "material_status_label": "启用"
+      },
+      {
+        "node_id": "n5",
+        "parent_node_id": "n2",
+        "parent_product_id": 23,
+        "product_id": 22,
+        "product_sku": "SIM-RM-03",
+        "product_name": "SIM-标准紧固件",
+        "product_spec": "M8 不锈钢",
+        "unit": "套",
+        "level": 3,
+        "unit_qty": 4.0,
+        "quantity": 80.0,
+        "cumulative_qty": 80.0,
+        "required_qty": 80.0,
+        "loss_rate": 0.0,
+        "path": [
+          {
+            "product_id": 24,
+            "product_sku": "SIM-FG-01",
+            "product_name": "SIM-智能装配机"
+          },
+          {
+            "product_id": 23,
+            "product_sku": "SIM-SEMI-01",
+            "product_name": "SIM-驱动组件"
+          },
+          {
+            "product_id": 22,
+            "product_sku": "SIM-RM-03",
+            "product_name": "SIM-标准紧固件"
+          }
+        ],
+        "path_ids": [
+          24,
+          23,
+          22
+        ],
+        "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-SEMI-01 SIM-驱动组件 → SIM-RM-03 SIM-标准紧固件",
+        "has_bom": false,
+        "bom_id": null,
+        "bom_no": "",
+        "bom_version": "",
+        "bom_audit_status": "",
+        "bom_status": "",
+        "bom_is_active": false,
+        "sequence": 3,
+        "is_cycle": false,
+        "cycle_path": [],
+        "cycle_path_text": "",
+        "children_truncated": 0,
+        "bom_flags": [],
+        "children_status": "leaf",
+        "children_status_label": "末级物料",
+        "child_count": 0,
+        "has_children": false,
+        "stock": {
+          "actual_qty": 100,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "available_qty": 100,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "updated_at": "2027-01-02T02:13:04.925703",
+          "warehouses": [
+            {
+              "warehouse_id": 1,
+              "warehouse_name": "主仓（上海）",
+              "actual_qty": 100,
+              "frozen_qty": 0,
+              "available_qty": 100
+            }
+          ]
+        },
+        "actual_qty": 100,
+        "available_qty": 100,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "shortage_qty": 0.0,
+        "stock_status": "ok",
+        "warehouses": [
+          {
+            "warehouse_id": 1,
+            "warehouse_name": "主仓（上海）",
+            "actual_qty": 100,
+            "frozen_qty": 0,
+            "available_qty": 100
+          }
+        ],
+        "material_status": "active",
+        "material_status_label": "启用"
+      },
+      {
+        "node_id": "n6",
+        "parent_node_id": "n1",
+        "parent_product_id": 24,
+        "product_id": 22,
+        "product_sku": "SIM-RM-03",
+        "product_name": "SIM-标准紧固件",
+        "product_spec": "M8 不锈钢",
+        "unit": "套",
+        "level": 2,
+        "unit_qty": 6.0,
+        "quantity": 60.0,
+        "cumulative_qty": 60.0,
+        "required_qty": 60.0,
+        "loss_rate": 0.0,
+        "path": [
+          {
+            "product_id": 24,
+            "product_sku": "SIM-FG-01",
+            "product_name": "SIM-智能装配机"
+          },
+          {
+            "product_id": 22,
+            "product_sku": "SIM-RM-03",
+            "product_name": "SIM-标准紧固件"
+          }
+        ],
+        "path_ids": [
+          24,
+          22
+        ],
+        "path_text": "SIM-FG-01 SIM-智能装配机 → SIM-RM-03 SIM-标准紧固件",
+        "has_bom": false,
+        "bom_id": null,
+        "bom_no": "",
+        "bom_version": "",
+        "bom_audit_status": "",
+        "bom_status": "",
+        "bom_is_active": false,
+        "sequence": 2,
+        "is_cycle": false,
+        "cycle_path": [],
+        "cycle_path_text": "",
+        "children_truncated": 0,
+        "bom_flags": [],
+        "children_status": "leaf",
+        "children_status_label": "末级物料",
+        "child_count": 0,
+        "has_children": false,
+        "stock": {
+          "actual_qty": 100,
+          "reserved_qty": 0,
+          "frozen_qty": 0,
+          "available_qty": 100,
+          "pending_in_qty": 0,
+          "in_transit_qty": 0,
+          "updated_at": "2027-01-02T02:13:04.925703",
+          "warehouses": [
+            {
+              "warehouse_id": 1,
+              "warehouse_name": "主仓（上海）",
+              "actual_qty": 100,
+              "frozen_qty": 0,
+              "available_qty": 100
+            }
+          ]
+        },
+        "actual_qty": 100,
+        "available_qty": 100,
+        "reserved_qty": 0,
+        "frozen_qty": 0,
+        "pending_in_qty": 0,
+        "in_transit_qty": 0,
+        "shortage_qty": 0.0,
+        "stock_status": "ok",
+        "warehouses": [
+          {
+            "warehouse_id": 1,
+            "warehouse_name": "主仓（上海）",
+            "actual_qty": 100,
+            "frozen_qty": 0,
+            "available_qty": 100
+          }
+        ],
+        "material_status": "active",
+        "material_status_label": "启用"
+      }
+    ],
+    "warnings": [],
+    "cycles": [],
+    "summary": {
+      "node_count": 6,
+      "leaf_count": 4,
+      "max_level": 3,
+      "cycle_count": 0,
+      "shortage_count": 2,
+      "total_shortage_qty": 28.0,
+      "truncated": false
+    },
+    "node_count": 6,
+    "truncated": false,
+    "generated_at": "2027-01-02T02:13:05.452518",
+    "id": 2
+  },
+  "onboarding": {
+    "onboarding": {
+      "id": 1,
+      "tenant_id": "default",
+      "status": "NOT_STARTED",
+      "company_name": "",
+      "company_short_name": "",
+      "credit_code": "",
+      "address": "",
+      "contact": "",
+      "contact_phone": "",
+      "currency": "CNY",
+      "timezone": "Asia/Shanghai",
+      "tax_rate": 13.0,
+      "fiscal_year_start": "01-01",
+      "skipped_steps": [],
+      "last_reason": "",
+      "started_by": "",
+      "started_at": null,
+      "activated_by": "",
+      "activated_at": null,
+      "updated_by": "",
+      "updated_at": "2027-01-02T02:13:05.487438",
+      "progress": 75,
+      "can_activate": true,
+      "is_fresh": false
+    },
+    "status": "NOT_STARTED",
+    "progress": 75,
+    "counts": {
+      "customers": 9,
+      "suppliers": 7,
+      "products": 24,
+      "warehouses": 3,
+      "locations": 6,
+      "boms": 2,
+      "stock_logs": 49,
+      "sales_orders": 64,
+      "purchase_orders": 4,
+      "production_orders": 0,
+      "archive_records": 0,
+      "opening_balances": 0,
+      "opening_accounts": 0,
+      "batches": 0,
+      "batches_completed": 0,
+      "batches_partial": 0,
+      "batches_failed": 0,
+      "batches_duplicate": 0,
+      "batches_rollback_pending": 0
+    },
+    "stages": [
+      {
+        "key": "profile",
+        "label": "企业基础设置",
+        "required": true,
+        "status": "pending"
+      },
+      {
+        "key": "master_data",
+        "label": "基础资料与 BOM",
+        "required": false,
+        "status": "done"
+      },
+      {
+        "key": "inventory_opening",
+        "label": "库存期初",
+        "required": false,
+        "status": "done"
+      },
+      {
+        "key": "history",
+        "label": "历史业务数据",
+        "required": false,
+        "status": "done"
+      },
+      {
+        "key": "finance_opening",
+        "label": "财务期初",
+        "required": false,
+        "status": "pending"
+      },
+      {
+        "key": "review_activate",
+        "label": "核对与正式启用",
+        "required": true,
+        "status": "ready"
+      }
+    ],
+    "checklist": [
+      {
+        "key": "profile",
+        "label": "企业基础信息",
+        "status": "pending",
+        "message": "尚未填写企业名称",
+        "stage": "profile",
+        "required": true,
+        "action": "profile"
+      },
+      {
+        "key": "master_data",
+        "label": "基础资料（客户/供应商/商品/仓库）",
+        "status": "done",
+        "message": "客户 9 / 供应商 7 / 商品 24 / 仓库 3",
+        "stage": "master_data",
+        "required": false,
+        "action": "master_data"
+      },
+      {
+        "key": "bom",
+        "label": "BOM 清单",
+        "status": "done",
+        "message": "已导入 2 个 BOM（草稿需审核后生效）",
+        "stage": "master_data",
+        "required": false,
+        "action": "master_data"
+      },
+      {
+        "key": "warehouse",
+        "label": "仓库与库位",
+        "status": "done",
+        "message": "仓库 3 个，库位 6 个",
+        "stage": "master_data",
+        "required": true,
+        "action": ""
+      },
+      {
+        "key": "opening_stock",
+        "label": "库存期初",
+        "status": "done",
+        "message": "库存流水 49 条，期初库存已通过库存服务入账",
+        "stage": "inventory_opening",
+        "required": false,
+        "action": "inventory_opening"
+      },
+      {
+        "key": "history",
+        "label": "历史业务数据",
+        "status": "done",
+        "message": "历史档案 0 条，销售/采购/生产单 68 张",
+        "stage": "history",
+        "required": false,
+        "action": "history"
+      },
+      {
+        "key": "finance_opening",
+        "label": "财务期初",
+        "status": "pending",
+        "message": "尚未导入财务期初",
+        "stage": "finance_opening",
+        "required": false,
+        "action": "finance_opening"
+      },
+      {
+        "key": "failed_batches",
+        "label": "失败/待处理批次",
+        "status": "done",
+        "message": "无失败或待回滚批次",
+        "stage": "review_activate",
+        "required": true,
+        "action": "batches"
+      }
+    ],
+    "errors": [],
+    "warnings": [],
+    "pending": [
+      {
+        "key": "profile",
+        "label": "企业基础信息",
+        "status": "pending",
+        "message": "尚未填写企业名称",
+        "stage": "profile",
+        "required": true,
+        "action": "profile"
+      },
+      {
+        "key": "finance_opening",
+        "label": "财务期初",
+        "status": "pending",
+        "message": "尚未导入财务期初",
+        "stage": "finance_opening",
+        "required": false,
+        "action": "finance_opening"
+      }
+    ],
+    "next_actions": [
+      {
+        "label": "填写企业基础信息",
+        "step": "profile"
+      }
+    ],
+    "quality": {
+      "score": 100,
+      "deductions": [],
+      "basis": "按失败批次、部分批次、重复批次、财务平衡/确认状态与低置信度映射实时计算"
+    },
+    "skipped_steps": [],
+    "batches": [],
+    "tenant_id": "default",
+    "tenant_note": "当前为单企业部署模式：业务主数据未按 tenant_id 分表；初始化/迁移批次/文件/状态按 tenant_id 隔离。多租户全业务隔离需独立架构改造，详见审计报告。",
+    "status_logs": []
+  },
+  "summary": {
+    "users": 9,
+    "customers": 9,
+    "suppliers": 7,
+    "products": 24,
+    "boms": 2
+  }
+}

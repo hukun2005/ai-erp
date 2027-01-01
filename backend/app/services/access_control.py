@@ -39,7 +39,7 @@ SYSTEM_ADMIN_ROLE = "admin"
 SCOPE_RESOURCES = ("sales", "purchase", "inventory", "customer", "supplier", "bom")
 # 新纳入数据范围的资源默认仍为全部可见，只有管理员显式配置后才收紧，
 # 避免给既有角色（销售/生产等已有 bom:view）带来不可见回归。
-RESOURCE_DEFAULT_SCOPE = {"bom": "all"}
+RESOURCE_DEFAULT_SCOPE = {"bom": "all", "supplier": "all"}
 SCOPE_TYPES = ("all", "own", "department", "warehouse", "customer", "supplier")
 # 多角色且多个角色都配置了显式规则时，取最宽松的一条（与角色权限并集保持一致）；
 # all 最宽，own 最窄，部门/指定对象介于两者之间。
