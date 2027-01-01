@@ -85,6 +85,9 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: 安装与服务端同主版本的 PostgreSQL 客户端（16）
         run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -sSf -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-16
           /usr/lib/postgresql/16/bin/pg_dump --version
