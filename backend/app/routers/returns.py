@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..audit import record
 from ..database import get_db
-from ..deps import require_perm
+from ..deps import require_any_perm, require_perm
+from ..permissions import user_has_permission
 from ..models import (
     Customer,
     PurchaseOrder,
@@ -145,11 +146,17 @@ def change_sales_status(
     payload: StatusUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("return:manage")),
+    user: User = Depends(require_any_perm("return:manage", "return:approve")),
 ):
     ret = _get_sales(db, return_id)
-    ensure_owner(ret.created_by, user, "操作")
     action = payload.action
+    if action in ("approve", "reject"):
+        if not user_has_permission(user, "return:approve"):
+            raise HTTPException(status_code=403, detail="当前账号无退货审批权限（return:approve）")
+    else:
+        if not user_has_permission(user, "return:manage"):
+            raise HTTPException(status_code=403, detail="当前账号无退货操作权限（return:manage）")
+        ensure_owner(ret.created_by, user, "操作")
     if action == "submit":
         approvals.ensure_status(ret, ("draft",), "提交审批")
         ret.approval_required = approval_flow.required_levels(
@@ -331,11 +338,17 @@ def change_purchase_status(
     payload: StatusUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("return:manage")),
+    user: User = Depends(require_any_perm("return:manage", "return:approve")),
 ):
     ret = _get_purchase(db, return_id)
-    ensure_owner(ret.created_by, user, "操作")
     action = payload.action
+    if action in ("approve", "reject"):
+        if not user_has_permission(user, "return:approve"):
+            raise HTTPException(status_code=403, detail="当前账号无退货审批权限（return:approve）")
+    else:
+        if not user_has_permission(user, "return:manage"):
+            raise HTTPException(status_code=403, detail="当前账号无退货操作权限（return:manage）")
+        ensure_owner(ret.created_by, user, "操作")
     if action == "submit":
         approvals.ensure_status(ret, ("draft",), "提交审批")
         ret.approval_required = approval_flow.required_levels(

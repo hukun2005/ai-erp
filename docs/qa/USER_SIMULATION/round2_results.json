@@ -1,0 +1,357 @@
+{
+  "phase": "round2",
+  "run": "185991",
+  "started_at": "2027-01-01T18:13:05.992Z",
+  "roles": {
+    "企业管理员": {
+      "tasks": [
+        {
+          "task": "管理员首次登录并进入企业初始化",
+          "role": "企业管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 2786,
+          "clicks": 3,
+          "form_inputs": 0,
+          "page_navigations": 0,
+          "api_calls": 27,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "管理员通过命令面板查找用户与角色",
+          "role": "企业管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 2678,
+          "clicks": 3,
+          "form_inputs": 1,
+          "page_navigations": 0,
+          "api_calls": 7,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "管理员核对多级 BOM 展开与期初库存",
+          "role": "企业管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 1501,
+          "clicks": 0,
+          "form_inputs": 0,
+          "page_navigations": 2,
+          "api_calls": 17,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "管理员上传客户历史文件并完成识别导入",
+          "role": "企业管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 2927,
+          "clicks": 6,
+          "form_inputs": 1,
+          "page_navigations": 1,
+          "api_calls": 15,
+          "api_errors": 0,
+          "page_errors": 0
+        }
+      ]
+    },
+    "销售人员": {
+      "tasks": [
+        {
+          "task": "销售登录后从首页新建销售订单",
+          "role": "销售人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 4095,
+          "clicks": 8,
+          "form_inputs": 3,
+          "page_navigations": 1,
+          "api_calls": 30,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "销售在我的工作台查看岗位待办并一键新建订单",
+          "role": "销售人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 1725,
+          "clicks": 2,
+          "form_inputs": 0,
+          "page_navigations": 1,
+          "api_calls": 11,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "销售从 AI 页面助手带着销售上下文进入 AI 助手",
+          "role": "销售人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 1508,
+          "clicks": 2,
+          "form_inputs": 0,
+          "page_navigations": 0,
+          "api_calls": 10,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "销售上传客户订单文件并确认识别草稿建单",
+          "role": "销售人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 4874,
+          "clicks": 5,
+          "form_inputs": 3,
+          "page_navigations": 2,
+          "api_calls": 38,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "销售创建退货申请并关联原订单提交审批",
+          "role": "销售人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 4309,
+          "clicks": 9,
+          "form_inputs": 4,
+          "page_navigations": 2,
+          "api_calls": 31,
+          "api_errors": 0,
+          "page_errors": 0
+        }
+      ]
+    },
+    "财务人员": {
+      "tasks": [
+        {
+          "task": "财务审批销售订单并登记收款核销",
+          "role": "财务人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 5089,
+          "clicks": 5,
+          "form_inputs": 3,
+          "page_navigations": 3,
+          "api_calls": 41,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "财务审批采购订单",
+          "role": "财务人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 3115,
+          "clicks": 3,
+          "form_inputs": 2,
+          "page_navigations": 2,
+          "api_calls": 30,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "财务登记采购付款并核销应付",
+          "role": "财务人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 4473,
+          "clicks": 4,
+          "form_inputs": 3,
+          "page_navigations": 2,
+          "api_calls": 34,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "财务登记生产订单收款并查看总账报表",
+          "role": "财务人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 3787,
+          "clicks": 3,
+          "form_inputs": 3,
+          "page_navigations": 3,
+          "api_calls": 38,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "财务审批销售退货并校验库存回补",
+          "role": "财务人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 3566,
+          "clicks": 3,
+          "form_inputs": 2,
+          "page_navigations": 2,
+          "api_calls": 29,
+          "api_errors": 0,
+          "page_errors": 1
+        }
+      ]
+    },
+    "仓库管理员": {
+      "tasks": [
+        {
+          "task": "仓管接收销售出库任务并确认出库",
+          "role": "仓库管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 5418,
+          "clicks": 7,
+          "form_inputs": 2,
+          "page_navigations": 3,
+          "api_calls": 33,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "仓管办理采购入库并核对库存增加",
+          "role": "仓库管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 3076,
+          "clicks": 3,
+          "form_inputs": 2,
+          "page_navigations": 2,
+          "api_calls": 25,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "仓管完成生产驱动订单出库",
+          "role": "仓库管理员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 4598,
+          "clicks": 7,
+          "form_inputs": 2,
+          "page_navigations": 2,
+          "api_calls": 25,
+          "api_errors": 0,
+          "page_errors": 0
+        }
+      ]
+    },
+    "企业经营者": {
+      "tasks": [
+        {
+          "task": "经营者登录查看驾驶舱销售与回款",
+          "role": "企业经营者",
+          "ok": true,
+          "error": "",
+          "duration_ms": 2067,
+          "clicks": 2,
+          "form_inputs": 2,
+          "page_navigations": 1,
+          "api_calls": 28,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "经营者用 AI 查询经营数据并查看驾驶舱",
+          "role": "企业经营者",
+          "ok": true,
+          "error": "",
+          "duration_ms": 6108,
+          "clicks": 3,
+          "form_inputs": 3,
+          "page_navigations": 2,
+          "api_calls": 37,
+          "api_errors": 0,
+          "page_errors": 0
+        }
+      ]
+    },
+    "生产计划员": {
+      "tasks": [
+        {
+          "task": "生产登录运行 MRP 查看缺料与采购建议",
+          "role": "生产计划员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 3582,
+          "clicks": 1,
+          "form_inputs": 2,
+          "page_navigations": 3,
+          "api_calls": 32,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "生产新建半成品工单并完成领料报工完工",
+          "role": "生产计划员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 12745,
+          "clicks": 21,
+          "form_inputs": 4,
+          "page_navigations": 1,
+          "api_calls": 52,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "生产新建成品工单并完成领料报工完工入库",
+          "role": "生产计划员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 11767,
+          "clicks": 20,
+          "form_inputs": 2,
+          "page_navigations": 0,
+          "api_calls": 32,
+          "api_errors": 0,
+          "page_errors": 0
+        },
+        {
+          "task": "车间人员查看生产工单与进度",
+          "role": "生产计划员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 1625,
+          "clicks": 1,
+          "form_inputs": 2,
+          "page_navigations": 2,
+          "api_calls": 21,
+          "api_errors": 0,
+          "page_errors": 0
+        }
+      ]
+    },
+    "采购人员": {
+      "tasks": [
+        {
+          "task": "采购登录新建多物料采购订单并提交审批",
+          "role": "采购人员",
+          "ok": true,
+          "error": "",
+          "duration_ms": 5150,
+          "clicks": 8,
+          "form_inputs": 3,
+          "page_navigations": 4,
+          "api_calls": 39,
+          "api_errors": 0,
+          "page_errors": 0
+        }
+      ]
+    }
+  },
+  "chains": {},
+  "issues": [],
+  "finished_at": "2027-01-01T18:14:48.727Z",
+  "summary": {
+    "api_errors": [],
+    "page_errors": [
+      "NotFoundError: Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node."
+    ],
+    "failed_tasks": 0
+  }
+}

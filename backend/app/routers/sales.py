@@ -13,7 +13,7 @@ from ..audit import record
 from ..config import settings
 from ..database import get_db
 from ..db_tx import retry_tx_endpoint
-from ..deps import require_perm
+from ..deps import require_any_perm, require_perm
 from ..models import Customer, Product, SalesOrder, SalesOrderItem, User
 from ..permissions import user_has_permission
 from ..schemas import SalesOrderCreate, SalesOrderUpdate, StatusUpdate
@@ -74,7 +74,7 @@ def list_orders(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("sales:view")),
+    user: User = Depends(require_any_perm("sales:view", "outbound:view", "outbound:manage")),
 ):
     stmt = select(SalesOrder).join(Customer)
     stmt = data_scope_service.apply(
@@ -121,7 +121,7 @@ def list_orders(
 def get_order(
     order_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("sales:view")),
+    user: User = Depends(require_any_perm("sales:view", "outbound:view", "outbound:manage")),
 ):
     order = _get_order(db, order_id, user)
     data = field_guard.mask_order_prices(db, user, "sales", serialize_sales_order(order))

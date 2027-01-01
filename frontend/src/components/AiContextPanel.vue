@@ -60,7 +60,21 @@ function open() {
 
 function goAi() {
   visible.value = false
-  router.push('/ai')
+  router.push({
+    path: '/ai',
+    query: {
+      tab: 'assistant',
+      context: moduleKey.value,
+      title: pageTitle.value,
+      path: route.fullPath,
+    },
+  })
+}
+
+function goItem(item) {
+  if (!item?.link) return
+  visible.value = false
+  router.push(item.link)
 }
 
 watch(
@@ -92,7 +106,13 @@ watch(
         <section class="block">
           <h3>风险与异常（真实数据）</h3>
           <div v-if="!risks.length" class="empty">当前没有风险条目</div>
-          <div v-for="(item, index) in risks" :key="index" class="row">
+          <div
+            v-for="(item, index) in risks"
+            :key="index"
+            class="row"
+            :class="{ clickable: item.link }"
+            @click="goItem(item)"
+          >
             <strong>{{ item.title || item.name || item.type }}</strong>
             <span>{{ item.detail || item.message || '' }}</span>
           </div>
@@ -101,7 +121,13 @@ watch(
         <section class="block">
           <h3>最近消息</h3>
           <div v-if="!messages.length" class="empty">暂无消息</div>
-          <div v-for="item in messages" :key="item.id" class="row">
+          <div
+            v-for="item in messages"
+            :key="item.id"
+            class="row"
+            :class="{ clickable: item.link }"
+            @click="goItem(item)"
+          >
             <strong>{{ item.title }}</strong>
             <span>{{ item.content || '' }}</span>
           </div>
@@ -176,6 +202,14 @@ watch(
   gap: 2px;
   padding: 6px 0;
   border-bottom: 1px dashed var(--erp-border-subtle);
+}
+
+.row.clickable {
+  cursor: pointer;
+}
+
+.row.clickable:hover strong {
+  color: var(--erp-primary);
 }
 
 .row strong {

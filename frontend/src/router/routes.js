@@ -26,6 +26,7 @@ export const workspaceRoutes = [
       icon: 'HomeFilled',
       group: '经营工作台',
       desc: '我的待办、审批、异常、消息、最近访问与 AI 建议',
+      keywords: ['岗位工作台', '今日待办', '快捷工作', '我的任务'],
     },
   },
   {
@@ -38,6 +39,7 @@ export const workspaceRoutes = [
       perm: 'finance:view',
       group: '经营工作台',
       desc: '健康评分、经营异常、现金流预测与决策闭环',
+      keywords: ['驾驶舱', '经营分析', '现金流', '利润', '经营日报', '风险预警'],
     },
   },
   {
@@ -58,9 +60,10 @@ export const workspaceRoutes = [
     meta: {
       title: '待办审批',
       icon: 'CircleCheck',
-      permAny: ['sales:approve', 'purchase:approve'],
+      permAny: ['sales:approve', 'purchase:approve', 'return:approve'],
       group: '经营工作台',
       desc: '销售、采购订单待审批，通过后生效',
+      keywords: ['审批中心', '待审批', '订单审批', '退货审批'],
     },
   },
   {
@@ -121,6 +124,7 @@ export const workspaceRoutes = [
       title: '销售中心',
       icon: 'Sell',
       group: '销售管理',
+      keywords: ['销售订单', '客户订单', '销售出库', '发货', '销售退货', '报价', '回款'],
       permAny: ['quote:view', 'sales:view', 'outbound:view', 'return:view', 'return:manage'],
       desc: '报价、订单、出库与退货统一入口',
     },
@@ -195,6 +199,7 @@ export const workspaceRoutes = [
       title: '采购中心',
       icon: 'ShoppingCart',
       group: '采购管理',
+      keywords: ['采购订单', '采购申请', '采购入库', '采购退货', '供应商', '比价', '询价'],
       permAny: ['requisition:view', 'purchase:view', 'inbound:view'],
       desc: '采购申请、询价、订单与入库结算统一入口',
     },
@@ -259,6 +264,7 @@ export const workspaceRoutes = [
       perm: 'bom:view',
       group: 'BOM 与工程',
       desc: 'BOM 清单、工作台、版本与成本统一入口',
+      keywords: ['BOM', '物料清单', '多级展开', 'BOM 工作台', '替代料'],
     },
   },
   {
@@ -282,6 +288,7 @@ export const workspaceRoutes = [
       icon: 'Cpu',
       perm: 'production:view',
       group: '生产管理',
+      keywords: ['生产订单', 'MRP', '缺料', '排产', '生产领料', '完工入库', '生产报工', '工单'],
       desc: '生产订单与协同排程统一入口',
     },
   },
@@ -383,6 +390,7 @@ export const workspaceRoutes = [
       group: '库存仓储',
       permAny: ['inbound:view', 'transfer:view', 'inventory:view', 'stocktake:view', 'warehouse:manage'],
       desc: '入库、调拨、调整、盘点与库位统一入口',
+      keywords: ['入库', '出库', '调拨', '盘点', '库存', '库位', '仓储'],
     },
   },
   {
@@ -457,6 +465,7 @@ export const workspaceRoutes = [
       group: '财务管理',
       permAny: ['finance:view', 'payable:view', 'invoice:view', 'ledger:view', 'bank:view'],
       desc: '分析、应收应付、对账、发票、总账、税务与银行对账统一入口',
+      keywords: ['应收', '应付', '收款', '付款', '核销', '对账', '凭证', '总账', '财务报表', '现金流'],
     },
   },
   {
@@ -683,6 +692,7 @@ export const workspaceRoutes = [
       title: '系统管理中心',
       icon: 'Setting',
       group: '系统设置',
+      keywords: ['用户与角色', '用户管理', '角色权限', '员工账号', '权限配置', '审批流', '打印模板', '系统设置', '操作日志'],
       permAny: [
         'user:manage',
         'audit:view',
@@ -714,6 +724,7 @@ export const workspaceRoutes = [
     meta: {
       title: '企业初始化与数据迁移',
       icon: 'Guide',
+      keywords: ['企业初始化', '数据迁移', '历史数据', '期初库存', '期初余额', '导入客户', '导入商品', '企业启用'],
       permAny: [
         'onboarding:view',
         'onboarding:import',

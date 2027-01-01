@@ -12,7 +12,7 @@ from .. import list_filters
 from ..audit import record
 from ..database import get_db
 from ..db_tx import retry_tx_endpoint
-from ..deps import get_current_user, require_perm
+from ..deps import get_current_user, require_any_perm, require_perm
 from ..models import Product, PurchaseOrder, PurchaseOrderItem, Supplier, User
 from ..permissions import user_has_permission
 from ..schemas import PurchaseOrderCreate, PurchaseOrderUpdate, StatusUpdate
@@ -87,7 +87,7 @@ def list_orders(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("purchase:view")),
+    user: User = Depends(require_any_perm("purchase:view", "purchase:receive")),
 ):
     stmt = select(PurchaseOrder).join(Supplier)
     stmt = data_scope_service.apply(
@@ -132,7 +132,7 @@ def list_orders(
 def order_receipts(
     order_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("purchase:view")),
+    user: User = Depends(require_any_perm("purchase:view", "purchase:receive")),
 ):
     order = _get_order(db, order_id, user)
     return purchasing.receipt_summary(db, order)
@@ -142,7 +142,7 @@ def order_receipts(
 def get_order(
     order_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_perm("purchase:view")),
+    user: User = Depends(require_any_perm("purchase:view", "purchase:receive")),
 ):
     return field_guard.mask_order_prices(
         db, user, "purchase", serialize_purchase_order(_get_order(db, order_id, user))
