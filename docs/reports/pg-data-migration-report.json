@@ -1,0 +1,3094 @@
+{
+  "started_at": "2027-01-01T21:33:16",
+  "source": {
+    "path": "C:\\Users\\hukun\\Documents\\Trae-CN\\temp_20261226_02\\ai-erp\\backend\\erp.db",
+    "size_bytes": 5509120,
+    "sha256": "671c7f866372a5df9c70370b903a310c3cfd45f644c18e5a954682e61e8824d0",
+    "tables": 201,
+    "rows": 2059,
+    "foreign_key_violations": 0
+  },
+  "target": {
+    "host": "127.0.0.1",
+    "port": 55432,
+    "database": "ai_erp_migrated2",
+    "driver": "postgresql+psycopg2",
+    "schema": {
+      "alembic_revision": "2e367ef6b145",
+      "table_count": 202
+    }
+  },
+  "mode": "migrate",
+  "warnings": [],
+  "backup": {
+    "path": "C:\\Users\\hukun\\AppData\\Local\\Temp\\pg16\\sqlite-backup\\sqlite-backup-20270101-213316.db",
+    "size_bytes": 5509120,
+    "sha256": "5a274d88bfe94f6828e6299d472629d6e20bbcc46e2a12d19bc65de03b2b2c1f",
+    "integrity": "ok"
+  },
+  "tables_to_migrate": 201,
+  "sequences_synced": 200,
+  "copy": [
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "account_periods",
+      "order": 1
+    },
+    {
+      "rows": 38,
+      "batches": 1,
+      "seconds": 0.005,
+      "table": "accounts",
+      "order": 2
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_action_logs",
+      "order": 3
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_budget_policies",
+      "order": 4
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_fallback_events",
+      "order": 5
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_provider_configs",
+      "order": 6
+    },
+    {
+      "rows": 3,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "ai_task_routes",
+      "order": 7
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_usage_records",
+      "order": 8
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "alert_logs",
+      "order": 9
+    },
+    {
+      "rows": 1,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "alert_rules",
+      "order": 10
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "alert_states",
+      "order": 11
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "api_clients",
+      "order": 12
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "api_rate_limit_counters",
+      "order": 13
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "approval_delegations",
+      "order": 14
+    },
+    {
+      "rows": 54,
+      "batches": 1,
+      "seconds": 0.005,
+      "table": "approval_logs",
+      "order": 15
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "approval_rules",
+      "order": 16
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "approval_slas",
+      "order": 17
+    },
+    {
+      "rows": 36,
+      "batches": 1,
+      "seconds": 0.007,
+      "table": "approval_snapshots",
+      "order": 18
+    },
+    {
+      "rows": 562,
+      "batches": 1,
+      "seconds": 0.048,
+      "table": "audit_logs",
+      "order": 19
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "automation_rules",
+      "order": 20
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_outbox",
+      "order": 21
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_repairs",
+      "order": 22
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_task_metrics",
+      "order": 23
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_tasks",
+      "order": 24
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "bank_statements",
+      "order": 25
+    },
+    {
+      "rows": 4,
+      "batches": 1,
+      "seconds": 0.004,
+      "table": "bom_custom_fields",
+      "order": 26
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "bom_grid_views",
+      "order": 27
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_field_aliases",
+      "order": 28
+    },
+    {
+      "rows": 403,
+      "batches": 1,
+      "seconds": 0.044,
+      "table": "business_field_definitions",
+      "order": 29
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_field_permissions",
+      "order": 30
+    },
+    {
+      "rows": 1,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "business_field_registry_versions",
+      "order": 31
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_print_history",
+      "order": 32
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_print_snapshots",
+      "order": 33
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_print_template_versions",
+      "order": 34
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_print_templates",
+      "order": 35
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_tag_assignments",
+      "order": 36
+    },
+    {
+      "rows": 34,
+      "batches": 1,
+      "seconds": 0.005,
+      "table": "business_tag_definitions",
+      "order": 37
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_view_configs",
+      "order": 38
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "business_view_versions",
+      "order": 39
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "capa_records",
+      "order": 40
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "consistency_checks",
+      "order": 41
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "consistency_issues",
+      "order": 42
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "credit_overrides",
+      "order": 43
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "credit_policies",
+      "order": 44
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "customer_order_knowledge",
+      "order": 45
+    },
+    {
+      "rows": 8,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "customers",
+      "order": 46
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "data_scope_change_logs",
+      "order": 47
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "data_scope_rules",
+      "order": 48
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "decision_records",
+      "order": 49
+    },
+    {
+      "rows": 30,
+      "batches": 1,
+      "seconds": 0.005,
+      "table": "document_import_mapping_rules",
+      "order": 50
+    },
+    {
+      "rows": 12,
+      "batches": 1,
+      "seconds": 0.013,
+      "table": "document_import_tasks",
+      "order": 51
+    },
+    {
+      "rows": 5,
+      "batches": 1,
+      "seconds": 0.004,
+      "table": "document_import_templates",
+      "order": 52
+    },
+    {
+      "rows": 7,
+      "batches": 1,
+      "seconds": 0.006,
+      "table": "document_links",
+      "order": 53
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_recognitions",
+      "order": 54
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_templates",
+      "order": 55
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "enterprise_onboarding",
+      "order": 56
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "feishu_configs",
+      "order": 57
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "generated_documents",
+      "order": 58
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "invoices",
+      "order": 59
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "migration_batches",
+      "order": 60
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "migration_mapping_profiles",
+      "order": 61
+    },
+    {
+      "rows": 2,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "name_aliases",
+      "order": 62
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "onboarding_status_logs",
+      "order": 63
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "opening_account_balances",
+      "order": 64
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "opening_balances",
+      "order": 65
+    },
+    {
+      "rows": 29,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "permission_change_logs",
+      "order": 66
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "phone_verification_codes",
+      "order": 67
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "prediction_snapshots",
+      "order": 68
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "print_jobs",
+      "order": 69
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "print_template_uploads",
+      "order": 70
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_automation_runs",
+      "order": 71
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_learning_logs",
+      "order": 72
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_lines",
+      "order": 73
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_plan_versions",
+      "order": 74
+    },
+    {
+      "rows": 1,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "production_settings",
+      "order": 75
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_simulation_scenarios",
+      "order": 76
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_work_calendars",
+      "order": 77
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "quality_standards",
+      "order": 78
+    },
+    {
+      "rows": 16,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "role_templates",
+      "order": 79
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "sales_order_intake_files",
+      "order": 80
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "sales_order_product_mappings",
+      "order": 81
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "setup_step_progress",
+      "order": 82
+    },
+    {
+      "rows": 5,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "suppliers",
+      "order": 83
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "system_settings",
+      "order": 84
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "unit_groups",
+      "order": 85
+    },
+    {
+      "rows": 6,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "users",
+      "order": 86
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "voucher_lines",
+      "order": 87
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "vouchers",
+      "order": 88
+    },
+    {
+      "rows": 3,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "warehouses",
+      "order": 89
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "webhook_endpoints",
+      "order": 90
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_model_configs",
+      "order": 91
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "api_idempotency_keys",
+      "order": 92
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "automation_runs",
+      "order": 93
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_task_attempts",
+      "order": 94
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_task_events",
+      "order": 95
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "autonomous_task_steps",
+      "order": 96
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "bank_statement_matches",
+      "order": 97
+    },
+    {
+      "rows": 4,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "bom_custom_values",
+      "order": 98
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_field_mappings",
+      "order": 99
+    },
+    {
+      "rows": 16,
+      "batches": 1,
+      "seconds": 0.004,
+      "table": "document_import_rows",
+      "order": 100
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_print_records",
+      "order": 101
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_template_versions",
+      "order": 102
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "migration_archive_records",
+      "order": 103
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "migration_batch_rows",
+      "order": 104
+    },
+    {
+      "rows": 72,
+      "batches": 1,
+      "seconds": 0.004,
+      "table": "notifications",
+      "order": 105
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "payments",
+      "order": 106
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_equipments",
+      "order": 107
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_line_maintenances",
+      "order": 108
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_shift_handovers",
+      "order": 109
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_shifts",
+      "order": 110
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_staffing_configs",
+      "order": 111
+    },
+    {
+      "rows": 44,
+      "batches": 1,
+      "seconds": 0.005,
+      "table": "products",
+      "order": 112
+    },
+    {
+      "rows": 14,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "purchase_orders",
+      "order": 113
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "sales_order_intakes",
+      "order": 114
+    },
+    {
+      "rows": 104,
+      "batches": 1,
+      "seconds": 0.009,
+      "table": "sales_orders",
+      "order": 115
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "statement_snapshots",
+      "order": 116
+    },
+    {
+      "rows": 2,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "stock_adjustments",
+      "order": 117
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "stocktake_orders",
+      "order": 118
+    },
+    {
+      "rows": 6,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "storage_locations",
+      "order": 119
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "supplier_payments",
+      "order": 120
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "supplier_statements",
+      "order": 121
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "transfer_orders",
+      "order": 122
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "unit_conversions",
+      "order": 123
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "user_permission_grants",
+      "order": 124
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "user_role_bindings",
+      "order": 125
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "wave_pick_tasks",
+      "order": 126
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "webhook_deliveries",
+      "order": 127
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_model_capabilities",
+      "order": 128
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ai_model_health_checks",
+      "order": 129
+    },
+    {
+      "rows": 15,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "boms",
+      "order": 130
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_events",
+      "order": 131
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "document_product_aliases",
+      "order": 132
+    },
+    {
+      "rows": 3,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "inbound_orders",
+      "order": 133
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "non_conformance_reports",
+      "order": 134
+    },
+    {
+      "rows": 10,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "outbound_orders",
+      "order": 135
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "payment_allocations",
+      "order": 136
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_bom_versions",
+      "order": 137
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_capacity_models",
+      "order": 138
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_equipment_faults",
+      "order": 139
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_equipment_runs",
+      "order": 140
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_line_capabilities",
+      "order": 141
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_maintenance_plans",
+      "order": 142
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_policies",
+      "order": 143
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_route_versions",
+      "order": 144
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_sales_profit",
+      "order": 145
+    },
+    {
+      "rows": 63,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "purchase_inquiries",
+      "order": 146
+    },
+    {
+      "rows": 14,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "purchase_order_items",
+      "order": 147
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "purchase_requisitions",
+      "order": 148
+    },
+    {
+      "rows": 1,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "purchase_returns",
+      "order": 149
+    },
+    {
+      "rows": 8,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "quality_inspections",
+      "order": 150
+    },
+    {
+      "rows": 2,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "quotations",
+      "order": 151
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "sales_order_intake_fields",
+      "order": 152
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "sales_order_intake_versions",
+      "order": 153
+    },
+    {
+      "rows": 169,
+      "batches": 1,
+      "seconds": 0.005,
+      "table": "sales_order_items",
+      "order": 154
+    },
+    {
+      "rows": 4,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "sales_returns",
+      "order": 155
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "share_tokens",
+      "order": 156
+    },
+    {
+      "rows": 2,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "stock_adjustment_items",
+      "order": 157
+    },
+    {
+      "rows": 48,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "stock_balances",
+      "order": 158
+    },
+    {
+      "rows": 58,
+      "batches": 1,
+      "seconds": 0.004,
+      "table": "stock_logs",
+      "order": 159
+    },
+    {
+      "rows": 14,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "stock_reservations",
+      "order": 160
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "stocktake_items",
+      "order": 161
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "supplier_payment_allocations",
+      "order": 162
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "transfer_items",
+      "order": 163
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "verification_codes",
+      "order": 164
+    },
+    {
+      "rows": 18,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "bom_items",
+      "order": 165
+    },
+    {
+      "rows": 3,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "inbound_items",
+      "order": 166
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "ncr_dispositions",
+      "order": 167
+    },
+    {
+      "rows": 10,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "outbound_items",
+      "order": 168
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_capacity_model_versions",
+      "order": 169
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_maintenance_tasks",
+      "order": 170
+    },
+    {
+      "rows": 12,
+      "batches": 1,
+      "seconds": 0.004,
+      "table": "production_orders",
+      "order": 171
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "purchase_inquiry_quotes",
+      "order": 172
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "purchase_requisition_items",
+      "order": 173
+    },
+    {
+      "rows": 1,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "purchase_return_items",
+      "order": 174
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "quality_inspection_items",
+      "order": 175
+    },
+    {
+      "rows": 2,
+      "batches": 1,
+      "seconds": 0.001,
+      "table": "quotation_items",
+      "order": 176
+    },
+    {
+      "rows": 4,
+      "batches": 1,
+      "seconds": 0.002,
+      "table": "sales_return_items",
+      "order": 177
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "bom_item_substitutes",
+      "order": 178
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_ai_decisions",
+      "order": 179
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_batches",
+      "order": 180
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_change_requests",
+      "order": 181
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_cost_items",
+      "order": 182
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_cost_settlements",
+      "order": 183
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_exceptions",
+      "order": 184
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_expenses",
+      "order": 185
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_finished_receipts",
+      "order": 186
+    },
+    {
+      "rows": 2,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "production_issue_requests",
+      "order": 187
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_knowledge_samples",
+      "order": 188
+    },
+    {
+      "rows": 14,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "production_materials",
+      "order": 189
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_order_version_locks",
+      "order": 190
+    },
+    {
+      "rows": 60,
+      "batches": 1,
+      "seconds": 0.003,
+      "table": "production_processes",
+      "order": 191
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_reports",
+      "order": 192
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_step_reports",
+      "order": 193
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "wave_pick_lines",
+      "order": 194
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_batch_movements",
+      "order": 195
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_batch_trace_links",
+      "order": 196
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_material_allocations",
+      "order": 197
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_material_ledger",
+      "order": 198
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_overissues",
+      "order": 199
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_damage_records",
+      "order": 200
+    },
+    {
+      "rows": 0,
+      "batches": 0,
+      "seconds": 0.0,
+      "table": "production_return_records",
+      "order": 201
+    }
+  ],
+  "verification": {
+    "passed": true,
+    "problems": [],
+    "table_reports": [
+      {
+        "table": "account_periods",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "accounts",
+        "source_rows": 38,
+        "target_rows": 38,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_action_logs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_budget_policies",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_fallback_events",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_provider_configs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_task_routes",
+        "source_rows": 3,
+        "target_rows": 3,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_usage_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "alert_logs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "alert_rules",
+        "source_rows": 1,
+        "target_rows": 1,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "alert_states",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "api_clients",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "api_rate_limit_counters",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "approval_delegations",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "approval_logs",
+        "source_rows": 54,
+        "target_rows": 54,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "approval_rules",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "approval_slas",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "approval_snapshots",
+        "source_rows": 36,
+        "target_rows": 36,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "audit_logs",
+        "source_rows": 562,
+        "target_rows": 562,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "automation_rules",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_outbox",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_repairs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_task_metrics",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_tasks",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bank_statements",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bom_custom_fields",
+        "source_rows": 4,
+        "target_rows": 4,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bom_grid_views",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_field_aliases",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_field_definitions",
+        "source_rows": 403,
+        "target_rows": 403,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_field_permissions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_field_registry_versions",
+        "source_rows": 1,
+        "target_rows": 1,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_print_history",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_print_snapshots",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_print_template_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_print_templates",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_tag_assignments",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_tag_definitions",
+        "source_rows": 34,
+        "target_rows": 34,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_view_configs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "business_view_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "capa_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "consistency_checks",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "consistency_issues",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "credit_overrides",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "credit_policies",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "customer_order_knowledge",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "customers",
+        "source_rows": 8,
+        "target_rows": 8,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "data_scope_change_logs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "data_scope_rules",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "decision_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_import_mapping_rules",
+        "source_rows": 30,
+        "target_rows": 30,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_import_tasks",
+        "source_rows": 12,
+        "target_rows": 12,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_import_templates",
+        "source_rows": 5,
+        "target_rows": 5,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_links",
+        "source_rows": 7,
+        "target_rows": 7,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_recognitions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_templates",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "enterprise_onboarding",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "feishu_configs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "generated_documents",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "invoices",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "migration_batches",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "migration_mapping_profiles",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "name_aliases",
+        "source_rows": 2,
+        "target_rows": 2,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "onboarding_status_logs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "opening_account_balances",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "opening_balances",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "permission_change_logs",
+        "source_rows": 29,
+        "target_rows": 29,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "phone_verification_codes",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "prediction_snapshots",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "print_jobs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "print_template_uploads",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_automation_runs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_learning_logs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_lines",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_plan_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_settings",
+        "source_rows": 1,
+        "target_rows": 1,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_simulation_scenarios",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_work_calendars",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "quality_standards",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "role_templates",
+        "source_rows": 16,
+        "target_rows": 16,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_order_intake_files",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_order_product_mappings",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "setup_step_progress",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "suppliers",
+        "source_rows": 5,
+        "target_rows": 5,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "system_settings",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "unit_groups",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "users",
+        "source_rows": 6,
+        "target_rows": 6,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "voucher_lines",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "vouchers",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "warehouses",
+        "source_rows": 3,
+        "target_rows": 3,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "webhook_endpoints",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_model_configs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "api_idempotency_keys",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "automation_runs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_task_attempts",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_task_events",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "autonomous_task_steps",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bank_statement_matches",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bom_custom_values",
+        "source_rows": 4,
+        "target_rows": 4,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_field_mappings",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_import_rows",
+        "source_rows": 16,
+        "target_rows": 16,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_print_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_template_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "migration_archive_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "migration_batch_rows",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "notifications",
+        "source_rows": 72,
+        "target_rows": 72,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "payments",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_equipments",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_line_maintenances",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_shift_handovers",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_shifts",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_staffing_configs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "products",
+        "source_rows": 44,
+        "target_rows": 44,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_orders",
+        "source_rows": 14,
+        "target_rows": 14,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_order_intakes",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_orders",
+        "source_rows": 104,
+        "target_rows": 104,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "statement_snapshots",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stock_adjustments",
+        "source_rows": 2,
+        "target_rows": 2,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stocktake_orders",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "storage_locations",
+        "source_rows": 6,
+        "target_rows": 6,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "supplier_payments",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "supplier_statements",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "transfer_orders",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "unit_conversions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "user_permission_grants",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "user_role_bindings",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "wave_pick_tasks",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "webhook_deliveries",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_model_capabilities",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ai_model_health_checks",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "boms",
+        "source_rows": 15,
+        "target_rows": 15,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_events",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "document_product_aliases",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "inbound_orders",
+        "source_rows": 3,
+        "target_rows": 3,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "non_conformance_reports",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "outbound_orders",
+        "source_rows": 10,
+        "target_rows": 10,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "payment_allocations",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_bom_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_capacity_models",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_equipment_faults",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_equipment_runs",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_line_capabilities",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_maintenance_plans",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_policies",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_route_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_sales_profit",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_inquiries",
+        "source_rows": 63,
+        "target_rows": 63,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_order_items",
+        "source_rows": 14,
+        "target_rows": 14,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_requisitions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_returns",
+        "source_rows": 1,
+        "target_rows": 1,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "quality_inspections",
+        "source_rows": 8,
+        "target_rows": 8,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "quotations",
+        "source_rows": 2,
+        "target_rows": 2,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_order_intake_fields",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_order_intake_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_order_items",
+        "source_rows": 169,
+        "target_rows": 169,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_returns",
+        "source_rows": 4,
+        "target_rows": 4,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "share_tokens",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stock_adjustment_items",
+        "source_rows": 2,
+        "target_rows": 2,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stock_balances",
+        "source_rows": 48,
+        "target_rows": 48,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stock_logs",
+        "source_rows": 58,
+        "target_rows": 58,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stock_reservations",
+        "source_rows": 14,
+        "target_rows": 14,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "stocktake_items",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "supplier_payment_allocations",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "transfer_items",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "verification_codes",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bom_items",
+        "source_rows": 18,
+        "target_rows": 18,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "inbound_items",
+        "source_rows": 3,
+        "target_rows": 3,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "ncr_dispositions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "outbound_items",
+        "source_rows": 10,
+        "target_rows": 10,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_capacity_model_versions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_maintenance_tasks",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_orders",
+        "source_rows": 12,
+        "target_rows": 12,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_inquiry_quotes",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_requisition_items",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "purchase_return_items",
+        "source_rows": 1,
+        "target_rows": 1,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "quality_inspection_items",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "quotation_items",
+        "source_rows": 2,
+        "target_rows": 2,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "sales_return_items",
+        "source_rows": 4,
+        "target_rows": 4,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "bom_item_substitutes",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_ai_decisions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_batches",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_change_requests",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_cost_items",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_cost_settlements",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_exceptions",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_expenses",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_finished_receipts",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_issue_requests",
+        "source_rows": 2,
+        "target_rows": 2,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_knowledge_samples",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_materials",
+        "source_rows": 14,
+        "target_rows": 14,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_order_version_locks",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_processes",
+        "source_rows": 60,
+        "target_rows": 60,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_reports",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_step_reports",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "wave_pick_lines",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_batch_movements",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_batch_trace_links",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_material_allocations",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_material_ledger",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_overissues",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_damage_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      },
+      {
+        "table": "production_return_records",
+        "source_rows": 0,
+        "target_rows": 0,
+        "rows_match": true,
+        "pk_match": true,
+        "numeric_match": true
+      }
+    ],
+    "foreign_key_orphans": [],
+    "business_checks": {
+      "stock_balance_total": {
+        "source": {
+          "balance": 2999.0,
+          "logs": 2999.0
+        },
+        "target": {
+          "balance": 2999.0,
+          "logs": 2999.0
+        },
+        "match": true
+      },
+      "voucher_totals": {
+        "source": {
+          "count": 0,
+          "debit": 0.0,
+          "credit": 0.0
+        },
+        "target": {
+          "count": 0,
+          "debit": 0.0,
+          "credit": 0.0
+        },
+        "match": true
+      },
+      "users": {
+        "source": {
+          "count": 6,
+          "distinct_username": 6
+        },
+        "target": {
+          "count": 6,
+          "distinct_username": 6
+        },
+        "match": true
+      }
+    }
+  },
+  "finished_at": "2027-01-01T21:33:23",
+  "passed": true
+}
