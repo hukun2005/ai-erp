@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
@@ -38,7 +38,7 @@ UPLOAD_COOKIE_PATH = "/uploads"
 
 # 目录 → 允许访问所需权限（任一命中即可；空集合 None 表示任意已登录有效账号可读）。
 # 未登记目录一律拒绝（fail-closed），防止新增目录意外裸奔。
-FOLDER_PERMISSIONS: dict[str, Optional[tuple[str, ...]]] = {
+FOLDER_PERMISSIONS: Dict[str, Optional[Tuple[str, ...]]] = {
     # 模板 Logo 等品牌图片：所有登录用户打印/预览单据都要用，不含业务数据
     "image": None,
     # 单据识别照片（vision.DOC_SPECS：inbound / purchase / sales）
@@ -186,7 +186,7 @@ def _resolve_target(relative: str) -> Path:
     return target
 
 
-def _folder_allowed(user: User, perms: list[str], folder: str) -> bool:
+def _folder_allowed(user: User, perms: List[str], folder: str) -> bool:
     if folder not in FOLDER_PERMISSIONS:
         return False
     required = FOLDER_PERMISSIONS[folder]
