@@ -267,14 +267,23 @@ def _install_overrides(rows: Iterable[RoleTemplate]) -> None:
     _OVERRIDE_SIGNATURE = _rows_signature(items)
 
 
-def ensure_templates(db: Session) -> List[RoleTemplate]:
-    """首次使用时把代码内置角色写入可编辑模板表；已有记录不覆盖。"""
-    # 清理历史版本删除账号时可能残留的授权行（SQLite 主键复用会把这些权限
-    # 错误继承给新账号）；只删除孤儿行，绝不触碰现存用户的授权。
+def cleanup_orphan_grants(db: Session) -> None:
+    """清理历史版本删除账号时可能残留的授权行（SQLite 主键复用会把这些权限
+    错误继承给新账号）；只删除孤儿行，绝不触碰现存用户的授权。
+
+    只在启动初始化时调用一次（账号删除接口自身已同步清理授权行）。禁止放回
+    ensure_templates 这类请求热路径：无条件 DELETE 会让每次 /auth/menus、/auth/me
+    都去抢写锁，SQLite 并发下直接触发 database is locked，PostgreSQL 也会产生
+    无意义写放大与行锁竞争。
+    """
     from sqlalchemy import delete
 
     db.execute(delete(UserRoleBinding).where(~UserRoleBinding.user_id.in_(select(User.id))))
     db.execute(delete(UserPermissionGrant).where(~UserPermissionGrant.user_id.in_(select(User.id))))
+
+
+def ensure_templates(db: Session) -> List[RoleTemplate]:
+    """首次使用时把代码内置角色写入可编辑模板表；已有记录不覆盖（只读热路径）。"""
     rows = list(db.scalars(select(RoleTemplate).order_by(RoleTemplate.id)).all())
     existing = {row.role_key for row in rows}
     created = []
