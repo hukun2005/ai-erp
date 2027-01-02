@@ -134,8 +134,13 @@ def test_audit_middleware_records_off_event_loop(api, monkeypatch):
     assert calls[0]["kwargs"]["result"] == "denied"
 
 
+# 审计写入在两种数据库上分别用 BEGIN IMMEDIATE / advisory lock 串行化哈希链，
+# 模拟首次加锁失败时两个语句都算命中锁冲突路径，避免测试只在 SQLite 生效。
+_LOCK_STATEMENTS = ("BEGIN IMMEDIATE", "pg_advisory_xact_lock")
+
+
 class _LockOnceSession:
-    """第一次执行 BEGIN IMMEDIATE 时抛出 SQLite 锁冲突，之后正常委托真实会话。"""
+    """第一次执行加锁语句时抛出锁冲突，之后正常委托真实会话。"""
 
     def __init__(self, real, state):
         self._real = real
@@ -145,14 +150,18 @@ class _LockOnceSession:
         return getattr(self._real, name)
 
     def execute(self, statement, *args, **kwargs):
-        if self._state["fail"] and "BEGIN IMMEDIATE" in str(statement):
+        if self._state["fail"] and any(token in str(statement) for token in _LOCK_STATEMENTS):
             self._state["fail"] = False
             raise OperationalError("BEGIN IMMEDIATE", {}, sqlite3.OperationalError("database is locked"))
         return self._real.execute(statement, *args, **kwargs)
 
 
 def test_audit_record_retries_on_sqlite_lock_and_keeps_hash_chain(api, monkeypatch):
-    """审计写入遇到 SQLite 锁冲突会有限重试并成功落库，哈希链保持连续。"""
+    """审计写入遇到锁冲突会有限重试并成功落库，哈希链保持连续。
+
+    重试分支由 `_audit_session_uses_sqlite()` 控制；这里显式固定走重试路径，
+    使同一条用例在 SQLite 与 PostgreSQL 两种测试库上都能真实触发一次锁冲突重试。
+    """
     real_factory = audit.SessionLocal
     state = {"fail": True, "created": 0}
 
@@ -163,6 +172,7 @@ def test_audit_record_retries_on_sqlite_lock_and_keeps_hash_chain(api, monkeypat
     flaky_factory.kw = real_factory.kw
 
     monkeypatch.setattr(audit, "SessionLocal", flaky_factory)
+    monkeypatch.setattr(audit, "_audit_session_uses_sqlite", lambda: True)
     audit.record(
         username="admin",
         role="admin",
