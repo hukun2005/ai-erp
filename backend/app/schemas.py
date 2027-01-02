@@ -282,6 +282,7 @@ class ProductOut(ORMBase):
     avg_cost: float = 0.0
     sale_price: float
     stock_qty: int
+    available_qty: int = 0
     safety_stock: int
     is_active: bool
     batch_managed: bool = False

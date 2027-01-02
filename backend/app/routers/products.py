@@ -16,6 +16,7 @@ from ..models import Product, PurchaseOrderItem, SalesOrderItem, StockBalance, U
 from ..services import field_guard
 from ..schemas import ProductCreate, ProductOut, ProductQuickCreate, ProductUpdate
 from ..services import units as unit_service
+from ..services.reservation import available_quantities
 from ..services.importer import (
     XLSX_MEDIA_TYPE,
     build_template,
@@ -69,6 +70,12 @@ def list_products(
         stmt.order_by(Product.id.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
     items = [ProductOut.model_validate(p) for p in rows]
+    # 可用量口径与销售订单确认占用一致（未冻结现存量 − 活跃预留），供录单页提前提示欠货
+    available = available_quantities(db, [p.id for p in rows]) if rows else {}
+    items = [
+        item.model_copy(update={"available_qty": int(available.get(item.id, 0))})
+        for item in items
+    ]
     field_guard.mask_products(db, user, items)
     return {"total": total, "items": items}
 
@@ -92,6 +99,8 @@ def scan_product(
     if product is None:
         raise HTTPException(status_code=404, detail=f"未找到条码或 SKU 为「{text}」的商品")
     data = ProductOut.model_validate(product)
+    available = available_quantities(db, [product.id])
+    data = data.model_copy(update={"available_qty": int(available.get(product.id, 0))})
     field_guard.mask_products(db, user, [data])
     return data
 

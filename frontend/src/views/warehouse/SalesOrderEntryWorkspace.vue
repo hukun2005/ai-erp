@@ -77,6 +77,7 @@ const form = reactive({
 })
 
 const canManage = computed(() => userStore.hasPerm('sales:manage'))
+const productMap = computed(() => new Map(products.value.map((product) => [product.id, product])))
 const canApprove = computed(() => userStore.hasPerm('sales:approve'))
 const editable = computed(() => canManage.value && (!detail.value || detail.value.status === 'draft'))
 const statusLabel = computed(() => (detail.value ? statusMap[detail.value.status]?.text || detail.value.status : '新销售单'))
@@ -185,7 +186,7 @@ function autocompleteProduct(query, row) {
       return {
         value: product.sku,
         label: `${product.sku} · ${product.name}`,
-        description: `${product.spec || ''} · 参考售价 ${product.sale_price || 0}`,
+        description: `${product.spec || ''} · 参考售价 ${product.sale_price || 0} · 可用库存 ${product.available_qty ?? product.stock_qty ?? 0}`,
         aliases: [product.name, product.barcode].filter(Boolean),
         patch,
       }
@@ -205,6 +206,18 @@ const columns = computed(() => [
   },
   { key: 'product_name', label: '物料名称', width: 190, readonly: true, trim: false },
   { key: 'unit', label: '单位', width: 60, readonly: true },
+  {
+    key: 'available_qty',
+    label: '可用库存',
+    width: 90,
+    readonly: true,
+    align: 'right',
+    display: (row) => {
+      const product = productMap.value.get(row.product_id)
+      if (!product) return '—'
+      return String(product.available_qty ?? product.stock_qty ?? 0)
+    },
+  },
   {
     key: 'quantity', label: '数量', width: 92, type: 'integer', editable: true, required: true, align: 'right',
     validate: (value) => {
@@ -242,6 +255,22 @@ const columns = computed(() => [
   },
 ])
 const pasteColumns = ['product_sku', 'quantity', 'unit_price']
+
+// 可用库存不足只做提示不拦截：手工单提交审批时后端按严格预留校验，欠货订单走文档导入确认
+function salesRowValidator(row) {
+  const product = productMap.value.get(row.product_id)
+  const quantity = Number(row.quantity)
+  if (!product || !(quantity > 0)) return []
+  const available = Number(product.available_qty ?? product.stock_qty ?? 0)
+  if (quantity <= available) return []
+  return [
+    {
+      columnKey: 'quantity',
+      level: 'warning',
+      message: `可用库存 ${available}，本行数量 ${quantity} 超出可用库存；提交审批时后端会按库存占用规则校验并可能拒绝。如客户订单允许欠货，请使用客户订单文件导入确认。`,
+    },
+  ]
+}
 
 function onGridChange() { /* form watch handles dirty */ }
 function onNotice(notice) {
@@ -882,6 +911,7 @@ onBeforeUnmount(() => {
       :editable="editable"
       :paste-columns="pasteColumns"
       :create-row="makeRow"
+      :row-validator="salesRowValidator"
       aria-label="销售订单明细网格"
       @validation-change="errors = $event"
       @notice="onNotice"
@@ -921,6 +951,7 @@ onBeforeUnmount(() => {
       <h3>价格与审批</h3>
       <p class="aside-text">货品金额 = 数量 × 单价；订单合计 = 货品金额 - 优惠金额，最终以后端重算为准。税率是订单税率，不改变明细合计显示。</p>
       <p class="aside-text">必须提交审批；审批通过后原销售服务确认订单并按当前出库模式占用/扣减库存。默认出库模式下只占用库存，真实库存扣减仍由出库单完成；审批权限由后端最终校验。</p>
+      <p class="aside-text">可用库存 = 未冻结现存量 − 活跃预留，仅用于提前提示；手工单提交审批按严格预留校验，允许欠货的客户订单请使用客户订单文件导入确认。</p>
       <h3>明细操作</h3>
       <div v-if="editable" class="row-actions">
         <el-button v-for="(row, index) in form.items" :key="row._key" size="small" link type="danger" @click="removeRow(index)">删除第 {{ index + 1 }} 行</el-button>

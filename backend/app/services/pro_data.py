@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..models import (
     BillOfMaterials,
     BomItem,
+    BomItemSubstitute,
     Customer,
     InboundItem,
     InboundOrder,
@@ -1389,7 +1390,12 @@ def bom_master_detail(
 
     bom = db.scalar(
         select(BillOfMaterials)
-        .options(selectinload(BillOfMaterials.items).selectinload(BomItem.product))
+        .options(
+            selectinload(BillOfMaterials.items).selectinload(BomItem.product),
+            selectinload(BillOfMaterials.items)
+            .selectinload(BomItem.substitutes)
+            .selectinload(BomItemSubstitute.product),
+        )
         .where(BillOfMaterials.id == bom_id)
     )
     if bom is None:
