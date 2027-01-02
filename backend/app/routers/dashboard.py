@@ -24,11 +24,15 @@ def summary(db: Session = Depends(get_db), user: User = Depends(require_perm("da
     owner = scope_owner(user)  # 仅本人数据范围时只统计自己
 
     def sales_sum(start_date, end_date=None):
+        # 用时间范围比较代替 func.date(order_date)：列上做函数会让 (status, order_date)
+        # 复合索引失效，退化成全表扫描
+        start_dt = datetime.combine(start_date, datetime.min.time())
         stmt = select(func.coalesce(func.sum(SalesOrder.total_amount), 0)).where(
             SalesOrder.status.in_(analytics.VALID_SALES_STATUS)
-        ).where(func.date(SalesOrder.order_date) >= start_date.isoformat())
+        ).where(SalesOrder.order_date >= start_dt)
         if end_date:
-            stmt = stmt.where(func.date(SalesOrder.order_date) <= end_date.isoformat())
+            end_dt = datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+            stmt = stmt.where(SalesOrder.order_date < end_dt)
         if owner:
             stmt = stmt.where(SalesOrder.created_by == owner)
         return round(float(db.scalar(stmt) or 0), 2)
@@ -41,16 +45,18 @@ def summary(db: Session = Depends(get_db), user: User = Depends(require_perm("da
     prev_month_start = prev_month_end.replace(day=1)
     prev_month_sales = sales_sum(prev_month_start, prev_month_end)
 
+    today_start = datetime.combine(today, datetime.min.time())
+    today_end = today_start + timedelta(days=1)
     orders_stmt = (
         select(func.count()).select_from(SalesOrder)
-        .where(func.date(SalesOrder.order_date) == today.isoformat())
+        .where(SalesOrder.order_date >= today_start, SalesOrder.order_date < today_end)
         .where(SalesOrder.status.in_(analytics.VALID_SALES_STATUS))
     )
     if owner:
         orders_stmt = orders_stmt.where(SalesOrder.created_by == owner)
     today_orders = db.scalar(orders_stmt) or 0
 
-    low_stock = len(analytics.low_stock_products(db))
+    low_stock = analytics.low_stock_count(db)
     product_count = db.scalar(select(func.count()).select_from(Product).where(Product.is_active == True)) or 0
     customer_stmt = select(func.count()).select_from(Customer)
     if owner:

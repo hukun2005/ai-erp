@@ -150,6 +150,11 @@ def api(tmp_path, monkeypatch, pg_test_database):
 
         testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
         Base.metadata.create_all(bind=engine)
+        # 与生产 SQLite 升级路径保持一致：补单列/复合索引（含质量提升 10.0 复合索引）
+        import app.database as database_module
+
+        with engine.begin() as conn:
+            database_module._ensure_ledger_indexes(conn)
 
     def override_get_db():
         db = testing_session()

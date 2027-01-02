@@ -104,12 +104,31 @@ LEDGER_INDEXES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 )
 
 
+# 复合索引（质量提升 10.0）：高频「状态 + 时间」筛选与库存/预留聚合。
+# PostgreSQL 由 Alembic 迁移 9f1c2d3e4a5b 创建同名索引；SQLite 老库升级在此补齐。
+COMPOSITE_INDEXES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("sales_orders", ("status", "order_date")),
+    ("purchase_orders", ("status", "order_date")),
+    ("outbound_orders", ("status", "created_at")),
+    ("inbound_orders", ("status", "created_at")),
+    ("production_orders", ("status", "created_at")),
+    ("stock_logs", ("product_id", "created_at")),
+    ("stock_logs", ("warehouse_id", "created_at")),
+    ("stock_balances", ("product_id", "warehouse_id")),
+    ("stock_reservations", ("product_id", "status")),
+    ("stock_reservations", ("order_type", "order_id")),
+    ("audit_logs", ("username", "created_at")),
+    ("payments", ("status", "created_at")),
+    ("supplier_payments", ("status", "created_at")),
+)
+
+
 class Base(DeclarativeBase):
     pass
 
 
 def _ensure_ledger_indexes(conn) -> None:
-    """给台账类表补单列索引；表不存在时跳过（新库由 create_all 建齐）。"""
+    """给台账类表补单列与复合索引；表不存在时跳过（新库由 create_all 建齐）。"""
     tables = set(inspect(conn).get_table_names())
     for table, columns in LEDGER_INDEXES:
         if table not in tables:
@@ -121,6 +140,14 @@ def _ensure_ledger_indexes(conn) -> None:
             conn.execute(
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})")
             )
+    for table, columns in COMPOSITE_INDEXES:
+        if table not in tables:
+            continue
+        existing = {column["name"] for column in inspect(conn).get_columns(table)}
+        if not set(columns).issubset(existing):
+            continue
+        name = f"ix_{table}_{'_'.join(columns)}"
+        conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({', '.join(columns)})"))
 
 
 def _migrate_stock_balance_batches(conn) -> None:
