@@ -110,6 +110,7 @@ const itemColumns = [
   { key: 'seq', label: '行号', width: 60, align: 'right', type: 'number' },
   { key: 'product_sku', label: '子件编码', width: 130, type: 'code' },
   { key: 'product_name', label: '子件名称', width: 170 },
+  { key: 'substitutes_text', label: '替代料', width: 180 },
   { key: 'spec', label: '规格型号', width: 140 },
   { key: 'unit', label: '单位', width: 80, align: 'center' },
   { key: 'quantity', label: '单位用量', width: 95, align: 'right', type: 'number' },
@@ -160,6 +161,19 @@ const predictedCost = computed(() =>
 )
 
 const selectedItem = computed(() => master.value.items.find((item) => item.id === selectedId.value) || null)
+
+const detailItems = computed(() =>
+  (detail.value?.items || []).map((row) => ({
+    ...row,
+    substitutes_text:
+      (row.substitutes || [])
+        .filter((sub) => sub.is_active !== false)
+        .slice()
+        .sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100))
+        .map((sub) => `${sub.product_name}${Number(sub.usage_ratio || 1) !== 1 ? `×${sub.usage_ratio}` : ''}`)
+        .join('、') || '—',
+  })),
+)
 
 function fmtMoney(value) {
   if (value === null || value === undefined) return '—'
@@ -256,11 +270,28 @@ function onSortsChange(value) {
 
 async function searchProducts(keyword) {
   try {
-    const result = await productApi.list({ keyword, page_size: 20 })
+    const result = await productApi.list({ keyword, page_size: 200 })
     productOptions.value = result.items || []
   } catch (err) {
     productOptions.value = []
   }
+}
+
+// 替代料按选择顺序生成优先级（越靠前越优先），已维护的用量系数保持不变
+function setSubstitutes(item, productIds) {
+  const existing = new Map((item.substitutes || []).map((sub) => [sub.product_id, sub]))
+  item.substitutes = (productIds || [])
+    .filter((productId) => productId && productId !== item.product_id)
+    .map((productId, index) => {
+      const old = existing.get(productId)
+      return {
+        product_id: productId,
+        usage_ratio: old?.usage_ratio || 1,
+        priority: (index + 1) * 10,
+        is_active: old?.is_active !== false,
+        remark: old?.remark || '',
+      }
+    })
 }
 
 function locationsOf(warehouseId) {
@@ -285,6 +316,7 @@ function emptyItem() {
     remark: '',
     default_warehouse_id: null,
     default_location_id: null,
+    substitutes: [],
   }
 }
 
@@ -330,6 +362,13 @@ function openEdit() {
       remark: item.remark || '',
       default_warehouse_id: item.default_warehouse_id || null,
       default_location_id: item.default_location_id || null,
+      substitutes: (item.substitutes || []).map((sub) => ({
+        product_id: sub.product_id,
+        usage_ratio: sub.usage_ratio ?? 1,
+        priority: sub.priority ?? 100,
+        is_active: sub.is_active !== false,
+        remark: sub.remark || '',
+      })),
     })),
   })
   editing.value = true
@@ -384,6 +423,15 @@ async function saveDraft() {
         remark: item.remark,
         default_warehouse_id: item.default_warehouse_id || null,
         default_location_id: item.default_location_id || null,
+        substitutes: (item.substitutes || [])
+          .filter((sub) => sub.product_id && sub.product_id !== item.product_id)
+          .map((sub) => ({
+            product_id: sub.product_id,
+            usage_ratio: Number(sub.usage_ratio) || 1,
+            priority: sub.priority ?? 100,
+            is_active: sub.is_active !== false,
+            remark: sub.remark || '',
+          })),
       })),
     }
     const saved = editing.value
@@ -554,11 +602,11 @@ onMounted(async () => {
       <div class="detail-main">
         <div class="section-head">
           <span>子件明细 {{ detail ? `· ${detail.bom_no} ${detail.version}` : '' }}</span>
-          <span class="section-tip">默认仓库/库位用于生产领料推荐；替代料暂未建表，不展示。</span>
+          <span class="section-tip">默认仓库/库位用于生产领料推荐；替代料按优先级顶替主料，领用需生产审批授权。</span>
         </div>
         <el-table
           v-loading="detailLoading"
-          :data="detail?.items || []"
+          :data="detailItems"
           size="small"
           border
           empty-text="请选择上方 BOM 查看子件"
@@ -694,6 +742,29 @@ onMounted(async () => {
         <el-table-column label="用量" width="100">
           <template #default="{ row }">
             <el-input-number v-model="row.quantity" :min="0.0001" :step="0.1" size="small" controls-position="right" />
+          </template>
+        </el-table-column>
+        <el-table-column label="替代料" width="220">
+          <template #default="{ row }">
+            <el-select
+              :model-value="(row.substitutes || []).map((sub) => sub.product_id)"
+              multiple
+              collapse-tags
+              filterable
+              clearable
+              placeholder="主料不足时按优先级顶替"
+              size="small"
+              style="width: 100%"
+              @change="(ids) => setSubstitutes(row, ids)"
+            >
+              <el-option
+                v-for="item in productOptions"
+                :key="`sub-${item.id}`"
+                :label="`${item.sku} ${item.name}`"
+                :value="item.id"
+                :disabled="item.id === row.product_id"
+              />
+            </el-select>
           </template>
         </el-table-column>
         <el-table-column label="损耗率" width="100">
