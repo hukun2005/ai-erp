@@ -99,7 +99,11 @@ async function load() {
 }
 
 async function loadOptions() {
-  const [supplierRows, warehouseRows] = await Promise.all([supplierApi.all(), warehouseApi.options()])
+  // 下拉选项失败不应阻断入库单页面与快捷新建（如自定义岗位缺少供应商/仓库只读权限时按空选项降级）
+  const [supplierRows, warehouseRows] = await Promise.all([
+    supplierApi.all().catch(() => []),
+    warehouseApi.options().catch(() => []),
+  ])
   suppliers.value = supplierRows || []
   warehouses.value = warehouseRows || []
 }

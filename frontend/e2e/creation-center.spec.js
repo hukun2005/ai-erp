@@ -197,13 +197,13 @@ test('admin：顶部单一新建入口，创建中心按领域展示真实动作
     'sales_order', 'purchase_order', 'requisition', 'inbound', 'product', 'customer',
     'supplier', 'quotation', 'sales_return', 'purchase_return', 'inquiry', 'outbound',
     'transfer', 'stocktake', 'stock_adjustment', 'production_order', 'bom', 'invoice',
-    'payable_payment', 'voucher', 'inventory_import',
+    'payable_payment', 'receivable_payment', 'voucher', 'inventory_import',
   ]))
-  // 21 个真实动作可用；仅「登记收款」没有独立客户选择新建表单，仍不显示假入口
+  // 22 个真实动作全部可用：登记收款已接入 ?new=1（弹窗内可独立选择客户）
   expect(uiKeys).toContain('transfer')
   expect(uiKeys).toContain('production_order')
   expect(uiKeys).toContain('voucher')
-  expect(uiKeys).not.toContain('receivable_payment')
+  expect(uiKeys).toContain('receivable_payment')
   // 分组标题（销售/采购/仓储/库存/生产/基础资料/其他）可见
   for (const group of ['销售', '采购', '仓储', '库存', '生产', '基础资料', '其他']) {
     await expect(dialog(page).locator('.creation-group-title', { hasText: group }).first()).toBeVisible()
@@ -572,13 +572,13 @@ test('普通员工隐藏入口；生产人员与财务：创建中心显示有�
   await prodForm.getByRole('button', { name: '返回列表' }).click()
   await expect(prodForm).toBeHidden({ timeout: 10_000 })
 
-  // 财务：发票登记 / 付款登记 / 手工凭证 三个真实新建入口（收款仍需从应收行进入，未接入）
+  // 财务：发票登记 / 付款登记 / 收款登记 / 手工凭证 四个真实新建入口
   await loginAs(page, ACCOUNTS.finance)
   const finToken = await userToken(page, ACCOUNTS.finance.username)
   const finKeys = (await backendActions(page, finToken)).map((item) => item.key).sort()
-  expect(finKeys).toEqual(['invoice', 'payable_payment', 'voucher'])
+  expect(finKeys).toEqual(['invoice', 'payable_payment', 'receivable_payment', 'voucher'])
   await openCenter(page)
-  expect((await renderedActionKeys(page)).sort()).toEqual(['invoice', 'payable_payment', 'voucher'])
+  expect((await renderedActionKeys(page)).sort()).toEqual(['invoice', 'payable_payment', 'receivable_payment', 'voucher'])
   await dialog(page).getByTestId('creation-action-invoice').click()
   await expect(dialog(page).getByTestId('creation-manual-submit')).toContainText('手动新建发票登记')
   await expect(dialog(page).getByTestId('creation-import-unavailable')).toBeDisabled()
@@ -603,6 +603,19 @@ test('普通员工隐藏入口；生产人员与财务：创建中心显示有�
   await expect(payDialog).toBeVisible({ timeout: 15_000 })
   await page.keyboard.press('Escape')
   await expect(payDialog).toBeHidden({ timeout: 10_000 })
+
+  // 收款登记：从创建中心直达应收与对账并打开登记收款弹窗（弹窗内独立选择客户）
+  await openCenter(page)
+  await page.getByTestId('creation-center-search').fill('收款')
+  await dialog(page).getByTestId('creation-action-receivable_payment').click()
+  await expect(dialog(page).getByTestId('creation-manual-submit')).toContainText('手动新建收款登记')
+  await dialog(page).getByTestId('creation-manual-submit').click()
+  await expect(page).toHaveURL(/finance-center\?tab=receivables/, { timeout: 15_000 })
+  const recvDialog = page.locator('.el-dialog:visible').filter({ hasText: '登记收款' })
+  await expect(recvDialog).toBeVisible({ timeout: 15_000 })
+  await expect(recvDialog.getByTestId('receivable-pay-customer')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(recvDialog).toBeHidden({ timeout: 10_000 })
 
   await openCenter(page)
   await page.getByTestId('creation-center-search').fill('凭证')

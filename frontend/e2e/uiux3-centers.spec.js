@@ -317,9 +317,11 @@ test.describe.serial('UI/UX 3.0 业务中心导航与密度（Batch 3-4）', () 
     expect(changed.ok, `应能通过真实授权接口收回 return:view 权限（HTTP ${changed.status}）`).toBe(true)
     await expect(centerTabItems(page)).toHaveText(['销售报价', '销售订单', '销售出库'])
     await expect(centerTabItems(page).filter({ hasText: '退货管理' })).toHaveCount(0)
-    await expect(page).toHaveURL(/sales-center\?tab=quotes/)
-    await expect(centerStage(page)).toHaveAttribute('data-active-tab', 'quotes')
-    await expect(centerStage(page)).toHaveAttribute('data-cached-tabs', 'orders,quotes')
+    // 11.0：销售中心默认主业务页签为「销售订单」，不可用标签归一后回到默认页签
+    await expect(page).toHaveURL(/sales-center\?tab=orders/)
+    await expect(centerStage(page)).toHaveAttribute('data-active-tab', 'orders')
+    // 归一后「销售订单」成为最近使用标签，缓存顺序按 LRU 记录
+    await expect(centerStage(page)).toHaveAttribute('data-cached-tabs', 'quotes,orders')
     await expect(centerStage(page).locator('[data-center-tab="returns"]')).toHaveCount(0)
 
     // 工作台待办也按新权限即时重算（仍在的销售待办保留，不再请求无权限入口）

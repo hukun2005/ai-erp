@@ -9,7 +9,8 @@ function toggleDynMode() {
   localStorage.setItem('dyn-mode:receivable', dynMode.value ? '1' : '0')
 }
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { receivablesApi } from '../api'
+import { customerApi, receivablesApi } from '../api'
+import { useQuickCreate } from '../utils/quickCreate'
 
 const loading = ref(false)
 const summary = ref({ total: 0, buckets: [], items: [] })
@@ -72,21 +73,46 @@ async function load() {
 }
 
 /* ---------------- 登记收款 ---------------- */
-async function openPay(row) {
+const customers = ref([])
+
+async function openPay(row = null) {
+  if (!customers.value.length) customers.value = await customerApi.all()
   Object.assign(payForm, {
-    customer_id: row.customer_id,
-    customer_name: row.customer,
-    amount: row.balance,
+    customer_id: row?.customer_id || null,
+    customer_name: row?.customer || '',
+    amount: row?.balance || 0,
     pay_date: new Date().toISOString().slice(0, 10),
     method: '银行转账',
     reference: '',
     remark: '',
   })
-  openOrders.value = await receivablesApi.openOrders(row.customer_id)
+  openOrders.value = []
   smart.value = null
   manualRows.value = null
   payVisible.value = true
+  if (row?.customer_id) await onCustomerChange(row.customer_id)
 }
+
+async function onCustomerChange(customerId) {
+  const customer = customers.value.find((item) => item.id === customerId)
+  payForm.customer_name = customer?.name || ''
+  smart.value = null
+  manualRows.value = null
+  if (!customerId) {
+    openOrders.value = []
+    return
+  }
+  openOrders.value = await receivablesApi.openOrders(customerId)
+  // 新建收款未填金额时按该客户未收余额预填，仍可手工调整
+  if (!Number(payForm.amount)) {
+    const row = (summary.value.items || []).find((item) => item.customer_id === customerId)
+    const balance = row?.balance ?? openOrders.value.reduce((sum, item) => sum + Number(item.balance || 0), 0)
+    payForm.amount = Math.round(Number(balance || 0) * 100) / 100
+  }
+}
+
+// 创建中心「收款登记」→ /receivables?new=1 直接打开登记收款弹窗（需先选客户）
+useQuickCreate(() => openPay())
 
 // 核销方案：默认走后端先进先出；点「智能核销」后采用建议，并可手工微调金额
 const smart = ref(null)
@@ -149,6 +175,10 @@ watch([() => payForm.amount, () => payForm.reference], () => {
 })
 
 async function submitPay() {
+  if (!payForm.customer_id) {
+    ElMessage.warning('请先选择客户')
+    return
+  }
   if (!payForm.amount || Number(payForm.amount) <= 0) {
     ElMessage.warning('请填写收款金额')
     return
@@ -405,8 +435,25 @@ onMounted(load)
     </div>
 
     <!-- 登记收款 -->
-    <el-dialog v-model="payVisible" :title="`登记收款 · ${payForm.customer_name}`" width="720px" top="6vh">
+    <el-dialog
+      v-model="payVisible"
+      :title="payForm.customer_name ? `登记收款 · ${payForm.customer_name}` : '登记收款'"
+      width="720px"
+      top="6vh"
+    >
       <el-form label-width="90px">
+        <el-form-item label="客户" required>
+          <el-select
+            v-model="payForm.customer_id"
+            filterable
+            placeholder="请选择客户"
+            style="width: 100%"
+            data-testid="receivable-pay-customer"
+            @change="onCustomerChange"
+          >
+            <el-option v-for="item in customers" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
         <el-row :gutter="14">
           <el-col :span="8">
             <el-form-item label="收款金额">

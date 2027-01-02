@@ -28,14 +28,14 @@ const ROLE_ACTIONS = {
     { label: '供应商与询价', icon: 'Search', to: '/purchase-center', query: { tab: 'inquiries' } },
   ],
   warehouse: [
-    { label: '采购到货入库', icon: 'Download', to: '/purchase-center', query: { tab: 'orders' }, hint: '确认采购到货并增加库存' },
+    { label: '采购到货入库', icon: 'Download', to: '/warehouse-center', query: { tab: 'inbounds' }, hint: '登记入库单并按供应商确认入库' },
     { label: '销售出库发货', icon: 'Upload', to: '/sales-center', query: { tab: 'outbounds' }, hint: '接收销售出库任务并确认发货' },
     { label: '生产领料', icon: 'Box', to: '/production-center', query: { tab: 'orders' }, hint: '按工单领料并过账' },
     { label: '库存调拨', icon: 'Switch', to: '/transfers' },
     { label: '库存盘点', icon: 'List', to: '/stocktakes' },
   ],
   warehouse_manager: [
-    { label: '采购到货入库', icon: 'Download', to: '/purchase-center', query: { tab: 'orders' } },
+    { label: '采购到货入库', icon: 'Download', to: '/warehouse-center', query: { tab: 'inbounds' }, hint: '登记入库单并按供应商确认入库' },
     { label: '销售出库发货', icon: 'Upload', to: '/sales-center', query: { tab: 'outbounds' } },
     { label: '库存调拨', icon: 'Switch', to: '/transfers' },
     { label: '库存盘点', icon: 'List', to: '/stocktakes' },
@@ -70,11 +70,15 @@ const ROLE_ACTIONS = {
     { label: '审批流程配置', icon: 'Stamp', to: '/approvals' },
   ],
   quality: [
-    { label: '质量检验', icon: 'CircleCheck', to: '/quality' },
+    { label: '待检任务', icon: 'CircleCheck', to: '/quality', query: { tab: 'inspections', inspection_result: 'pending' }, hint: '登记来料 / 过程 / 成品 / 出货检验结果' },
+    { label: '不合格品处理', icon: 'Warning', to: '/quality', query: { tab: 'ncrs', ncr_status: 'open' }, hint: '隔离、返工、报废或退供应商' },
+    { label: '质量总览与追溯', icon: 'DataAnalysis', to: '/quality', query: { tab: 'batch' }, hint: '按批次追溯来料、生产与成品质量' },
     { label: '库存查看', icon: 'Box', to: '/inventory' },
   ],
   quality_manager: [
-    { label: '质量检验', icon: 'CircleCheck', to: '/quality' },
+    { label: '待检任务', icon: 'CircleCheck', to: '/quality', query: { tab: 'inspections', inspection_result: 'pending' }, hint: '登记检验结果与放行判定' },
+    { label: '不合格品处理', icon: 'Warning', to: '/quality', query: { tab: 'ncrs', ncr_status: 'open' }, hint: '隔离、返工、报废或退供应商' },
+    { label: 'CAPA 整改', icon: 'DocumentChecked', to: '/quality', query: { tab: 'capas' }, hint: '分析、实施、验证与关闭整改' },
     { label: '库存查看', icon: 'Box', to: '/inventory' },
   ],
 }
@@ -103,10 +107,48 @@ export function getRoleTodoNodeKeys(role) {
   return ROLE_TODO_NODES[role] || ['sales', 'purchase', 'outbound', 'inbound', 'production', 'inventory']
 }
 
-/** 从真实 workflow overview + dashboard summary 生成岗位待办（不硬编码业务统计） */
-export function buildRoleTodos(role, overview, summary) {
+/** 从真实 workflow overview + dashboard summary（+ 质检总览）生成岗位待办（不硬编码业务统计） */
+export function buildRoleTodos(role, overview, summary, qualityOverview = null) {
   const keys = new Set(getRoleTodoNodeKeys(role))
   const items = []
+  if (qualityOverview && ['quality', 'quality_manager', 'owner', 'admin'].includes(role)) {
+    const qualityPending = Number(qualityOverview.pending_inspections || 0)
+    if (qualityPending > 0) {
+      items.push({
+        key: 'quality-pending-inspections',
+        title: '待检检验单',
+        count: qualityPending,
+        level: 'warning',
+        hint: '进入质量管理中心登记检验结果与放行',
+        to: '/quality',
+        query: { tab: 'inspections', inspection_result: 'pending' },
+      })
+    }
+    const openNcrs = Number(qualityOverview.open_ncrs || 0)
+    if (openNcrs > 0) {
+      items.push({
+        key: 'quality-open-ncrs',
+        title: '不合格品待处理',
+        count: openNcrs,
+        level: 'danger',
+        hint: '隔离、返工、报废或退供应商',
+        to: '/quality',
+        query: { tab: 'ncrs', ncr_status: 'open' },
+      })
+    }
+    const openCapas = Number(qualityOverview.open_capas || 0)
+    if (openCapas > 0) {
+      items.push({
+        key: 'quality-open-capas',
+        title: 'CAPA 未关闭',
+        count: openCapas,
+        level: 'warning',
+        hint: '跟踪整改分析与验证关闭',
+        to: '/quality',
+        query: { tab: 'capas' },
+      })
+    }
+  }
   for (const node of overview?.nodes || []) {
     if (!keys.has(node.key)) continue
     for (const badge of node.badges || []) {

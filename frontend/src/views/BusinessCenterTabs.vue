@@ -13,6 +13,8 @@ import { filterCenterItemsByPermissions, filterTabsByPermissions } from '../util
 const props = defineProps({
   tabs: { type: Array, required: true },
   workbenchKey: { type: String, default: '' },
+  // 中心默认展示的主业务标签（如销售订单/采购订单）；无权限或未指定时退回第一个可用标签
+  defaultTab: { type: String, default: '' },
 })
 
 const route = useRoute()
@@ -26,11 +28,18 @@ const docContext = computed(() => centerDocImportContext(props.workbenchKey))
 // 每个内部标签独立声明 perm / permsAny；统一口径过滤，空组/空中心不占位。
 const availableTabs = computed(() => filterTabsByPermissions(props.tabs, userStore, props.workbenchKey))
 
+const fallbackTabName = computed(() => {
+  if (props.defaultTab && availableTabs.value.some((tab) => tab.name === props.defaultTab)) {
+    return props.defaultTab
+  }
+  return availableTabs.value[0]?.name || ''
+})
+
 function resolveTab(value) {
   const name = String(value || '')
   return availableTabs.value.some((tab) => tab.name === name)
     ? name
-    : availableTabs.value[0]?.name || ''
+    : fallbackTabName.value
 }
 
 // 这个组件实例只属于挂载时的中心路由。KeepAlive 停用期间全局 route 会指向别的页面，
@@ -43,9 +52,11 @@ const active = computed({
   set: (value) => {
     if (!availableTabs.value.some((tab) => tab.name === value)) return
     activeName.value = value
-    if (route.name === ownRouteName && route.query.tab !== value) {
-      router.replace({ query: { ...route.query, tab: value } })
-    }
+    // 点击切换时立即同步 LRU 顺序，保证本次渲染里激活标签与缓存顺序一致
+    touch(value)
+    // URL 同步统一走 scheduleNormalizeTabUrl（串行、去重、始终读取最新 activeName），
+    // 避免连续快速切标签时较早的 replace 晚到把激活标签回退到上一个标签。
+    scheduleNormalizeTabUrl()
   },
 })
 
@@ -137,19 +148,22 @@ function syncTabFromRoute() {
     activeName.value = ''
     return
   }
-  if (!tabs.some((tab) => tab.name === activeName.value)) activeName.value = tabs[0].name
+  if (!tabs.some((tab) => tab.name === activeName.value)) activeName.value = fallbackTabName.value
   if (route.name !== ownRouteName) return
   const requested = typeof route.query.tab === 'string' ? route.query.tab : ''
   if (requested) {
     if (tabs.some((tab) => tab.name === requested)) {
-      if (requested !== activeName.value) activeName.value = requested
+      if (requested !== activeName.value) {
+        activeName.value = requested
+        touch(requested)
+      }
       return
     }
     scheduleNormalizeTabUrl()
     return
   }
-  // 没有指定 tab 时与旧 resolveTab 保持一致：默认展示第一个可用标签。
-  if (activeName.value !== tabs[0].name) activeName.value = tabs[0].name
+  // 没有指定 tab 时优先展示中心主业务标签（defaultTab），否则退回第一个可用标签。
+  if (activeName.value !== fallbackTabName.value) activeName.value = fallbackTabName.value
 }
 
 let normalizePending = false
@@ -162,9 +176,11 @@ function scheduleNormalizeTabUrl() {
       if (!name || route.name !== ownRouteName || route.query.tab === name) return
       await router.replace({ query: { ...route.query, tab: name } }).catch(() => {})
     } finally {
-      // 保持 in-flight 去重直到 replace 结束；守卫期间 menu 快照刷新会再次触发
-      // availableTabs/activeName watcher，不能排队第二个相同 replace 把第一个取消。
       normalizePending = false
+      // 导航期间用户又切了标签：继续把地址栏校正到最新标签
+      if (route.name === ownRouteName && activeName.value && route.query.tab !== activeName.value) {
+        scheduleNormalizeTabUrl()
+      }
     }
   })
 }

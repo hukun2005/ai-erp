@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { aiApi, approvalApi, dashboardApi, inboxApi, riskApi, workflowApi } from '../api'
+import { aiApi, approvalApi, dashboardApi, inboxApi, qualityApi, riskApi, workflowApi } from '../api'
 import StatusTag from '../components/StatusTag.vue'
 import { useTabsStore } from '../stores/tabs'
 import { useUserStore } from '../stores/user'
@@ -37,13 +37,16 @@ const suggestions = ref([])
 const failed = ref([])
 const workflowOverview = ref(null)
 const summary = ref({})
+const qualityOverview = ref(null)
 
 const tabs = computed(() => tabsStore.tabs.filter((tab) => tab.path !== '/my-workbench').slice(0, 8))
 const role = computed(() => userStore.user?.role || 'sales')
 const roleActions = computed(() =>
   getRoleWorkbenchActions(role.value).filter((action) => canAccessLocation(userStore, action.to)),
 )
-const roleTodos = computed(() => buildRoleTodos(role.value, workflowOverview.value, summary.value))
+const roleTodos = computed(() =>
+  buildRoleTodos(role.value, workflowOverview.value, summary.value, qualityOverview.value),
+)
 
 const approvalCount = computed(() => approvals.value.stats?.pending ?? approvals.value.total ?? 0)
 const riskCount = computed(() => risks.value.filter((item) => item.level !== 'low').length)
@@ -70,9 +73,13 @@ async function loadSuggestions() {
 }
 
 async function loadRoleTodos() {
-  const [overview, dashSummary] = await Promise.all([workflowApi.overview(), dashboardApi.summary()])
+  const tasks = [workflowApi.overview(), dashboardApi.summary()]
+  const withQuality = userStore.hasPerm('quality:view')
+  if (withQuality) tasks.push(qualityApi.overview().catch(() => null))
+  const [overview, dashSummary, quality] = await Promise.all(tasks)
   workflowOverview.value = overview
   summary.value = dashSummary || {}
+  qualityOverview.value = quality || null
 }
 
 function openAction(action) {

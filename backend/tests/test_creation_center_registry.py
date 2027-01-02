@@ -97,10 +97,13 @@ def test_registry_returns_only_allowed_real_actions_with_required_fields(api):
     assert {"sales_order", "quotation", "sales_return", "purchase_order", "purchase_return", "requisition",
             "inquiry", "inbound", "outbound", "transfer", "stocktake", "stock_adjustment",
             "production_order", "bom", "product", "customer", "supplier", "invoice",
-            "payable_payment", "voucher", "inventory_import"} <= keys
-    # 当前只有「登记收款」没有独立的客户选择新建入口；其余手动页面均已接入 ?new=1
-    assert keys == {action["key"] for action in creation_center.ACTIONS if action["key"] != "receivable_payment"}
-    assert "receivable_payment" not in keys
+            "payable_payment", "receivable_payment", "voucher", "inventory_import"} <= keys
+    # 登记收款已接入 ?new=1（弹窗内支持独立选择客户）；所有真实动作均可手动或导入创建
+    assert keys == {action["key"] for action in creation_center.ACTIONS}
+    receivable = _action(data, "receivable_payment")
+    assert receivable["manual_allowed"] is True
+    assert receivable["manualRoute"] == "/receivables"
+    assert receivable["query"] == {"new": "1"}
 
     required = {
         "key", "label", "icon", "center", "group", "manualRoute", "query",
