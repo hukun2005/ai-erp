@@ -83,6 +83,8 @@ class Settings:
 
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", str(DATA_DIR / "uploads")))
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
+    # 文件访问会话 Cookie 是否仅限 HTTPS 发送；HTTPS 反向代理部署时置 1
+    UPLOAD_COOKIE_SECURE: bool = os.getenv("UPLOAD_COOKIE_SECURE", "0") not in ("0", "false", "False", "")
 
     # 智能文档导入：解析资源限制，避免超大文件拖垮桌面端
     DOC_IMPORT_MAX_MB: int = int(os.getenv("DOC_IMPORT_MAX_MB", "20"))

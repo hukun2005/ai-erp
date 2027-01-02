@@ -25,6 +25,7 @@ ALLOWLIST = {
     ("GET", "/api/health"): "健康检查，公开",
     ("GET", "/api/auth/me"): "登录态即可，只返回本人信息",
     ("GET", "/api/auth/menus"): "登录态即可，菜单按权限裁剪后返回",
+    ("POST", "/api/auth/logout"): "退出登录：清理上传会话 Cookie，无业务副作用且可重复调用",
     # ---- 公开分享：token + 口令双重校验 ----
     ("GET", "/api/public/s/{token}"): "公开分享页，token/有效期/次数在 services.receivables.resolve_share 校验",
     ("POST", "/api/public/s/{token}"): "公开分享确认，同上 + 短信/口令校验",

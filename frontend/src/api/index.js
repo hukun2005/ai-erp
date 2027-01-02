@@ -19,6 +19,7 @@ function uploadBlob(path, file) {
 
 export const authApi = {
   login: (data) => http.post('/auth/login', data),
+  logout: () => http.post('/auth/logout'),
   me: () => http.get('/auth/me'),
   menus: () => http.get('/auth/menus'),
   sendRegisterCode: (phone) => http.post('/auth/register/send-code', { phone }),

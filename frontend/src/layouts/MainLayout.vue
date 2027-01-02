@@ -16,7 +16,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../stores/user'
 import { useUiStore } from '../stores/ui'
 import { useTabsStore } from '../stores/tabs'
-import { inboxApi } from '../api'
+import { authApi, inboxApi } from '../api'
 import {
   buildNavGroupsFromMenu,
   recentNavItems,
@@ -390,6 +390,8 @@ onBeforeUnmount(() => {
 
 async function handleLogout() {
   await ElMessageBox.confirm('确定要退出登录吗？', '提示', { type: 'warning' })
+  // 清除服务端文件访问会话 Cookie，避免退出后仍能通过浏览器缓存会话读取 /uploads 附件
+  await authApi.logout().catch(() => {})
   userStore.logout()
   tabsStore.resetMemory()
   router.push('/login')

@@ -5,7 +5,7 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from ..permissions import role_meta
 from ..schemas import LoginRequest, RegisterCodeRequest, RegisterRequest, Token, UserOut
 from ..security import create_access_token, hash_password, verify_password
 from ..services import access_control, phone_verify
+from .file_access import clear_upload_cookie, set_upload_cookie
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
 
@@ -90,7 +91,7 @@ def user_out(db: Session, user: User) -> UserOut:
 
 
 @router.post("/login", response_model=Token, summary="账号密码登录")
-def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     key = _login_key(request, payload.username)
     if _login_locked(key):
         record(
@@ -144,24 +145,55 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     # 登录时加载可编辑角色模板，保证后续请求使用数据库中的最新权限
     access_control.ensure_templates(db)
     access_control.refresh_overrides(db)
+    token = create_access_token(user.id, user.username)
+    # 同步下发 HttpOnly 文件访问会话 Cookie：浏览器 <img>/打印窗口加载 /uploads 附件时携带，
+    # 使附件访问同样经过登录态与目录权限校验（不再依赖公开静态目录）。
+    set_upload_cookie(response, token)
     return Token(
-        access_token=create_access_token(user.id, user.username),
+        access_token=token,
         user=user_out(db, user),
     )
 
 
+def _sync_upload_cookie(request: Request, response: Response) -> None:
+    """已登录的老会话在下一次认证请求时补发文件访问 Cookie，无需重新登录。"""
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            set_upload_cookie(response, token)
+
+
+@router.post("/logout", summary="退出登录：清除文件访问会话 Cookie")
+def logout(response: Response):
+    clear_upload_cookie(response)
+    return {"ok": True}
+
+
 @router.get("/me", response_model=UserOut, summary="获取当前登录用户及有效权限")
-def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def me(
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     access_control.ensure_templates(db)
     access_control.refresh_overrides(db)
+    _sync_upload_cookie(request, response)
     return user_out(db, user)
 
 
 @router.get("/menus", summary="当前账号可访问的菜单与操作权限")
-def menus(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def menus(
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """后端按有效权限返回菜单；没有授权的标签与页面不会下发到前端。"""
     access_control.ensure_templates(db)
     expiry = access_control.next_grant_expiry(db, user.id)
+    _sync_upload_cookie(request, response)
     return {
         "perm_version": int(user.perm_version or 1),
         "menu": access_control.menu_for_user(db, user),
