@@ -46,6 +46,7 @@ from .routers import (
     document_import,
     dynamic_view,
     field_registry,
+    file_access,
     finance,
     finance_precision,
     inbox,
@@ -166,7 +167,8 @@ async def maintenance_write_guard(request: Request, call_next):
 
 
 settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
+# 敏感附件禁止公开静态挂载：/uploads 统一走 file_access 鉴权路由（登录 + 目录权限 + 访问审计）
+app.include_router(file_access.router)
 
 app.include_router(auth.router)
 app.include_router(users.router)
