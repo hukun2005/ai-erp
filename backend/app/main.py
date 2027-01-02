@@ -114,6 +114,11 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed(db)
+        # 启动时一次性清理历史遗留的孤儿授权行；请求热路径不再执行写清理
+        from .services import access_control as access_control_service
+
+        access_control_service.cleanup_orphan_grants(db)
+        db.commit()
         gl_service.seed_accounts(db)
         # 字段注册表为空时按代码目录初始化一次；有记录则保留管理员改动
         field_registry_service.ensure_registry(db)

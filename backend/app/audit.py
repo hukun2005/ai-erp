@@ -13,12 +13,15 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
+import time
 from datetime import datetime
 from typing import Optional, Tuple
 
 from fastapi import Request
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .database import AuditSessionLocal as SessionLocal
@@ -119,6 +122,25 @@ def _fingerprint(row: AuditLog, prev_hash: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+# SQLite 写锁是库级锁：进程内先串行化审计写入，避免多线程同时 BEGIN IMMEDIATE
+# 互相抢锁把 busy_timeout 耗尽；PostgreSQL 走事务级 advisory lock，无需进程内锁。
+_SQLITE_AUDIT_LOCK = threading.Lock()
+_SQLITE_AUDIT_RETRIES = 4
+
+
+def _audit_session_uses_sqlite() -> bool:
+    try:
+        bind = getattr(SessionLocal, "kw", {}).get("bind")
+        return bind is not None and bind.dialect.name == "sqlite"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _is_lock_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "database is locked" in message or "database table is locked" in message or "database is busy" in message
+
+
 def record(
     *,
     username: str,
@@ -140,56 +162,68 @@ def record(
     request_id: str = "",
 ) -> None:
     """写入一条审计日志；任何异常都不影响主业务流程。"""
-    db: Session = SessionLocal()
-    try:
-        # 审计表在 SQLite 上有禁止 UPDATE 的触发器，必须一次 INSERT 就带齐
-        # prev_hash/hash；先 INSERT 再回写 hash 会被追加保护触发器拒绝。
-        # BEGIN IMMEDIATE 在读取上一条 hash 前串行化并发写者，保持哈希链连续。
-        dialect = db.get_bind().dialect.name
-        if dialect == "sqlite":
-            db.execute(text("BEGIN IMMEDIATE"))
-        elif dialect == "postgresql":
-            # PostgreSQL 用事务级 advisory lock 串行化哈希链写入，提交/回滚自动释放
-            db.execute(text("SELECT pg_advisory_xact_lock(88442211)"))
-        prev_hash = (
-            db.scalar(
-                select(AuditLog.hash).order_by(AuditLog.id.desc()).limit(1)
+    use_sqlite = _audit_session_uses_sqlite()
+    attempts = _SQLITE_AUDIT_RETRIES if use_sqlite else 1
+    for attempt in range(attempts):
+        if use_sqlite:
+            _SQLITE_AUDIT_LOCK.acquire()
+        db: Session = SessionLocal()
+        try:
+            # 审计表在 SQLite 上有禁止 UPDATE 的触发器，必须一次 INSERT 就带齐
+            # prev_hash/hash；先 INSERT 再回写 hash 会被追加保护触发器拒绝。
+            # BEGIN IMMEDIATE 在读取上一条 hash 前串行化并发写者，保持哈希链连续。
+            dialect = db.get_bind().dialect.name
+            if dialect == "sqlite":
+                db.execute(text("BEGIN IMMEDIATE"))
+            elif dialect == "postgresql":
+                # PostgreSQL 用事务级 advisory lock 串行化哈希链写入，提交/回滚自动释放
+                db.execute(text("SELECT pg_advisory_xact_lock(88442211)"))
+            prev_hash = (
+                db.scalar(
+                    select(AuditLog.hash).order_by(AuditLog.id.desc()).limit(1)
+                )
+                or ""
             )
-            or ""
-        )
-        row = AuditLog(
-            username=username or "",
-            role=role or "",
-            action=action,
-            resource=resource,
-            detail=(detail or "")[:2000],
-            result=result,
-            method=request.method if request else "",
-            path=str(request.url.path)[:200] if request else "",
-            status_code=status_code,
-            ip=_client_ip(request),
-            module=(module or "")[:30],
-            action_type=(action_type or "")[:20],
-            doc_type=(doc_type or "")[:30],
-            doc_id=int(doc_id or 0),
-            doc_no=(doc_no or "")[:60],
-            before_json=_dump(before),
-            after_json=_dump(after),
-            reason=(reason or "")[:300],
-            request_id=(request_id or "")[:60],
-            prev_hash=prev_hash,
-            # 哈希包含 created_at；必须在计算前赋值，不能等 flush 的默认函数，
-            # 否则计算时是 None，落库后变成时间戳导致链校验必然失配。
-            created_at=datetime.now(),
-        )
-        row.hash = _fingerprint(row, prev_hash)
-        db.add(row)
-        db.commit()
-    except Exception:  # noqa: BLE001
-        db.rollback()
-        logger.exception("写入审计日志失败：%s", action)
-    finally:
-        db.close()
+            row = AuditLog(
+                username=username or "",
+                role=role or "",
+                action=action,
+                resource=resource,
+                detail=(detail or "")[:2000],
+                result=result,
+                method=request.method if request else "",
+                path=str(request.url.path)[:200] if request else "",
+                status_code=status_code,
+                ip=_client_ip(request),
+                module=(module or "")[:30],
+                action_type=(action_type or "")[:20],
+                doc_type=(doc_type or "")[:30],
+                doc_id=int(doc_id or 0),
+                doc_no=(doc_no or "")[:60],
+                before_json=_dump(before),
+                after_json=_dump(after),
+                reason=(reason or "")[:300],
+                request_id=(request_id or "")[:60],
+                prev_hash=prev_hash,
+                # 哈希包含 created_at；必须在计算前赋值，不能等 flush 的默认函数，
+                # 否则计算时是 None，落库后变成时间戳导致链校验必然失配。
+                created_at=datetime.now(),
+            )
+            row.hash = _fingerprint(row, prev_hash)
+            db.add(row)
+            db.commit()
+            return
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            if use_sqlite and _is_lock_error(exc) and attempt < attempts - 1:
+                time.sleep(0.05 * (attempt + 1))
+                continue
+            logger.exception("写入审计日志失败：%s", action)
+            return
+        finally:
+            db.close()
+            if use_sqlite:
+                _SQLITE_AUDIT_LOCK.release()
 
 
 def record_change(
@@ -276,6 +310,23 @@ def _identity(request: Request) -> Tuple[str, str]:
 class AuditMiddleware(BaseHTTPMiddleware):
     """自动记录 401/403，用于追踪越权访问。"""
 
+    def _record_denied(self, request, path: str, status_code: int) -> None:
+        """同步阻塞的解析身份 + 写审计；由线程池执行，禁止直接在事件循环里跑。"""
+        username, role = _identity(request)
+        denied = status_code == 403
+        record(
+            username=username,
+            role=role,
+            action="越权访问" if denied else "未授权访问",
+            resource=f"{request.method} {path}"[:100],
+            detail="当前角色无权限执行该操作" if denied else "未登录或登录凭证失效",
+            result="denied",
+            request=request,
+            status_code=status_code,
+            module="security",
+            action_type="denied",
+        )
+
     async def dispatch(self, request, call_next):
         response = await call_next(request)
         path = request.url.path
@@ -284,18 +335,8 @@ class AuditMiddleware(BaseHTTPMiddleware):
             and path not in AUTO_SKIP_PATHS
             and response.status_code in (401, 403)
         ):
-            username, role = _identity(request)
-            denied = response.status_code == 403
-            record(
-                username=username,
-                role=role,
-                action="越权访问" if denied else "未授权访问",
-                resource=f"{request.method} {path}"[:100],
-                detail="当前角色无权限执行该操作" if denied else "未登录或登录凭证失效",
-                result="denied",
-                request=request,
-                status_code=response.status_code,
-                module="security",
-                action_type="denied",
-            )
+            # 身份解析与审计写库都是同步阻塞 IO（SQLite 等锁最坏可达 busy_timeout），
+            # 直接在 async 中间件里调用会冻结整个事件循环、拖垮全部并发请求；
+            # 放到线程池执行，单条 403 的审计等待不再阻塞其他请求。
+            await run_in_threadpool(self._record_denied, request, path, response.status_code)
         return response
