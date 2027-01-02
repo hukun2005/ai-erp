@@ -399,6 +399,10 @@ test('单据入口上下文：采购订单录入工作区预选 purchase_order�
   await expect(drawer.getByTestId('document-import-target-module')).toContainText('采购管理')
   await page.screenshot({ path: resolve(QA_DIR, '08-purchase-entry-context.png') })
   await closeGlobalDrawer(page)
+  // 采购中心默认页签已是「采购订单」：返回列表关闭录入工作区，避免遮挡中心级导入入口
+  const orderEntry = page.getByRole('dialog', { name: '采购订单' })
+  await orderEntry.getByRole('button', { name: '返回列表' }).click()
+  await expect(orderEntry).toBeHidden({ timeout: 10_000 })
 
   // 采购中心入口上传采购订单 CSV：供应商/原料均存在 → 预览可确认 → 提交为采购草稿
   await page.goto('/#/purchase-center')

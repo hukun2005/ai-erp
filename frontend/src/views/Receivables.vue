@@ -74,6 +74,23 @@ async function load() {
 
 /* ---------------- 登记收款 ---------------- */
 const customers = ref([])
+const payCustomerRef = ref(null)
+
+// 弹窗打开动画结束后把焦点放到客户选择框：键盘用户可直接输入搜索客户
+function focusPayCustomer() {
+  payCustomerRef.value?.focus?.()
+}
+
+// el-select 的可筛选输入框会吞掉 Esc（内部 stopPropagation），在捕获阶段兜底关闭弹窗：
+// 下拉框展开时先交给下拉框收起，再按一次才关闭弹窗。
+function onPayDialogKeydown(event) {
+  if (event.key !== 'Escape' || !payVisible.value) return
+  const popperOpen = [...document.querySelectorAll('.el-select__popper')].some(
+    (el) => el.getAttribute('aria-hidden') !== 'true' && el.style.display !== 'none'
+  )
+  if (popperOpen) return
+  payVisible.value = false
+}
 
 async function openPay(row = null) {
   if (!customers.value.length) customers.value = await customerApi.all()
@@ -440,10 +457,13 @@ onMounted(load)
       :title="payForm.customer_name ? `登记收款 · ${payForm.customer_name}` : '登记收款'"
       width="720px"
       top="6vh"
+      @opened="focusPayCustomer"
+      @keydown.capture="onPayDialogKeydown"
     >
       <el-form label-width="90px">
         <el-form-item label="客户" required>
           <el-select
+            ref="payCustomerRef"
             v-model="payForm.customer_id"
             filterable
             placeholder="请选择客户"

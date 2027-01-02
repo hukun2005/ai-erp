@@ -613,7 +613,10 @@ test('普通员工隐藏入口；生产人员与财务：创建中心显示有�
   await expect(page).toHaveURL(/finance-center\?tab=receivables/, { timeout: 15_000 })
   const recvDialog = page.locator('.el-dialog:visible').filter({ hasText: '登记收款' })
   await expect(recvDialog).toBeVisible({ timeout: 15_000 })
-  await expect(recvDialog.getByTestId('receivable-pay-customer')).toBeVisible()
+  const recvCustomer = recvDialog.getByTestId('receivable-pay-customer')
+  await expect(recvCustomer).toBeVisible()
+  // 弹窗打开后焦点自动进入客户选择框，Esc 关闭弹窗
+  await expect(recvCustomer.locator('input').first()).toBeFocused({ timeout: 5_000 })
   await page.keyboard.press('Escape')
   await expect(recvDialog).toBeHidden({ timeout: 10_000 })
 

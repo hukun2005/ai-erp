@@ -16,9 +16,9 @@
 | 实际模拟岗位数量 | 8（管理员、销售、采购、仓库、生产、财务、经营者、质检） |
 | 成功完成的业务任务 | 24 项（覆盖 8 岗位核心任务 + 全链路 10 项一致性核对） |
 | 未完成的业务任务 | 1 项（本地 SQLite 并发下「权限收回归一」用例在 URL 归一时被后端锁等待阻塞；CI 通过；非功能缺失） |
-| 发现问题总数 | 16 |
-| P0 / P1 / P2 | 1 / 7 / 8 |
-| 已修复问题 | 7（P0 1 项 + P1 6 项） |
+| 发现问题总数 | 17 |
+| P0 / P1 / P2 | 1 / 8 / 8 |
+| 已修复问题 | 8（P0 1 项 + P1 7 项） |
 | 尚未修复问题 | 9（P1 1 项环境/并发限制 + P2 8 项保留优化） |
 | 自动化测试结果 | 新增 `real-usage-11.spec.js` 6 passed；既有导航/创建中心/UIUX3 本地回归通过（个别用例受本机 SQLite 锁等待阻塞，CI 验证）；后端一致性/并发/幂等/财务/质量 28 passed；权限/创建中心/权限矩阵 19 passed；前端 lint + build 通过；全量后端测试见 CI |
 | 修改文件清单 | 见第 4 节 |
@@ -40,7 +40,7 @@
 - **修复方案**：`backend/app/routers/partners.py` 的 `/api/suppliers/all` 允许 `supplier:view` / `inbound:view` / `purchase:receive`（`require_any_perm`，用户级显式 deny 仍优先，数据范围照常生效）；`frontend/src/views/Inbound.vue` 的 `loadOptions()` 对供应商/仓库下拉请求失败降级为空列表，不阻断页面与快捷新建。
 - **验证结果**：`creation-center.spec.js` 仓库操作员用例本地通过（之前稳定失败）；`real-usage-11.spec.js` 仓库工作台用例通过；权限矩阵后端测试 19 passed。
 
-### P1（7 项，6 项已修复，1 项限制）
+### P1（8 项，7 项已修复，1 项限制）
 
 #### P1-1 销售中心默认页签为「销售报价」而非主业务「销售订单」
 - **业务中心/页面**：销售中心（`/sales-center`，`BusinessCenterTabs.vue` / `SalesCenter.vue`）
@@ -114,6 +114,17 @@
 - **修复方案（后续）**：SQLite 模式下审计写入改单写队列/与业务同事务提交，或演示环境禁用并发审计；生产强制 PostgreSQL。
 - **验证结果**：将全部前端改动回退后仍可复现（确认属 main 既有问题）；CI 同用例通过。
 
+#### P1-9 登记收款弹窗焦点在可筛选客户下拉时 Esc 无法关闭弹窗
+- **业务中心/页面**：财务中心 → 应收与对账 → 登记收款弹窗（`Receivables.vue`）
+- **问题描述**：收款弹窗的客户选择框为 `filterable` 的 el-select；当键盘焦点位于该选择框内时按 Esc，el-select 内部 `handleEsc` 会 `preventDefault + stopPropagation` 吞掉事件，弹窗级 Esc 关闭逻辑收不到按键，弹窗无法用 Esc 关闭（CI 首轮 E2E 在「创建中心→收款登记」流程复现，本地按同一流程稳定复现）。
+- **复现步骤**：财务登录 → 创建中心 → 收款登记 → 手动新建 → 焦点在客户选择框时按 Esc → 弹窗不关闭（只能点击右上角关闭按钮）。
+- **实际影响**：键盘用户无法用 Esc 关闭收款弹窗，与系统其他弹窗 Esc 关闭行为不一致。
+- **根因**：Element Plus 可筛选 select 在输入框 keydown 中阻止 Esc 冒泡，el-dialog 依赖 document 级 Esc 监听失效。
+- **修复方案**：`Receivables.vue` 弹窗打开后 `@opened` 聚焦客户选择框（键盘可直接输入搜索客户），并在弹窗根节点用 `@keydown.capture` 在捕获阶段兜底处理 Esc：下拉面板展开时先交给下拉框收起，下拉关闭时按 Esc 关闭弹窗。
+- **验证结果**：本地复现脚本修复后 Esc 正常关闭并回到触发按钮；`creation-center.spec.js` 多角色用例（含「焦点在客户选择框 → Esc 关闭」断言）通过；`real-usage-11.spec.js` 6 passed。
+
+> 另：CI 首轮 `document-global.spec.js` 的「采购订单录入工作区预选」用例因采购中心默认页签改为「采购订单」后，从 `?tab=orders` 跳到 `/#/purchase-center` 不再切换页签，已打开的录入工作区保持显示并遮挡中心级导入入口；已在该用例中显式点击「返回列表」关闭工作区后再使用中心级入口（断言未放宽），本地通过。
+
 ### P2（8 项，保留）
 
 | 编号 | 业务中心/页面 | 问题描述 | 影响 | 根因 | 建议方案 | 状态 |
@@ -162,7 +173,8 @@
 - `frontend/src/views/Receivables.vue`：登记收款客户选择器、`?new=1`、余额自动带出
 - `frontend/src/views/Inbound.vue`：下拉加载失败降级
 - `frontend/e2e/real-usage-11.spec.js`：新增岗位级 E2E（6 用例）
-- `frontend/e2e/creation-center.spec.js`：收款登记能力断言与流程
+- `frontend/e2e/creation-center.spec.js`：收款登记能力断言与流程（含焦点在客户选择框时 Esc 关闭弹窗）
+- `frontend/e2e/document-global.spec.js`：采购订单录入工作区在默认页签改为 orders 后显式返回列表再使用中心级导入入口
 - `frontend/e2e/uiux3-centers.spec.js`：新默认页签与 LRU 断言
 
 **文档（9 份）**
