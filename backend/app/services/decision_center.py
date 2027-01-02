@@ -218,7 +218,7 @@ def core_metrics(
                 )
                 or 0
             ),
-            "low_stock_count": len(analytics.low_stock_products(db)),
+            "low_stock_count": analytics.low_stock_count(db),
         },
         "customers": {
             "total": int(db.scalar(select(func.count()).select_from(Customer)) or 0),
@@ -274,17 +274,27 @@ def health_score(
     include_finance: bool = True,
     today: date | None = None,
     anomalies: list[dict] | None = None,
+    precomputed: dict | None = None,
 ) -> dict:
     today = today or date.today()
     last30 = (today - timedelta(days=29), today)
     prev30 = _shift(*last30)
-    revenue, orders = _sales(db, *last30, owner)
-    prev_revenue, _ = _sales(db, *prev30, owner)
+    snap = precomputed or {}
+    if snap.get("revenue") is not None and snap.get("prev_revenue") is not None and snap.get("cost") is not None:
+        revenue = snap["revenue"]
+        prev_revenue = snap["prev_revenue"]
+        orders = snap.get("orders", 0)
+        cost = snap["cost"]
+    else:
+        revenue, orders = _sales(db, *last30, owner)
+        prev_revenue, _ = _sales(db, *prev30, owner)
+        cost = _sales_cost(db, *last30, owner)
     growth = fc.growth_percent(revenue, prev_revenue)
-    cost = _sales_cost(db, *last30, owner)
     profit = fc.gross_profit(revenue, cost)
     margin = fc.margin_percent(profit, revenue)
-    purchase_amount, _ = _purchases(db, *last30, owner)
+    purchase_amount = snap.get("purchase_amount")
+    if purchase_amount is None:
+        purchase_amount, _ = _purchases(db, *last30, owner)
     dims: list[dict] = []
 
     # 1) 销售健康度
@@ -357,8 +367,10 @@ def health_score(
 
     # 3) 现金流健康度
     if include_finance:
-        cash = cash_position(db)
-        payable = fc.money(ap_service.payable_total(db))
+        cash = snap.get("cash") or cash_position(db)
+        payable = snap.get("payable")
+        if payable is None:
+            payable = fc.money(ap_service.payable_total(db))
         if cash["source"] == "none":
             dims.append(
                 _dimension(
@@ -393,11 +405,17 @@ def health_score(
             )
 
     # 4) 库存健康度
-    inv_value = inventory_value(db)
-    active_products = int(
-        db.scalar(select(func.count()).select_from(Product).where(Product.is_active == True)) or 0  # noqa: E712
-    )
-    low_stock = len(analytics.low_stock_products(db))
+    inv_value = snap.get("inv_value")
+    if inv_value is None:
+        inv_value = inventory_value(db)
+    active_products = snap.get("active_products")
+    if active_products is None:
+        active_products = int(
+            db.scalar(select(func.count()).select_from(Product).where(Product.is_active == True)) or 0  # noqa: E712
+        )
+    low_stock = snap.get("low_stock")
+    if low_stock is None:
+        low_stock = analytics.low_stock_count(db)
     if inv_value <= 0 or active_products == 0:
         dims.append(
             _dimension(
@@ -433,7 +451,9 @@ def health_score(
 
     # 5) 应收健康度
     if include_finance:
-        ar_items = ar_service.customer_receivables(db)
+        ar_items = snap.get("ar_items")
+        if ar_items is None:
+            ar_items = ar_service.customer_receivables(db)
         ar_total = fc.money(sum(item["balance"] for item in ar_items))
         if revenue <= 0 and ar_total <= 0:
             dims.append(
@@ -469,7 +489,9 @@ def health_score(
 
     # 6) 应付健康度
     if include_finance:
-        ap_items = ap_service.supplier_payables(db)
+        ap_items = snap.get("ap_items")
+        if ap_items is None:
+            ap_items = ap_service.supplier_payables(db)
         ap_total = fc.money(sum(item["balance"] for item in ap_items))
         if purchase_amount <= 0 and ap_total <= 0:
             dims.append(
@@ -658,6 +680,10 @@ def detect_anomalies(
     owner: str | None = None,
     include_finance: bool = True,
     today: date | None = None,
+    ar_items: list[dict] | None = None,
+    ap_items: list[dict] | None = None,
+    cash: dict | None = None,
+    payable: float | None = None,
 ) -> list[dict]:
     today = today or date.today()
     anomalies: list[dict] = []
@@ -778,43 +804,53 @@ def detect_anomalies(
         .group_by(SalesOrderItem.product_id)
     ).all()
     sold_60 = {int(pid): int(qty or 0) for pid, qty in sales_rows}
-    for product in (
-        db.scalars(select(Product).where(Product.is_active == True)).all()  # noqa: E712
+    product_rows = (
+        db.execute(
+            select(
+                Product.id,
+                Product.name,
+                Product.avg_cost,
+                Product.cost_price,
+                Product.stock_qty,
+                Product.safety_stock,
+            ).where(Product.is_active == True)  # noqa: E712
+        ).all()
         if owner is None
         else []
-    ):
-        unit_cost = float(product.avg_cost or 0) or float(product.cost_price or 0)
-        stock_value = unit_cost * float(product.stock_qty or 0)
-        daily = sold_60.get(product.id, 0) / 60
-        if product.stock_qty <= 0 and product.safety_stock > 0:
+    )
+    for pid, pname, avg_cost, cost_price, stock_qty, safety_stock in product_rows:
+        unit_cost = float(avg_cost or 0) or float(cost_price or 0)
+        stock_value = unit_cost * float(stock_qty or 0)
+        daily = sold_60.get(pid, 0) / 60
+        if stock_qty <= 0 and safety_stock > 0:
             anomalies.append(
                 _anomaly(
-                    "stockout", "high", product.name, product.id, today.isoformat(),
-                    unit_cost * product.safety_stock,
-                    f"当前库存 {product.stock_qty}，低于安全库存 {product.safety_stock}",
+                    "stockout", "high", pname, pid, today.isoformat(),
+                    unit_cost * safety_stock,
+                    f"当前库存 {stock_qty}，低于安全库存 {safety_stock}",
                     "立即补货，并检查是否有订单已占用库存",
-                    [f"当前库存：{product.stock_qty}", f"安全库存：{product.safety_stock}",
-                     f"近 60 天销量：{sold_60.get(product.id, 0)}"],
+                    [f"当前库存：{stock_qty}", f"安全库存：{safety_stock}",
+                     f"近 60 天销量：{sold_60.get(pid, 0)}"],
                 )
             )
-        elif daily > 0 and product.stock_qty / daily > 90 and stock_value >= 1000:
-            cover = int(product.stock_qty / daily)
+        elif daily > 0 and stock_qty / daily > 90 and stock_value >= 1000:
+            cover = int(stock_qty / daily)
             anomalies.append(
                 _anomaly(
-                    "stock_backlog", "medium", product.name, product.id, today.isoformat(), stock_value,
+                    "stock_backlog", "medium", pname, pid, today.isoformat(), stock_value,
                     f"按近 60 天日均销量，现有库存可支撑约 {cover} 天，占用资金 {stock_value:,.2f}",
                     "暂停补货，考虑促销或调拨到其他仓库",
-                    [f"当前库存：{product.stock_qty}", f"日均销量：{daily:.2f}", f"可支撑天数：{cover}",
+                    [f"当前库存：{stock_qty}", f"日均销量：{daily:.2f}", f"可支撑天数：{cover}",
                      f"库存金额：{stock_value:.2f}"],
                 )
             )
-        elif sold_60.get(product.id, 0) == 0 and stock_value >= 500:
+        elif sold_60.get(pid, 0) == 0 and stock_value >= 500:
             anomalies.append(
                 _anomaly(
-                    "stock_backlog", "medium", product.name, product.id, today.isoformat(), stock_value,
+                    "stock_backlog", "medium", pname, pid, today.isoformat(), stock_value,
                     f"近 60 天没有销售，仍占用库存资金 {stock_value:,.2f}",
                     "评估滞销原因，考虑促销、退货或停止采购",
-                    [f"当前库存：{product.stock_qty}", f"近 60 天销量：0", f"库存金额：{stock_value:.2f}"],
+                    [f"当前库存：{stock_qty}", f"近 60 天销量：0", f"库存金额：{stock_value:.2f}"],
                 )
             )
 
@@ -856,7 +892,7 @@ def detect_anomalies(
 
     # 7) 客户欠款逾期 / 8) 应付长期未结
     if include_finance:
-        for item in ar_service.customer_receivables(db):
+        for item in ar_items if ar_items is not None else ar_service.customer_receivables(db):
             age = int(item.get("age_days") or 0)
             if age > 30:
                 anomalies.append(
@@ -871,7 +907,7 @@ def detect_anomalies(
                         approval=True,
                     )
                 )
-        for item in ap_service.supplier_payables(db):
+        for item in ap_items if ap_items is not None else ap_service.supplier_payables(db):
             age = int(item.get("age_days") or 0)
             if age > 60:
                 anomalies.append(
@@ -886,48 +922,59 @@ def detect_anomalies(
                 )
 
     # 9) 采购单长期未入库
-    stale_purchase = db.scalars(
-        select(PurchaseOrder).where(PurchaseOrder.status == "ordered")
-    ).all()
-    for order in (stale_purchase if owner is None else []):
-        order_date = order.order_date.date() if isinstance(order.order_date, datetime) else order.order_date
+    stale_purchase = (
+        db.execute(
+            select(
+                PurchaseOrder.id,
+                PurchaseOrder.order_no,
+                PurchaseOrder.order_date,
+                PurchaseOrder.total_amount,
+            ).where(PurchaseOrder.status == "ordered")
+        ).all()
+        if owner is None
+        else []
+    )
+    for order_id, order_no, order_date, total_amount in stale_purchase:
+        order_date = order_date.date() if isinstance(order_date, datetime) else order_date
         idle = (today - order_date).days
         if idle > 30:
             anomalies.append(
                 _anomaly(
-                    "purchase_delay", "medium", order.order_no, order.id, order_date.isoformat(),
-                    order.total_amount,
+                    "purchase_delay", "medium", order_no, order_id, order_date.isoformat(),
+                    total_amount,
                     f"采购单已下单 {idle} 天仍未入库",
                     "联系供应商确认交付时间，必要时改走其他供应商",
                     [f"下单日期：{order_date.isoformat()}", f"已等待：{idle} 天",
-                     f"采购金额：{order.total_amount:.2f}"],
+                     f"采购金额：{total_amount:.2f}"],
                 )
             )
 
     # 10) 订单长期未完成
-    stale_stmt = select(SalesOrder).where(SalesOrder.status.in_(("pending", "confirmed")))
+    stale_stmt = select(
+        SalesOrder.id, SalesOrder.order_no, SalesOrder.order_date, SalesOrder.total_amount, SalesOrder.status
+    ).where(SalesOrder.status.in_(("pending", "confirmed")))
     if owner:
         stale_stmt = stale_stmt.where(SalesOrder.created_by == owner)
-    stale_sales = db.scalars(stale_stmt).all()
-    for order in stale_sales:
-        order_date = order.order_date.date() if isinstance(order.order_date, datetime) else order.order_date
+    for order_id, order_no, order_date, total_amount, status in db.execute(stale_stmt).all():
+        order_date = order_date.date() if isinstance(order_date, datetime) else order_date
         idle = (today - order_date).days
         if idle > 30:
             anomalies.append(
                 _anomaly(
-                    "order_stale", "medium", order.order_no, order.id, order_date.isoformat(),
-                    order.total_amount,
-                    f"订单状态 {order.status}，已停留 {idle} 天",
+                    "order_stale", "medium", order_no, order_id, order_date.isoformat(),
+                    total_amount,
+                    f"订单状态 {status}，已停留 {idle} 天",
                     "确认是否可交付；无法履约的订单及时取消或改期",
                     [f"订单日期：{order_date.isoformat()}", f"已停留：{idle} 天",
-                     f"订单金额：{order.total_amount:.2f}"],
+                     f"订单金额：{total_amount:.2f}"],
                 )
             )
 
     # 11) 现金流可能不足
     if include_finance:
-        cash = cash_position(db)
-        payable = fc.money(ap_service.payable_total(db))
+        cash = cash or cash_position(db)
+        if payable is None:
+            payable = fc.money(ap_service.payable_total(db))
         if cash["source"] != "none" and payable > 0 and cash["balance"] < payable:
             anomalies.append(
                 _anomaly(
@@ -943,17 +990,21 @@ def detect_anomalies(
 
     # 12) 财务数据异常
     negative = (
-        db.scalars(select(Product).where(Product.stock_qty < 0, Product.is_active == True)).all()  # noqa: E712
+        db.execute(
+            select(Product.id, Product.name, Product.stock_qty).where(
+                Product.stock_qty < 0, Product.is_active == True  # noqa: E712
+            )
+        ).all()
         if owner is None
         else []
     )
-    for product in negative:
+    for pid, pname, stock_qty in negative:
         anomalies.append(
             _anomaly(
-                "financial_anomaly", "high", product.name, product.id, today.isoformat(), 0,
-                f"库存数量为负（{product.stock_qty}），账实不符",
+                "financial_anomaly", "high", pname, pid, today.isoformat(), 0,
+                f"库存数量为负（{stock_qty}），账实不符",
                 "立即盘点并查明原因，禁止在负库存下继续出库",
-                [f"当前库存：{product.stock_qty}"],
+                [f"当前库存：{stock_qty}"],
             )
         )
     imbalance = (
@@ -1092,6 +1143,59 @@ def daily_report(
 
 
 # ---------------- 经营驾驶舱总览 ----------------
+def _health_snapshot(
+    db: Session,
+    metrics: dict,
+    start_date: date,
+    end_date: date,
+    prev_revenue: float,
+    owner: str | None,
+    include_finance: bool,
+) -> dict:
+    """为 health_score 准备「近 30 天」口径快照。
+
+    区间本身是最近 30 天时直接复用 overview 已算出的指标；其他区间才补算一次，
+    避免 overview 内部把同一批聚合查询重复执行两遍。
+    """
+    today = date.today()
+    last30 = (today - timedelta(days=29), today)
+    if (start_date, end_date) == last30:
+        finance = metrics.get("finance") or {}
+        cash = (
+            {"balance": finance.get("cash", 0.0), "source": finance.get("cash_source", ""), "label": finance.get("cash_label", "")}
+            if include_finance
+            else None
+        )
+        return {
+            "revenue": metrics["sales"]["revenue"],
+            "prev_revenue": prev_revenue,
+            "cost": finance.get("cost", 0.0) if include_finance else 0.0,
+            "purchase_amount": metrics["purchase"]["amount"],
+            "inv_value": metrics["inventory"]["value"],
+            "active_products": metrics["inventory"]["sku_count"],
+            "low_stock": metrics["inventory"]["low_stock_count"],
+            "cash": cash,
+            "payable": finance.get("payable") if include_finance else None,
+        }
+    revenue, _ = _sales(db, *last30, owner)
+    cost = _sales_cost(db, *last30, owner) if include_finance else 0.0
+    purchase_amount, _ = _purchases(db, *last30, owner)
+    active_products = int(
+        db.scalar(select(func.count()).select_from(Product).where(Product.is_active == True)) or 0  # noqa: E712
+    )
+    return {
+        "revenue": revenue,
+        "prev_revenue": prev_revenue,
+        "cost": cost,
+        "purchase_amount": purchase_amount,
+        "inv_value": inventory_value(db),
+        "active_products": active_products,
+        "low_stock": analytics.low_stock_count(db),
+        "cash": cash_position(db) if include_finance else None,
+        "payable": fc.money(ap_service.payable_total(db)) if include_finance else None,
+    }
+
+
 def overview(
     db: Session,
     range_key: str = "30d",
@@ -1103,20 +1207,35 @@ def overview(
     start_date, end_date = resolve_range(range_key, start, end)
     prev_start, prev_end = _shift(start_date, end_date)
     metrics = core_metrics(db, start_date, end_date, owner, include_finance)
-    prev = core_metrics(db, prev_start, prev_end, owner, include_finance)
+    # 环比只需要上一区间的销售额与采购额：只做两条轻量聚合，不再完整重算一遍 core_metrics
+    # （库存价值、低库存、现金、应收应付都是「当前时点」指标，上一区间重复计算纯属浪费）
+    prev_revenue, _prev_orders = _sales(db, prev_start, prev_end, owner)
+    prev_purchase, _prev_purchase_orders = _purchases(db, prev_start, prev_end, owner)
     metrics["comparison"] = {
         "period": {"start": prev_start.isoformat(), "end": prev_end.isoformat()},
-        "sales_revenue": prev["sales"]["revenue"],
-        "sales_growth": fc.growth_percent(metrics["sales"]["revenue"], prev["sales"]["revenue"]),
-        "purchase_amount": prev["purchase"]["amount"],
+        "sales_revenue": prev_revenue,
+        "sales_growth": fc.growth_percent(metrics["sales"]["revenue"], prev_revenue),
+        "purchase_amount": prev_purchase,
         "purchase_growth": fc.growth_percent(
-            metrics["purchase"]["amount"], prev["purchase"]["amount"]
+            metrics["purchase"]["amount"], prev_purchase
         ),
     }
+    snapshot = _health_snapshot(db, metrics, start_date, end_date, prev_revenue, owner, include_finance)
+    ar_items = ar_service.customer_receivables(db) if include_finance else None
+    ap_items = ap_service.supplier_payables(db) if include_finance else None
     anomalies = detect_anomalies(
-        db, days=30, owner=owner, include_finance=include_finance
+        db,
+        days=30,
+        owner=owner,
+        include_finance=include_finance,
+        ar_items=ar_items,
+        ap_items=ap_items,
+        cash=snapshot.get("cash"),
+        payable=snapshot.get("payable"),
     )
-    health = health_score(db, owner, include_finance, anomalies=anomalies)
+    snapshot["ar_items"] = ar_items
+    snapshot["ap_items"] = ap_items
+    health = health_score(db, owner, include_finance, anomalies=anomalies, precomputed=snapshot)
     return {
         "range": range_key,
         "range_label": RANGE_CHOICES.get(range_key, range_key),

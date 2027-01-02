@@ -6,7 +6,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from .. import list_filters
 from ..audit import record
@@ -106,6 +106,11 @@ def list_orders(
     ) or 0.0
     rows = db.scalars(
         list_filters.apply_sort(stmt, SalesOrder, sort)
+        # 列表序列化要读客户与明细/商品：一次性预加载，避免每单再发 2~3 条懒加载 SQL（N+1）
+        .options(
+            contains_eager(SalesOrder.customer),
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.product),
+        )
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()

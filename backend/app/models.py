@@ -5049,3 +5049,17 @@ class MigrationArchiveRecord(Base):
     doc_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# 复合索引声明（质量提升 10.0）：与 database.COMPOSITE_INDEXES、SQLite 启动补齐及
+# Alembic 迁移 9f1c2d3e4a5b 共用同一份清单。在此注册进 SQLAlchemy 元数据后，
+# Alembic autogenerate/check 才能识别这些索引，不会把它们误判为待删除索引。
+from .database import COMPOSITE_INDEXES as _COMPOSITE_INDEXES  # noqa: E402
+
+for _index_table_name, _index_columns in _COMPOSITE_INDEXES:
+    _index_table = Base.metadata.tables.get(_index_table_name)
+    if _index_table is None:
+        continue
+    _index_name = "ix_%s_%s" % (_index_table_name, "_".join(_index_columns))
+    if _index_name not in {index.name for index in _index_table.indexes}:
+        Index(_index_name, *[_index_table.c[column] for column in _index_columns])
