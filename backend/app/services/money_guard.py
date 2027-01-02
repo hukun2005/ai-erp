@@ -76,7 +76,10 @@ def is_money_name(name: str) -> bool:
     name = (name or "").lower()
     if not any(token in name for token in MONEY_TOKENS):
         return False
-    return not any(token in name for token in EXCLUDE_TOKENS)
+    # 排除词必须按「下划线分段」整段匹配：原实现用子串匹配，导致 discount_amount 里的
+    # "discount" 命中了排除词 "count"，折扣金额长期漏掉按分舍入（质量提升 10.0 修复）。
+    segments = [segment for segment in name.split("_") if segment]
+    return not any(segment in EXCLUDE_TOKENS for segment in segments)
 
 
 def money_columns() -> List[Tuple[str, str]]:
