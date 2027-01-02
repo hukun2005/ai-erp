@@ -129,12 +129,17 @@ def test_overview_query_count_budget(api):
 def test_composite_indexes_created_for_sqlite_and_alembic_head(api):
     db = api.session()
     try:
-        names = {
-            row[0]
-            for row in db.execute(
+        if db.get_bind().dialect.name == "sqlite":
+            rows = db.execute(
                 text("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'ix_%'")
             ).all()
-        }
+        else:
+            rows = db.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'ix_%'"
+                )
+            ).all()
+        names = {row[0] for row in rows}
         for expected in (
             "ix_sales_orders_status_order_date",
             "ix_stock_balances_product_id_warehouse_id",
