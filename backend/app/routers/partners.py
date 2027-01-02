@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import record
 from ..database import get_db
-from ..deps import require_perm
+from ..deps import require_any_perm, require_perm
 from ..models import Customer, SalesOrder, Supplier, PurchaseOrder, User
 from ..services.importer import XLSX_MEDIA_TYPE, build_template, parse_number, parse_workbook
 from ..services import data_scope as data_scope_service
@@ -149,8 +149,17 @@ def list_suppliers(
     return {"total": total, "items": [SupplierOut.model_validate(s) for s in rows]}
 
 
-@router.get("/api/suppliers/all", summary="全量供应商（下拉用）", dependencies=[Depends(require_perm("supplier:view"))])
-def all_suppliers(db: Session = Depends(get_db), user: User = Depends(require_perm("supplier:view"))):
+@router.get(
+    "/api/suppliers/all",
+    summary="全量供应商（下拉用）",
+    # 入库单必须选择供应商：拥有入库作业或采购收货权限的岗位也需要读取供应商下拉（数据范围照常生效；
+    # supplier:view 被用户级显式收回时仍拒绝）
+    dependencies=[Depends(require_any_perm("supplier:view", "inbound:view", "purchase:receive"))],
+)
+def all_suppliers(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any_perm("supplier:view", "inbound:view", "purchase:receive")),
+):
     stmt = select(Supplier).order_by(Supplier.name)
     stmt = data_scope_service.apply(db, user, "supplier", stmt, supplier_col=Supplier.id)
     rows = db.scalars(stmt).all()

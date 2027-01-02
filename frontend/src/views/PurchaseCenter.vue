@@ -20,5 +20,5 @@ const tabs = [
 </script>
 
 <template>
-  <BusinessCenterTabs :tabs="tabs" workbench-key="purchase" />
+  <BusinessCenterTabs :tabs="tabs" workbench-key="purchase" default-tab="orders" />
 </template>

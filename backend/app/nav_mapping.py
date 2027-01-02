@@ -362,7 +362,25 @@ STANDALONE_PAGES: List[dict] = [
     {"center_key": "my-workbench", "title": "我的工作台", "menu_key": "my-workbench", "route_key": "my-workbench", "group": "经营工作台", "permissions": {}},
     {"center_key": "decision-center", "title": "经营驾驶舱", "menu_key": "decision-center", "route_key": "decision-center", "group": "经营工作台", "permissions": {"finance:view": "view"}},
     {"center_key": "inbox", "title": "消息中心", "menu_key": "inbox", "route_key": "inbox", "group": "经营工作台", "permissions": {}},
-    {"center_key": "approvals", "title": "待办审批", "menu_key": "approvals", "route_key": "approvals", "group": "经营工作台", "permissions": {"sales:approve": "approve", "purchase:approve": "approve"}},
+    {
+        "center_key": "approvals",
+        "title": "待办审批",
+        "menu_key": "approvals",
+        "route_key": "approvals",
+        "group": "经营工作台",
+        # 与 approval_flow.DEFAULT_PERMISSIONS 的各单据审批权限保持一致：
+        # 拥有任一单据审批权限的角色都能进入待办审批处理自己的待办
+        "permissions": {
+            "sales:approve": "approve",
+            "purchase:approve": "approve",
+            "outbound:approve": "approve",
+            "return:approve": "approve",
+            "payable:approve": "approve",
+            "requisition:approve": "approve",
+            "stocktake:approve": "approve",
+            "transfer:approve": "approve",
+        },
+    },
     {"center_key": "reports", "title": "报表中心", "menu_key": "reports", "route_key": "reports", "group": "经营工作台", "permissions": {"report:view": "view"}},
     {"center_key": "document-trace", "title": "业务追溯", "menu_key": "document-trace", "route_key": "document-trace", "group": "经营工作台", "permissions": {"document:view": "view"}},
     {"center_key": "consistency", "title": "数据一致性", "menu_key": "consistency", "route_key": "consistency", "group": "经营工作台", "permissions": {"consistency:view": "view", "consistency:manage": "manage"}},
