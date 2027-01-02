@@ -29,7 +29,7 @@
 | `uiux3-centers.spec.js` | 前 2 例通过；「权限收回归一」用例本机因同一 SQLite 锁竞争在 URL 归一时阻塞 | 断言已按 11.0 新默认页签更新（`tab=orders`、缓存顺序 `quotes,orders`），未放宽强度；CI 验证 |
 | 后端一致性/并发/幂等/财务/质量 7 个文件 | 28 passed | 见数据一致性报告 |
 | 后端创建中心/权限/权限矩阵 3 个文件 | 19 passed | 覆盖 `receivable_payment` 新能力与权限矩阵 |
-| 后端全量 `pytest -q` | 见最终报告 | 合并 10.0 后本地执行 |
+| 后端全量 `pytest -q` | 本机因 SQLite 演示环境锁等待长时间未结束（已终止），以 CI 全量为准 | 合并 10.0 后本地执行；CI 在干净环境运行 SQLite 与 PostgreSQL 全量 pytest |
 | CI Playwright（10.0 系列 PR） | 134 passed（#123 曾 1 例 `hybrid-excel-io` 超时，已重跑） | 真实后端 + 全新 SQLite |
 
 ## 4. 测试断言变更说明（均未降低强度）
